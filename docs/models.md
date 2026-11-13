@@ -360,7 +360,7 @@ One header is the extension's own, and it is not a parameter: `x-litellm-session
 | `window`         | A hash of the VS Code window's own id, which changes when the window closes                                                                                                                                                                                                                 |
 | `off`            | No header                                                                                                                                                                                                                                                                                   |
 
-The one-shot features send the same header, so a commit message, a PR description, a quick fix, a review, a consult answer, or an inline completion counts toward the folder's or the window's session like a chat turn does. Under `on` they ride the window's session: a one-shot request has no chat to be identified by.
+The one-shot features send the same header, so a commit message, a PR description, a review, a consult answer, or an inline completion counts toward the folder's or the window's session like a chat turn does. Under `on` they ride the window's session: a one-shot request has no chat to be identified by.
 
 A compacted chat keeps its session. Copilot passes every turn of a chat its conversation id, the compaction it runs in the background included, so the session hashed from it outlives the compaction and a restart of VS Code.
 
