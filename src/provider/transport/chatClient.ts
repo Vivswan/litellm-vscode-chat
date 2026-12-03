@@ -367,14 +367,10 @@ export class ChatClient {
 			// the clip encoding.
 			const audio = requestBody.audio;
 			const requestAudioFormat = isRecord(audio) && typeof audio.format === "string" ? audio.format : undefined;
-			const streamProcessor = new StreamProcessor(
-				this.toolCallIds,
-				this.log,
-				progress,
-				undefined,
-				undefined,
-				requestAudioFormat
-			);
+			const streamProcessor = new StreamProcessor(this.toolCallIds, this.log, progress, undefined, undefined, {
+				audioFormat: requestAudioFormat,
+				hostToolName: (wireName) => toolConfig?.hostNames.get(wireName) ?? wireName,
+			});
 			// Every 200 arrives with a body stream, so a server that sent nothing shows only as a stream that ends
 			// without a byte; that is the same "nothing came back" as a null body and gets the same error.
 			let bodyBytes = 0;

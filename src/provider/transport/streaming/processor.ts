@@ -48,6 +48,17 @@ export interface ResponsePartSink {
 	report(part: vscode.LanguageModelResponsePart): void;
 }
 
+/** What the request declared and the response cannot be read without. */
+export interface RequestFacts {
+	/** The user-set audio.format parameter, the only statement of a returned clip's encoding. */
+	audioFormat?: string | undefined;
+	/**
+	 * The host's name for a tool the model called by its wire name (shared/conversion/tools.ts). A name the request
+	 * never defined passes through, so the host reports it as unknown.
+	 */
+	hostToolName?: ((wireName: string) => string) | undefined;
+}
+
 interface RequestState {
 	toolCalls: ToolCallSlots;
 	hasEmittedAssistantText: boolean;
@@ -95,6 +106,7 @@ export class StreamProcessor {
 	private _thinkingPartCtor: ThinkingPartCtor | undefined;
 	private _dataPartCtor: DataPartCtor | undefined;
 	private _audioMime: string;
+	private _hostToolName: (wireName: string) => string;
 
 	constructor(
 		toolCallIds: ToolCallIdSource,
@@ -102,7 +114,7 @@ export class StreamProcessor {
 		progress: ResponsePartSink,
 		partCtor: ThinkingPartCtor | null | undefined = thinkingPartCtor,
 		dataCtor: DataPartCtor | null | undefined = dataPartCtor,
-		requestAudioFormat: string | undefined = undefined
+		request: RequestFacts = {}
 	) {
 		this._req = freshRequestState();
 		this._progress = progress;
@@ -116,7 +128,8 @@ export class StreamProcessor {
 		if (dataCtor === dataPartCtor) {
 			logDataPartProbeErrorOnce(this._log);
 		}
-		this._audioMime = audioMimeForFormat(requestAudioFormat);
+		this._audioMime = audioMimeForFormat(request.audioFormat);
+		this._hostToolName = request.hostToolName ?? ((wireName) => wireName);
 	}
 
 	/**
@@ -522,7 +535,7 @@ export class StreamProcessor {
 
 		this._req.ledger.recordEmission(source, key);
 		const id = call.id ?? `call_${this._toolCallIds.next()}`;
-		this.emit(new vscode.LanguageModelToolCallPart(id, call.name, call.parsedArgs));
+		this.emit(new vscode.LanguageModelToolCallPart(id, this._hostToolName(call.name), call.parsedArgs));
 		retireBuffer();
 		return true;
 	}

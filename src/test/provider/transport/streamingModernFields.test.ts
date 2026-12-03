@@ -692,7 +692,7 @@ suite("provider/streaming generated media", () => {
 		];
 		for (const [format, expectedMime] of cases) {
 			const { parts, progress } = collector();
-			const stream = new StreamProcessor(idSource(), () => {}, progress, null, fakeDataCtor, format);
+			const stream = new StreamProcessor(idSource(), () => {}, progress, null, fakeDataCtor, { audioFormat: format });
 			stream.processDelta({ choices: [{ delta: { audio: { id: "a1", data: "AQID" } } }] });
 			stream.endOfStream();
 			const audio = dataPartsOf(parts);

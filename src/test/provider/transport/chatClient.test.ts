@@ -8,7 +8,7 @@ import type { TransportFetch } from "../../../provider/transport/nodeHttpFetch";
 import { convertMessages } from "../../../shared/conversion/messages";
 import { normalizeBaseUrl } from "../../../shared/util/baseUrl";
 import { fixedHeaderValue } from "../../../shared/util/headers";
-import { makeLogger, makeModelInfo } from "../../pureHelpers";
+import { expectDefined, makeLogger, makeModelInfo } from "../../pureHelpers";
 import { withConfig } from "../../testUtils";
 
 const TEST_AGENT = fixedHeaderValue("test-agent");
@@ -40,14 +40,21 @@ function idlessToolCallChunk(name: string): string {
 	return `data: ${JSON.stringify(chunk)}\n\n`;
 }
 
-function collector(): { callIds: string[]; progress: vscode.Progress<vscode.LanguageModelResponsePart> } {
+function collector(): {
+	callIds: string[];
+	toolNames: string[];
+	progress: vscode.Progress<vscode.LanguageModelResponsePart>;
+} {
 	const callIds: string[] = [];
+	const toolNames: string[] = [];
 	return {
 		callIds,
+		toolNames,
 		progress: {
 			report: (part: vscode.LanguageModelResponsePart) => {
 				if (part instanceof vscode.LanguageModelToolCallPart) {
 					callIds.push(part.callId);
+					toolNames.push(part.name);
 				}
 			},
 		},
@@ -127,6 +134,33 @@ suite("provider/transport/chatClient", () => {
 		for (const id of all) {
 			assert.match(id, /^call_\d+$/);
 		}
+	});
+
+	test("a digit-leading tool name is defined letter-leading on the wire and reported back under the host's name (#690)", async () => {
+		const hostName = "1c_mcp_server-execute_query";
+		let sentToolNames: string[] = [];
+		const client = new ChatClient({
+			userAgent: TEST_AGENT,
+			fetch: async (_url, init) => {
+				const body = JSON.parse(String(init?.body)) as { tools: { function: { name: string } }[] };
+				sentToolNames = body.tools.map((t) => t.function.name);
+				const stream = controllableStream();
+				stream.push(idlessToolCallChunk(expectDefined(sentToolNames[0])));
+				stream.push("data: [DONE]\n\n");
+				stream.close();
+				return sseResponse(stream.stream);
+			},
+		});
+		const sink = collector();
+		const toolOptions = {
+			toolMode: vscode.LanguageModelChatToolMode.Auto,
+			tools: [{ name: hostName, description: "", inputSchema: {} }],
+		} as unknown as vscode.ProvideLanguageModelChatResponseOptions;
+
+		await client.send(request({ options: toolOptions, progress: sink.progress }));
+
+		assert.deepStrictEqual(sentToolNames, ["tool_1c_mcp_server-execute_query"]);
+		assert.deepStrictEqual(sink.toolNames, [hostName]);
 	});
 
 	test("the request's model field is the stamped rawModelId, never the exposed ID", async () => {
