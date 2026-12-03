@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/Vivswan/litellm-vscode-chat/compare/v1.0.0...v1.0.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **tools:** a digit-leading tool call keeps its host name ([#690](https://github.com/Vivswan/litellm-vscode-chat/issues/690), thanks [@starovoytovdmitriy-lab](https://github.com/starovoytovdmitriy-lab)) ([#692](https://github.com/Vivswan/litellm-vscode-chat/issues/692)) ([9a7c78d](https://github.com/Vivswan/litellm-vscode-chat/commit/9a7c78d0817c87b266f0f0c71d1e81a593316bbe))
+
 ## [1.0.0](https://github.com/Vivswan/litellm-vscode-chat/compare/v0.7.1...v1.0.0) (2026-11-13)
 
 
