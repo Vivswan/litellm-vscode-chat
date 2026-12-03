@@ -3,6 +3,7 @@ import { type DataPartWireForm, type DataPartWireGates, dataPartWireForm } from 
 import { isImageMimeType, isSafeMimeType, isTextMimeType } from "./mime";
 import { thinkingPartCtor } from "./thinkingPart";
 import { isToolResultPart, pairToolCallIds, wireIdKey } from "./toolCallIds";
+import { wireToolName } from "./tools";
 import type {
 	OpenAIChatContentBlock,
 	OpenAIChatFileContentBlock,
@@ -313,7 +314,7 @@ export function convertMessages(
 				} catch {
 					args = "{}";
 				}
-				toolCalls.push({ id, type: "function", function: { name: part.name, arguments: args } });
+				toolCalls.push({ id, type: "function", function: { name: wireToolName(part.name), arguments: args } });
 			} else if (isToolResultPart(part)) {
 				toolResults.push({
 					callId: pairing.wireIds.get(wireIdKey(messageIndex, partIndex)) ?? part.callId,

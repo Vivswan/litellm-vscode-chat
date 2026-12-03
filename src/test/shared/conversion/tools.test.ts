@@ -25,6 +25,7 @@ suite("shared/conversion/tools", () => {
 		// pass-through cannot satisfy this.
 		assert.deepStrictEqual(out, {
 			tool_choice: "auto",
+			hostNames: new Map([["do_something", "do_something"]]),
 			tools: [
 				{
 					type: "function",
@@ -40,6 +41,29 @@ suite("shared/conversion/tools", () => {
 				},
 			],
 		});
+	});
+
+	test("a name the wire refuses (digit-leading MCP server key, #690) ships letter-leading and maps back to the host's name", () => {
+		const out = convertTools({
+			toolMode: vscode.LanguageModelChatToolMode.Auto,
+			requestInitiator: "test",
+			tools: [
+				{ name: "1c_mcp_server-execute_query", description: "", inputSchema: {} },
+				{ name: "sdms-search", description: "", inputSchema: {} },
+			],
+		} satisfies vscode.ProvideLanguageModelChatResponseOptions);
+		assert.ok(out);
+		assert.deepStrictEqual(
+			out.tools.map((t) => t.function.name),
+			["tool_1c_mcp_server-execute_query", "sdms-search"]
+		);
+		assert.deepStrictEqual(
+			out.hostNames,
+			new Map([
+				["tool_1c_mcp_server-execute_query", "1c_mcp_server-execute_query"],
+				["sdms-search", "sdms-search"],
+			])
+		);
 	});
 
 	test("convertTools respects ToolMode.Required for single tool", () => {

@@ -1,7 +1,7 @@
 import * as assert from "node:assert";
 import * as fc from "fast-check";
 import * as vscode from "vscode";
-import { convertTools } from "../../../shared/conversion/tools";
+import { convertTools, wireToolName } from "../../../shared/conversion/tools";
 import type { OpenAIFunctionToolDef } from "../../../shared/conversion/wire";
 import { resolveFuzzSeed } from "../../fuzzStream";
 
@@ -82,6 +82,22 @@ suite("shared/tools convertTools properties", () => {
 					assertToolDefInvariants(def);
 				}
 				assert.strictEqual(result.tool_choice, "auto");
+			}),
+			{ numRuns: NUM_RUNS, seed: SEED }
+		);
+	});
+
+	test("every wire name maps back to a host name that re-sanitizes to it, and a wire name is its own wire name", () => {
+		fc.assert(
+			fc.property(fc.array(toolShaped, { minLength: 1, maxLength: 6 }), (tools) => {
+				const out = convertTools(asOptions(tools as vscode.LanguageModelChatTool[]));
+				assert.ok(out);
+				const wireNames = new Set(out.tools.map((def) => def.function.name));
+				assert.deepStrictEqual(new Set(out.hostNames.keys()), wireNames);
+				for (const [wire, host] of out.hostNames) {
+					assert.strictEqual(wireToolName(host), wire);
+					assert.strictEqual(wireToolName(wire), wire, "history already on the wire must map to itself");
+				}
 			}),
 			{ numRuns: NUM_RUNS, seed: SEED }
 		);

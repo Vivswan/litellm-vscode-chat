@@ -23,7 +23,13 @@ function isIntegerLikePropertyName(propertyName: string | undefined): boolean {
 	return integerMarkers.some((m) => lowered.includes(m)) || lowered.endsWith("_id");
 }
 
-function sanitizeFunctionName(name: unknown): string {
+/**
+ * The name a host tool travels under on the wire: OpenAI-shaped servers take `^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`, while
+ * VS Code hands over any name (an MCP server keyed `1c_mcp_server` yields `1c_mcp_server-execute_query`, #690) and
+ * expects a returned call to carry that name verbatim. Idempotent, so a name already on the wire maps to itself, and
+ * deterministic, so history tool calls land on the same name as the definitions without consulting the request's map.
+ */
+export function wireToolName(name: unknown): string {
 	if (typeof name !== "string" || !name) {
 		return "tool";
 	}
@@ -194,6 +200,11 @@ export interface ToolConfig {
 	tool_choice: OpenAIToolChoice;
 }
 
+/** The wire unit plus the map that names a returned call for the host, which registered it under the host name. */
+export interface ConvertedTools extends ToolConfig {
+	hostNames: ReadonlyMap<string, string>;
+}
+
 /**
  * @param additionalSchemaKeywords Extra JSON-Schema keywords the sanitizer keeps beyond its built-in allowlist; their
  * values pass through verbatim.
@@ -201,17 +212,21 @@ export interface ToolConfig {
 export function convertTools(
 	options: vscode.ProvideLanguageModelChatResponseOptions,
 	additionalSchemaKeywords?: readonly string[]
-): ToolConfig | undefined {
+): ConvertedTools | undefined {
 	const tools = options.tools ?? [];
 	if (tools.length === 0) {
 		return undefined;
 	}
 
 	const allowed = allowedKeywords(additionalSchemaKeywords);
+	const hostNames = new Map<string, string>();
 	const toolDefs: OpenAIFunctionToolDef[] = tools
 		.filter((t): t is vscode.LanguageModelChatTool => typeof t === "object" && t !== null)
 		.map((t: vscode.LanguageModelChatTool) => {
-			const name = sanitizeFunctionName(t.name);
+			const name = wireToolName(t.name);
+			if (!hostNames.has(name)) {
+				hostNames.set(name, t.name);
+			}
 			const description = typeof t.description === "string" ? t.description : "";
 			const params = sanitizeSchema(t.inputSchema ?? { type: "object", properties: {} }, allowed);
 			return {
@@ -228,11 +243,11 @@ export function convertTools(
 	if (options.toolMode === vscode.LanguageModelChatToolMode.Required) {
 		const [soleTool] = tools;
 		if (tools.length === 1 && soleTool !== undefined) {
-			tool_choice = { type: "function", function: { name: sanitizeFunctionName(soleTool.name) } };
+			tool_choice = { type: "function", function: { name: wireToolName(soleTool.name) } };
 		} else {
 			tool_choice = "required";
 		}
 	}
 
-	return { tools: toolDefs, tool_choice };
+	return { tools: toolDefs, tool_choice, hostNames };
 }

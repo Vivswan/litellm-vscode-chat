@@ -58,6 +58,23 @@ suite("shared/conversion/messages", () => {
 		assert.equal(isToolResultPart(toolResult), true);
 	});
 
+	test("a history tool call lands on the wire name its definition travels under (#690)", () => {
+		const messages: vscode.LanguageModelChatMessage[] = [
+			{
+				role: vscode.LanguageModelChatMessageRole.Assistant,
+				content: [new vscode.LanguageModelToolCallPart("call1", "1c_mcp_server-execute_query", { q: "x" })],
+				name: undefined,
+			},
+			{
+				role: vscode.LanguageModelChatMessageRole.User,
+				content: [new vscode.LanguageModelToolResultPart("call1", [new vscode.LanguageModelTextPart("ok")])],
+				name: undefined,
+			},
+		];
+		const out = convertMessages(messages) as ConvertedMessage[];
+		assert.strictEqual(expectDefined(out[0]?.tool_calls?.[0]).function.name, "tool_1c_mcp_server-execute_query");
+	});
+
 	test("maps user/assistant text", () => {
 		const messages: vscode.LanguageModelChatMessage[] = [
 			{
