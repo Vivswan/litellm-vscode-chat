@@ -1,5 +1,4 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
   "extends": ["./biome.local.jsonc"],
   "markdown": { "parser": { "frontmatter": true } },
   "linter": {
