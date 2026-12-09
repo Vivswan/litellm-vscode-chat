@@ -136,7 +136,7 @@
 	"litellm.config.chat.tokenEstimation.cl100k_base": "一律載入 cl100k_base 分詞器 (GPT-3.5 與 GPT-4 時代的模型)。",
 	"litellm.config.chat.sessionId.description": "LiteLLM 把請求歸入哪個工作階段, 聊天請求和一次性功能的請求都適用。請求以 x-litellm-session-id 標頭攜帶它, 代理的記錄頁把這些分組顯示為工作階段。",
 	"litellm.config.chat.sessionId.off": "不送出工作階段 ID。請求與此設定出現之前完全一樣。",
-	"litellm.config.chat.sessionId.on": "把一個聊天的各輪歸入一個工作階段, 與其他 LiteLLM 用戶端的做法相同。ID 是開啟聊天的問題與本視窗 ID 的雜湊, 因此沒有文字離開本機。一次性功能的請求沒有聊天, 因此歸入視窗的工作階段。",
+	"litellm.config.chat.sessionId.on": "把一個聊天的各輪歸入一個工作階段, 與其他 LiteLLM 用戶端的做法相同。用戶端傳來聊天自身 ID 時 (Copilot 會傳), ID 是該 ID 的雜湊, 因此被壓縮或重新開啟的聊天仍留在原工作階段; 否則是開啟聊天的問題與本視窗 ID 的雜湊。標頭只攜帶雜湊。一次性功能的請求沒有聊天, 因此歸入視窗的工作階段。",
 	"litellm.config.chat.sessionId.folder": "把開啟某個資料夾期間送出的所有請求歸入一個工作階段。ID 是資料夾路徑的雜湊。",
 	"litellm.config.chat.sessionId.window": "把本 VS Code 視窗的所有請求歸入一個工作階段, 直到視窗關閉。ID 是視窗自己 ID 的雜湊。",
 	"litellm.config.discovery.timeout.description": "模型探索請求的逾時 (毫秒)。預設為 30000ms (30 秒)。",

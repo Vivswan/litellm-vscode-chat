@@ -11,6 +11,9 @@ import {
 	type SessionIdContext,
 	type SessionIdMessage,
 } from "../../../../shared/config/sessionId";
+import { SessionMemory } from "../../../../shared/config/sessionMemory";
+import type { HeaderValue } from "../../../../shared/util/headers";
+import { compactedOpening, compactionSummary } from "../../../util/copilotCompaction";
 
 const WINDOW_ID = "8f1c2d3e-4a5b-6c7d-8e9f-0a1b2c3d4e5f";
 const CHAT_SESSION = /^vscode-chat-[0-9a-f]{12}$/;
@@ -113,6 +116,73 @@ describe("shared/config/sessionId", () => {
 		// A review probe found [1] + [2] hashing like [1, 0, 2] when a separator byte stood between the parts; the
 		// parts' lengths now go into the hash, so a part boundary is never a byte the data could contain.
 		assert.notStrictEqual(chatSession([image([1], [2])]), chatSession([image([1, 0, 2])]));
+	});
+
+	test("a chat whose client passes its id keeps one session however its opening changes: Copilot's compaction, and a new window (#698)", () => {
+		const environment = user("<environment_info>\nThe user's current OS is: Linux\n</environment_info>");
+		const question = user("refactor the parser module and keep its tests green");
+		const opened = resolveSessionIdHeader({
+			mode: "on",
+			context: context(),
+			messages: [environment, question],
+			conversationId: "8d2c9b1a-4f3e-4a5b-9c6d-7e8f9a0b1c2d",
+		});
+		assert.ok(opened !== undefined);
+		assert.match(opened, CHAT_SESSION);
+		assert.ok(!opened.includes("8d2c9b1a"), "the id must not ride the header");
+
+		const compacted = [environment, user(compactedOpening(compactionSummary("parser"))), user("and the lexer?")];
+		assert.strictEqual(
+			resolveSessionIdHeader({
+				mode: "on",
+				context: { windowSessionId: "another-window" },
+				messages: compacted,
+				conversationId: "8d2c9b1a-4f3e-4a5b-9c6d-7e8f9a0b1c2d",
+			}),
+			opened
+		);
+		assert.notStrictEqual(
+			resolveSessionIdHeader({
+				mode: "on",
+				context: context(),
+				messages: [environment, question],
+				conversationId: "00000000-0000-4000-8000-000000000000",
+			}),
+			opened,
+			"another chat asking the same stays apart"
+		);
+	});
+
+	test("a request without the id is filed where its opening question was last seen: Copilot's /compact summarization request (#698)", () => {
+		const memory = new SessionMemory();
+		const chat = (messages: readonly SessionIdMessage[], conversationId?: string): HeaderValue | undefined =>
+			resolveSessionIdHeader({ mode: "on", context: context(), messages, conversationId, memory });
+		const environment = user("<environment_info>\nThe user's current OS is: Linux\n</environment_info>");
+		const question = user("refactor the parser module and keep its tests green");
+		const instruction = user("Summarize the conversation history so far");
+		const session = chat([environment, question], "8d2c9b1a-4f3e-4a5b-9c6d-7e8f9a0b1c2d");
+		assert.ok(session !== undefined);
+
+		assert.strictEqual(
+			chat([question, assistant("done"), instruction]),
+			session,
+			"the first /compact opens with the question"
+		);
+		const summary = user(compactedOpening(compactionSummary("parser")));
+		assert.strictEqual(
+			chat([environment, summary, user("and the lexer?")], "8d2c9b1a-4f3e-4a5b-9c6d-7e8f9a0b1c2d"),
+			session
+		);
+		assert.strictEqual(
+			chat([summary, user("and the lexer?"), assistant("done"), instruction]),
+			session,
+			"a later one opens with the summary"
+		);
+
+		// The environment turn opens every chat and is never learned, so a chat the memory never saw stays apart.
+		const other = chat([environment, user("reconcile the billing export")]);
+		assert.notStrictEqual(other, session);
+		assert.strictEqual(other, chatSession([user("reconcile the billing export")]), "and rides the hash it always did");
 	});
 
 	test("a chat with nothing to hash, or a one-shot request with no chat at all, rides the window's session", () => {

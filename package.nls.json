@@ -136,7 +136,7 @@
 	"litellm.config.chat.tokenEstimation.cl100k_base": "Always load the cl100k_base tokenizer (GPT-3.5 and GPT-4 era models).",
 	"litellm.config.chat.sessionId.description": "What LiteLLM groups a request under, a chat's or a one-shot feature's. The request carries it as the x-litellm-session-id header, and the proxy's Logs page shows the groups as sessions.",
 	"litellm.config.chat.sessionId.off": "Sends no session id. The request goes out as it did before this setting existed.",
-	"litellm.config.chat.sessionId.on": "Groups the turns of one chat into one session, the way other LiteLLM clients do. The id is a hash of the question that opened the chat and this window's id, so no text leaves the machine. A one-shot feature's request has no chat, so it rides the window's session.",
+	"litellm.config.chat.sessionId.on": "Groups the turns of one chat into one session, the way other LiteLLM clients do. The id is a hash of the chat's own id when the client passes one, as Copilot does, so a chat compacted or reopened keeps its session; else of the question that opened the chat and this window's id. The header carries the hash alone. A one-shot feature's request has no chat, so it rides the window's session.",
 	"litellm.config.chat.sessionId.folder": "Groups every request made while a folder is open into one session. The id is a hash of the folder's path.",
 	"litellm.config.chat.sessionId.window": "Groups every request of this VS Code window into one session, until the window closes. The id is a hash of the window's own.",
 	"litellm.config.discovery.timeout.description": "Request timeout in milliseconds for model discovery requests. Default is 30000ms (30 seconds).",

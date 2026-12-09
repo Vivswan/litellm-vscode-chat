@@ -9,7 +9,8 @@ import { convertMessages } from "../../../shared/conversion/messages";
 import { normalizeBaseUrl } from "../../../shared/util/baseUrl";
 import { fixedHeaderValue } from "../../../shared/util/headers";
 import { expectDefined, makeLogger, makeModelInfo } from "../../pureHelpers";
-import { withConfig } from "../../testUtils";
+import { userMessage, withConfig } from "../../testUtils";
+import { compactedOpening, compactionSummary } from "../../util/copilotCompaction";
 
 const TEST_AGENT = fixedHeaderValue("test-agent");
 
@@ -161,6 +162,54 @@ suite("provider/transport/chatClient", () => {
 
 		assert.deepStrictEqual(sentToolNames, ["tool_1c_mcp_server-execute_query"]);
 		assert.deepStrictEqual(sink.toolNames, [hostName]);
+	});
+
+	test("a chat whose requests carry Copilot's conversation id rides one session, its id-less /compact summarization request included (#698)", async () => {
+		const sessionIds: (string | null)[] = [];
+		const client = new ChatClient({
+			userAgent: TEST_AGENT,
+			fetch: async (_url, init) => {
+				sessionIds.push(new Headers(init?.headers).get("x-litellm-session-id"));
+				const stream = controllableStream();
+				stream.push(`data: ${JSON.stringify({ choices: [{ delta: { content: "done" } }] })}\n\n`);
+				stream.push("data: [DONE]\n\n");
+				stream.close();
+				return sseResponse(stream.stream);
+			},
+		});
+		const withChat = (conversationId: string): vscode.ProvideLanguageModelChatResponseOptions =>
+			({
+				toolMode: vscode.LanguageModelChatToolMode.Auto,
+				modelOptions: { _conversationId: conversationId },
+			}) as unknown as vscode.ProvideLanguageModelChatResponseOptions;
+
+		// Copilot's shapes: the ordinary requests carry the chat's id and open with the environment turn; the
+		// summarization request a /compact makes carries none and opens with the question, later with the summary.
+		const environment = userMessage("<environment_info>\nThe user's current OS is: Linux\n</environment_info>");
+		const question = userMessage("refactor the parser module");
+		const answer: vscode.LanguageModelChatRequestMessage = {
+			role: vscode.LanguageModelChatMessageRole.Assistant,
+			content: [new vscode.LanguageModelTextPart("I will refactor it step by step.")],
+			name: undefined,
+		};
+		const instruction = userMessage("Summarize the conversation history so far.");
+		const summary = userMessage(compactedOpening(compactionSummary("parser")));
+		await withConfig({ "chat.sessionId": "on" }, async () => {
+			await client.send(request({ messages: [environment, question], options: withChat("chat-one") }));
+			await client.send(request({ messages: [question, answer, instruction] }));
+			await client.send(
+				request({ messages: [environment, summary, userMessage("and the lexer?")], options: withChat("chat-one") })
+			);
+			await client.send(request({ messages: [environment, question], options: withChat("chat-two") }));
+		});
+
+		const [opened, summarized, compacted, other] = sessionIds;
+		assert.ok(opened, "the first request must carry a session id");
+		assert.match(opened, /^vscode-chat-[0-9a-f]{12}$/);
+		assert.ok(!opened.includes("chat-one"), "the conversation id must not ride the header");
+		assert.strictEqual(summarized, opened, "the id-less summarization request files with its chat");
+		assert.strictEqual(compacted, opened, "the compacted chat keeps its session");
+		assert.ok(other && other !== opened, "another chat with the same question rides its own session");
 	});
 
 	test("the request's model field is the stamped rawModelId, never the exposed ID", async () => {

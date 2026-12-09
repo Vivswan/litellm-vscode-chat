@@ -1,12 +1,21 @@
 /**
- * The LiteLLM session id of a request, read off the editor: the window, the open folder, and for a chat request the
- * conversation the provider is about to send.
+ * The LiteLLM session id of a request, read off the editor and the request: the window, the open folder, the chat's
+ * own id when the client passes one, and the conversation the provider is about to send.
  */
 import * as vscode from "vscode";
 import { resolveSessionIdHeader, type SessionIdContext, type SessionIdMessage } from "../../shared/config/sessionId";
+import type { SessionMemory } from "../../shared/config/sessionMemory";
 import { getChatSessionIdMode } from "../../shared/config/settings";
 import { mapRole } from "../../shared/conversion/messages";
 import type { HeaderValue } from "../../shared/util/headers";
+
+/**
+ * The key Copilot passes its conversation id under, in the request's modelOptions, on every turn of a chat.
+ *
+ *   An underscore key, so it never reaches the wire (parameterResolution.ts); it is read here for the session id
+ *     alone. Copilot passes it since August 2026, before VS Code 1.146, this extension's floor.
+ */
+const CONVERSATION_ID_OPTION = "_conversationId";
 
 /** The editor identity the folder and window session ids are derived from. */
 function sessionIdContext(): SessionIdContext {
@@ -38,22 +47,49 @@ function sessionIdMessages(messages: readonly vscode.LanguageModelChatRequestMes
 	});
 }
 
+/** The chat's own id the request carries, or undefined when the client passes none. */
+function conversationIdOf(options: vscode.ProvideLanguageModelChatResponseOptions): string | undefined {
+	const raw = options.modelOptions?.[CONVERSATION_ID_OPTION];
+	return typeof raw === "string" && raw.length > 0 ? raw : undefined;
+}
+
 /**
- * The session id header for a request, or nothing when the setting is off. A chat request hands over its
- * conversation; a one-shot request (a commit message, a quick fix, a completion) has none to hand over, so under `on`
- * it rides the window's session.
+ * The session id a chat request rides, or nothing when the setting is off or names a folder no window has open.
  *
- *   The conversation is reduced only once the setting is known to be on: with it off, no turn is read at all.
+ *   Only the `on` rule reads the request, so only under it are the conversation reduced and the chat's id looked up.
  */
-export function sessionIdHeader(messages?: readonly vscode.LanguageModelChatRequestMessage[]): HeaderValue | undefined {
+export function chatSessionId(
+	messages: readonly vscode.LanguageModelChatRequestMessage[],
+	options: vscode.ProvideLanguageModelChatResponseOptions,
+	memory: SessionMemory
+): HeaderValue | undefined {
 	const mode = getChatSessionIdMode();
 	if (mode === "off") {
 		return undefined;
 	}
 
+	const context = sessionIdContext();
+	if (mode !== "on") {
+		return resolveSessionIdHeader({ mode, context });
+	}
 	return resolveSessionIdHeader({
 		mode,
-		context: sessionIdContext(),
-		messages: messages === undefined ? undefined : sessionIdMessages(messages),
+		context,
+		messages: sessionIdMessages(messages),
+		conversationId: conversationIdOf(options),
+		memory,
 	});
+}
+
+/**
+ * The session id a one-shot request (a commit message, a quick fix, a completion) rides, or nothing when the setting
+ * is off. It has no chat to be identified by, so under `on` it rides the window's session.
+ */
+export function sessionIdHeader(): HeaderValue | undefined {
+	const mode = getChatSessionIdMode();
+	if (mode === "off") {
+		return undefined;
+	}
+
+	return resolveSessionIdHeader({ mode, context: sessionIdContext() });
 }
