@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.2](https://github.com/Vivswan/litellm-vscode-chat/compare/v1.0.1...v1.0.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **chat:** a compacted chat keeps its LiteLLM session ([#698](https://github.com/Vivswan/litellm-vscode-chat/issues/698), thanks @NeubauerJohannes) ([#700](https://github.com/Vivswan/litellm-vscode-chat/issues/700)) ([a825504](https://github.com/Vivswan/litellm-vscode-chat/commit/a825504024ed68f333b8aa21d1c966a8fb9aee2e))
+
 ## [1.0.1](https://github.com/Vivswan/litellm-vscode-chat/compare/v1.0.0...v1.0.1) (2026-12-03)
 
 
