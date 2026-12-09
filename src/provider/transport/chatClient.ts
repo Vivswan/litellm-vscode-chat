@@ -3,6 +3,7 @@ import type { LanguageModelChatRequestMessage, ProvideLanguageModelChatResponseO
 import * as vscode from "vscode";
 import { ModelResolutionTable } from "../../shared/config/resolutionTable";
 import { SESSION_ID_HEADER_NAME } from "../../shared/config/sessionId";
+import { SessionMemory } from "../../shared/config/sessionMemory";
 import {
 	getAdditionalToolSchemaKeywords,
 	getDiscoveryTimeout,
@@ -42,7 +43,7 @@ import { mapSdkError } from "./errorMapping";
 import type { TransportFetch } from "./nodeHttpFetch";
 import { nodeHttpFetch } from "./nodeHttpFetch";
 import { buildRequestBody, resolveMaxTokens } from "./request";
-import { sessionIdHeader } from "./sessionId";
+import { chatSessionId } from "./sessionId";
 import type { ToolCallIdSource } from "./streaming/processor";
 import { StreamProcessor } from "./streaming/processor";
 import { bodylessResponseError, timeoutRequestError } from "./transportErrors";
@@ -115,6 +116,8 @@ export class ChatClient {
 	private _toolCallIdCounter = 0;
 	// The single owner of tool-call ID generation; see ToolCallIdSource for the synchronous-advance requirement.
 	private readonly toolCallIds: ToolCallIdSource = { next: () => ++this._toolCallIdCounter };
+	/** Which opening questions belong to which session, so Copilot's id-less summarization request files with its chat. */
+	private readonly memory = new SessionMemory();
 
 	private readonly log = (message: string, data?: unknown): void => {
 		this.logger?.log(message, data);
@@ -346,7 +349,7 @@ export class ChatClient {
 				resolvedAuth.headers !== undefined ? { ...resolvedAuth.headers } : {};
 			const sessionIdTaken =
 				hasHeader(headers, SESSION_ID_HEADER_NAME) || hasHeader(customHeaders, SESSION_ID_HEADER_NAME);
-			const sessionId = sessionIdTaken ? undefined : sessionIdHeader(messages);
+			const sessionId = sessionIdTaken ? undefined : chatSessionId(messages, options, this.memory);
 			if (sessionId !== undefined) {
 				headers[SESSION_ID_HEADER_NAME] = sessionId;
 			}

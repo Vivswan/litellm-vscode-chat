@@ -304,7 +304,7 @@ export function helpCommitPrompt(): string {
 /** The session id row: what LiteLLM does with it, and what each value groups by. */
 export function helpSessionId(): string {
 	return l10n.t(
-		"LiteLLM groups requests sharing a session id. On hashes the chat's opening question with this window's id, so no text leaves the machine; one-shot requests ride the window's session. Folder hashes the open folder's path; Window the window's own id."
+		"LiteLLM groups requests by session id. On hashes the chat's id when the client passes one, else its opening question with this window's id; one-shot requests ride the window's session. Folder hashes the folder's path; Window the window's id."
 	);
 }
 

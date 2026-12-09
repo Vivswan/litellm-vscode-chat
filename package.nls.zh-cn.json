@@ -136,7 +136,7 @@
 	"litellm.config.chat.tokenEstimation.cl100k_base": "始终加载 cl100k_base 分词器 (GPT-3.5 和 GPT-4 时代的模型)。",
 	"litellm.config.chat.sessionId.description": "LiteLLM 把请求归入哪个会话, 聊天请求和一次性功能的请求都适用。请求以 x-litellm-session-id 请求头携带它, 代理的日志页把这些分组显示为会话。",
 	"litellm.config.chat.sessionId.off": "不发送会话 ID。请求与此设置出现之前完全一样。",
-	"litellm.config.chat.sessionId.on": "把一个聊天的各轮归入一个会话, 与其他 LiteLLM 客户端的做法相同。ID 是开启聊天的问题与本窗口 ID 的哈希, 因此没有文本离开本机。一次性功能的请求没有聊天, 因此归入窗口的会话。",
+	"litellm.config.chat.sessionId.on": "把一个聊天的各轮归入一个会话, 与其他 LiteLLM 客户端的做法相同。客户端传来聊天自身 ID 时 (Copilot 会传), ID 是该 ID 的哈希, 因此被压缩或重新打开的聊天仍留在原会话; 否则是开启聊天的问题与本窗口 ID 的哈希。请求头只携带哈希。一次性功能的请求没有聊天, 因此归入窗口的会话。",
 	"litellm.config.chat.sessionId.folder": "把打开某个文件夹期间发出的所有请求归入一个会话。ID 是文件夹路径的哈希。",
 	"litellm.config.chat.sessionId.window": "把本 VS Code 窗口的所有请求归入一个会话, 直到窗口关闭。ID 是窗口自己 ID 的哈希。",
 	"litellm.config.discovery.timeout.description": "模型发现请求的超时时间 (毫秒)。默认为 30000ms (30 秒)。",

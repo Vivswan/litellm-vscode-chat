@@ -5,18 +5,22 @@
  *   Node-only, unlike its neighbours in this folder: it hashes, and the webview bundle must not pull node:crypto in.
  *     The vocabulary it judges modes by lives in settingSpec.ts, which the webview may import.
  *
- * Pure by construction - no vscode, no configuration, no editor state: the caller hands over the mode, the window and
- * folder identity, and the conversation when the request has one, and gets back the header value or nothing.
+ * No vscode, no configuration, no editor state of its own: the caller hands over the mode, the window and folder
+ * identity, the conversation when the request has one, and the chat's own id when the client passes one, and gets
+ * back the header value or nothing. The caller may hand over a memory too; resolving a request that carries the chat's
+ * id writes to it, which is what files a later request without the id.
  */
 import { createHash } from "node:crypto";
 import { fixedHeaderValue, type HeaderValue } from "../util/headers";
+import type { SessionMemory } from "./sessionMemory";
 import type { SessionIdMode } from "./settingSpec";
 
 /**
  * The one header the session id rides. LiteLLM reads it on every route the extension uses and writes it to the spend
  * log's session column, so the requests that share a value group together in the proxy's session view.
  *
- *   Not the trace header: the proxy reads x-litellm-trace-id first, so a trace id on a server entry outranks this.
+ *   Not the trace header: an x-litellm-trace-id on a server entry displaces this id from the request's session, and
+ *     whether the spend log row still shows it then depends on the proxy's correlation settings.
  */
 export const SESSION_ID_HEADER_NAME = "x-litellm-session-id";
 
@@ -63,9 +67,21 @@ export interface SessionIdInput {
 	 * Absent for a one-shot request, which has none.
 	 */
 	readonly messages?: readonly SessionIdMessage[] | undefined;
+	/**
+	 * The chat's own id, when the client passes one: Copilot's conversation id, the same for every turn of a chat,
+	 * its compactions included, and across restarts. Absent for a one-shot request and for a client that passes none.
+	 */
+	readonly conversationId?: string | undefined;
+	/**
+	 * What this window remembers for the chat rule. Under `on`, a request with a conversation id teaches it which
+	 * opening questions belong to that session, and a request without one is filed by them: Copilot's /compact
+	 * summarization request, which opens with the chat's question or its summary and carries no id. Absent, the
+	 * conversation alone decides.
+	 */
+	readonly memory?: SessionMemory | undefined;
 }
 
-/** What a hash is fed: text or bytes, each tagged so a question can never spell the same stream as an image. */
+/** What a hash is fed: text or bytes, each behind a tag of its kind so a question can never spell an image. */
 type HashPart = string | Uint8Array;
 
 /** Each part goes in behind its byte length, so no two part sequences can spell the same byte stream. */
@@ -83,40 +99,48 @@ function windowSession(context: SessionIdContext): HeaderValue {
 	return sessionHash(WINDOW_SESSION_PREFIX, [context.windowSessionId]);
 }
 
-/** A turn's own content: its text when it has any, else its media, else nothing. */
-function turnContent(turn: SessionIdMessage): readonly HashPart[] | undefined {
-	if (turn.text.length > 0) {
-		return ["text", turn.text];
-	}
-	return turn.data.length > 0 ? ["bytes", ...turn.data] : undefined;
-}
-
 /**
- * What a chat is identified by: the last question before the assistant's first answer, so the session id cannot move
- * while the chat is being answered.
- *
- *   A chat that opens with an image has no question to hash, so its first user turn's content stands in; a first user
- *     turn carrying neither text nor media yields nothing, and the chat rides the window's session.
+ * The user turns before the assistant's first answer: what tells one chat from another. A chat with no such turn is
+ * its first user turn, wherever it is.
  */
-function chatSource(messages: readonly SessionIdMessage[]): readonly HashPart[] | undefined {
+function chatOpening(messages: readonly SessionIdMessage[]): readonly SessionIdMessage[] {
 	const firstAnswer = messages.findIndex((message) => message.role === "assistant");
-	const opening = firstAnswer === -1 ? messages : messages.slice(0, firstAnswer);
-	const questions = opening.filter((message) => message.role === "user" && message.text.length > 0);
-	const lastQuestion = questions[questions.length - 1];
-	if (lastQuestion !== undefined) {
-		return ["text", lastQuestion.text];
+	const before = firstAnswer === -1 ? messages : messages.slice(0, firstAnswer);
+	const turns = before.filter((message) => message.role === "user");
+	if (turns.length > 0) {
+		return turns;
 	}
 
 	const firstUserTurn = messages.find((message) => message.role === "user");
-	return firstUserTurn === undefined ? undefined : turnContent(firstUserTurn);
+	return firstUserTurn === undefined ? [] : [firstUserTurn];
+}
+
+/** The opening's questions in order, each turn carrying text as the id a chat opening with it alone would ride. */
+function openingQuestions(context: SessionIdContext, opening: readonly SessionIdMessage[]): HeaderValue[] {
+	return opening
+		.filter((turn) => turn.text.length > 0)
+		.map((turn) => sessionHash(CHAT_SESSION_PREFIX, [context.windowSessionId, "text", turn.text]));
+}
+
+/**
+ * The id of a chat that opens with an image and no question: its first turn's media, hashed. Undefined when that turn
+ * carries neither text nor media, and the chat rides the window's session.
+ */
+function openingImageId(context: SessionIdContext, opening: readonly SessionIdMessage[]): HeaderValue | undefined {
+	const firstTurn = opening[0];
+	if (firstTurn === undefined || firstTurn.data.length === 0) {
+		return undefined;
+	}
+	return sessionHash(CHAT_SESSION_PREFIX, [context.windowSessionId, "bytes", ...firstTurn.data]);
 }
 
 /**
  * The session id header value for a request, or undefined when the request carries none.
  *
  *   off     -> nothing: the request goes out byte for byte as it does with no session id at all
- *   on      -> the chat's own content, hashed with the window id so two windows asking the same thing stay apart; a
- *              chat with nothing to hash yet, or a one-shot request with no chat at all, rides the window's session
+ *   on      -> the chat's own id, hashed, when the client passes one; else the session the memory filed the opening's
+ *              questions under; else the chat's own content, hashed with the window id so two windows asking the same
+ *              thing stay apart; a chat with nothing to hash yet, or a one-shot request, rides the window's session
  *   folder  -> the folder's path, hashed; no folder open means no folder to group by, so nothing rides along
  *   window  -> the window's own id, hashed
  */
@@ -132,11 +156,26 @@ export function resolveSessionIdHeader(input: SessionIdInput): HeaderValue | und
 			return path === undefined ? undefined : sessionHash(FOLDER_SESSION_PREFIX, [path]);
 		}
 		case "on": {
-			const source = chatSource(input.messages ?? []);
-			if (source === undefined) {
-				return windowSession(context);
+			const opening = chatOpening(input.messages ?? []);
+			const questions = openingQuestions(context, opening);
+			if (input.conversationId !== undefined) {
+				// The id names the chat on its own, so the window id stays out: the session outlives the window.
+				const session = sessionHash(CHAT_SESSION_PREFIX, ["conversation", input.conversationId]);
+				// The first of several opening turns is Copilot's environment turn, shared by every chat and never what
+				// its id-less /compact summarization request opens with. Dropped as a turn, before the text filter:
+				// dropped as a question, an image-only turn after it would leave it the opening's one question, and learned.
+				input.memory?.learn(session, openingQuestions(context, opening.length > 1 ? opening.slice(1) : opening));
+				return session;
 			}
-			return sessionHash(CHAT_SESSION_PREFIX, [context.windowSessionId, ...source]);
+
+			const recalled = input.memory?.recall(questions);
+			if (recalled !== undefined) {
+				return recalled;
+			}
+
+			// What a chat is identified by: its last opening question, so the id cannot move while the chat is being
+			// answered; with no question, the opening image.
+			return questions[questions.length - 1] ?? openingImageId(context, opening) ?? windowSession(context);
 		}
 	}
 }

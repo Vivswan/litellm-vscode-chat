@@ -353,18 +353,24 @@ When you configure nothing - or nothing that matches a given model - your model 
 
 One header is the extension's own, and it is not a parameter: `x-litellm-session-id`, which a LiteLLM proxy groups requests by on its Logs page. It is on by default, one session per chat, the way Claude Code and opencode send theirs. [`chat.sessionId`](settings.md#reference) picks another grouping or turns it off.
 
-| `chat.sessionId` | The session id                                                                                                                                                                                  |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `on`             | A hash of the window's id and the last question before the assistant's first answer, or of the opening image when there is no question. Two chats that open alike in one window share a session |
-| `folder`         | A hash of the open folder's path. No folder open sends nothing                                                                                                                                  |
-| `window`         | A hash of the VS Code window's own id, which changes when the window closes                                                                                                                     |
-| `off`            | No header                                                                                                                                                                                       |
+| `chat.sessionId` | The session id                                                                                                                                                                                                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `on`             | A hash of the chat's own id when the chat client passes one, as Copilot does; else of the window's id and the last question before the assistant's first answer, or of the opening image when there is no question. Without the id, two chats that open alike in one window share a session |
+| `folder`         | A hash of the open folder's path. No folder open sends nothing                                                                                                                                                                                                                              |
+| `window`         | A hash of the VS Code window's own id, which changes when the window closes                                                                                                                                                                                                                 |
+| `off`            | No header                                                                                                                                                                                                                                                                                   |
 
 The one-shot features send the same header, so a commit message, a PR description, a quick fix, a review, a consult answer, or an inline completion counts toward the folder's or the window's session like a chat turn does. Under `on` they ride the window's session: a one-shot request has no chat to be identified by.
 
-The hashes keep every question and path on the machine, and nothing has to be turned on in the proxy: LiteLLM writes the value to its spend log's session column as it arrives.
+A compacted chat keeps its session. Copilot passes every turn of a chat its conversation id, the compaction it runs in the background included, so the session hashed from it outlives the compaction and a restart of VS Code.
 
-Anything on the server entry already named `x-litellm-session-id` wins: a credential or a custom header there keeps its value. A custom `x-litellm-trace-id` header outranks the session id too, because LiteLLM reads the trace id first.
+The summarization request Copilot's `/compact` command makes carries no id and opens with the chat's question, or with its summary. The extension remembers under which session it last saw each opening question, 256 of them, and files the request there.
+
+When no opening question of the request was ever filed, or its filing has been forgotten, the request rides the old hash. When another chat with the same text filed the question last, it rides that chat's session.
+
+The hashes keep every question and path out of the header, and nothing has to be turned on in the proxy: LiteLLM writes the value to its spend log's session column as it arrives.
+
+Anything on the server entry already named `x-litellm-session-id` wins: a credential or a custom header there keeps its value. A custom `x-litellm-trace-id` header displaces this id from the request's session. Whether the spend log row then still shows this id depends on the proxy's `request_correlation_in_logs` and `missing_session_id` settings.
 
 ### The `max_tokens` exception
 
