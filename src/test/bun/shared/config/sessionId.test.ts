@@ -40,6 +40,15 @@ function chatSession(messages: readonly SessionIdMessage[]): string | undefined 
 	return resolveSessionIdHeader({ mode: "on", context: context(), messages });
 }
 
+/** A chat under `on` in this window whose id-bearing requests write to `memory`. */
+function chatWith(memory: SessionMemory) {
+	return (messages: readonly SessionIdMessage[], conversationId?: string): HeaderValue | undefined =>
+		resolveSessionIdHeader({ mode: "on", context: context(), messages, conversationId, memory });
+}
+
+const ENVIRONMENT = user("<environment_info>\nThe user's current OS is: Linux\n</environment_info>");
+const CHAT_ID = "8d2c9b1a-4f3e-4a5b-9c6d-7e8f9a0b1c2d";
+
 describe("shared/config/sessionId", () => {
 	test("off sends no session id at all", () => {
 		const header = resolveSessionIdHeader({
@@ -154,13 +163,10 @@ describe("shared/config/sessionId", () => {
 	});
 
 	test("a request without the id is filed where its opening question was last seen: Copilot's /compact summarization request (#698)", () => {
-		const memory = new SessionMemory();
-		const chat = (messages: readonly SessionIdMessage[], conversationId?: string): HeaderValue | undefined =>
-			resolveSessionIdHeader({ mode: "on", context: context(), messages, conversationId, memory });
-		const environment = user("<environment_info>\nThe user's current OS is: Linux\n</environment_info>");
+		const chat = chatWith(new SessionMemory());
 		const question = user("refactor the parser module and keep its tests green");
 		const instruction = user("Summarize the conversation history so far");
-		const session = chat([environment, question], "8d2c9b1a-4f3e-4a5b-9c6d-7e8f9a0b1c2d");
+		const session = chat([ENVIRONMENT, question], CHAT_ID);
 		assert.ok(session !== undefined);
 
 		assert.strictEqual(
@@ -169,10 +175,7 @@ describe("shared/config/sessionId", () => {
 			"the first /compact opens with the question"
 		);
 		const summary = user(compactedOpening(compactionSummary("parser")));
-		assert.strictEqual(
-			chat([environment, summary, user("and the lexer?")], "8d2c9b1a-4f3e-4a5b-9c6d-7e8f9a0b1c2d"),
-			session
-		);
+		assert.strictEqual(chat([ENVIRONMENT, summary, user("and the lexer?")], CHAT_ID), session);
 		assert.strictEqual(
 			chat([summary, user("and the lexer?"), assistant("done"), instruction]),
 			session,
@@ -180,9 +183,27 @@ describe("shared/config/sessionId", () => {
 		);
 
 		// The environment turn opens every chat and is never learned, so a chat the memory never saw stays apart.
-		const other = chat([environment, user("reconcile the billing export")]);
+		const other = chat([ENVIRONMENT, user("reconcile the billing export")]);
 		assert.notStrictEqual(other, session);
 		assert.strictEqual(other, chatSession([user("reconcile the billing export")]), "and rides the hash it always did");
+	});
+
+	test("a chat opening with an image alone files nothing: the environment turn before it stays unfiled (#698)", () => {
+		const chat = chatWith(new SessionMemory());
+		const pictured = chat([ENVIRONMENT, image([137, 80, 78, 71])], CHAT_ID);
+		assert.ok(pictured !== undefined);
+
+		const other = chat([ENVIRONMENT, user("reconcile the billing export")]);
+		assert.notStrictEqual(other, pictured, "a chat the memory never saw must not inherit the image chat's session");
+		assert.strictEqual(other, chatSession([user("reconcile the billing export")]));
+	});
+
+	test("a client that opens with its question alone, no environment turn, is filed too", () => {
+		const chat = chatWith(new SessionMemory());
+		const question = user("refactor the parser module and keep its tests green");
+		const session = chat([question], CHAT_ID);
+		assert.ok(session !== undefined);
+		assert.strictEqual(chat([question, assistant("done"), user("Summarize the conversation history so far")]), session);
 	});
 
 	test("a chat with nothing to hash, or a one-shot request with no chat at all, rides the window's session", () => {

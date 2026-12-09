@@ -138,10 +138,9 @@ function openingImageId(context: SessionIdContext, opening: readonly SessionIdMe
  * The session id header value for a request, or undefined when the request carries none.
  *
  *   off     -> nothing: the request goes out byte for byte as it does with no session id at all
- *   on      -> the chat's own id, hashed, when the client passes one; else the chat's own content, hashed with the
- *              window id so two windows asking the same thing stay apart, unless the memory saw the opening's
- *              questions under a session before; a chat with nothing to hash yet, or a one-shot request with no chat
- *              at all, rides the window's session
+ *   on      -> the chat's own id, hashed, when the client passes one; else the session the memory filed the opening's
+ *              questions under; else the chat's own content, hashed with the window id so two windows asking the same
+ *              thing stay apart; a chat with nothing to hash yet, or a one-shot request, rides the window's session
  *   folder  -> the folder's path, hashed; no folder open means no folder to group by, so nothing rides along
  *   window  -> the window's own id, hashed
  */
@@ -162,7 +161,10 @@ export function resolveSessionIdHeader(input: SessionIdInput): HeaderValue | und
 			if (input.conversationId !== undefined) {
 				// The id names the chat on its own, so the window id stays out: the session outlives the window.
 				const session = sessionHash(CHAT_SESSION_PREFIX, ["conversation", input.conversationId]);
-				input.memory?.learn(session, questions);
+				// The first of several opening turns is Copilot's environment turn, shared by every chat and never what
+				// its id-less /compact summarization request opens with. Dropped as a turn, before the text filter:
+				// dropped as a question, an image-only turn after it would leave it the opening's one question, and learned.
+				input.memory?.learn(session, openingQuestions(context, opening.length > 1 ? opening.slice(1) : opening));
 				return session;
 			}
 

@@ -32,7 +32,9 @@ export function compactedOpening(summary: string): string {
 	return [
 		"<conversation-summary>",
 		summary,
-		'If you need specific details from before compaction (such as exact code snippets, error messages, tool results, or content you previously generated), use the read_file tool to look up the full uncompacted conversation transcript at: "/home/user/.copilot/transcript.md"',
+		"If you need specific details from before compaction (such as exact code snippets, error messages, tool results, " +
+			"or content you previously generated), use the read_file tool to look up the full uncompacted conversation " +
+			'transcript at: "/home/user/.copilot/transcript.md"',
 		"At the time of this request, the transcript has 1234 lines.",
 		'Example usage: read_file(filePath: "/home/user/.copilot/transcript.md")',
 		"</conversation-summary>",
