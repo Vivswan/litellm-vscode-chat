@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import * as vscode from "vscode";
 import type { API, GitExtension, Repository } from "./gitApi";
 
@@ -62,15 +63,14 @@ export async function pickRepository(
  */
 export function documentLabel(uri: vscode.Uri): string {
 	const relative = vscode.workspace.asRelativePath(uri);
-	// asRelativePath returns the input untouched when nothing contains it; on Windows that is a drive path, so both
-	// separators count. A trailing separator (a folder URI) must not read as an empty name.
-	const outsideWorkspace = relative === uri.fsPath || relative === uri.path;
-	if (!outsideWorkspace) {
+	if (relative !== uri.fsPath && relative !== uri.path) {
 		return relative;
 	}
-	const name = relative
-		.split(/[\\/]/)
-		.filter((part) => part !== "")
-		.pop();
-	return name ?? relative;
+
+	// asRelativePath hands an uncontained URI back as its fsPath, whatever its scheme, in the host platform's
+	// separators. A backslash is a legal character in a POSIX file name (#705), so only the host platform's separator
+	// may split the name. Node's basename strips a trailing separator, so a folder URI still names the folder. An
+	// empty basename, a bare root for one, labels as the path itself.
+	const name = path.basename(relative);
+	return name === "" ? relative : name;
 }

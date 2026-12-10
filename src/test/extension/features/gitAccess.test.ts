@@ -10,6 +10,15 @@ suite("extension/features gitAccess documentLabel", () => {
 		assert.strictEqual(documentLabel(outside), "source.ts");
 	});
 
+	test("a backslash inside a POSIX file name stays in the label", () => {
+		// A backslash is a legal character in a POSIX file name, and splitting the uncontained path on both slash kinds
+		// dropped everything before it (#705). Windows turns the same backslash into a separator inside Uri.file, so
+		// there the file really is draft.ts.
+		const outside = vscode.Uri.file("/outside/project/report\\draft.ts");
+		const expected = process.platform === "win32" ? "draft.ts" : "report\\draft.ts";
+		assert.strictEqual(documentLabel(outside), expected);
+	});
+
 	test("multi-root: same-named files in different roots keep distinct labels", () => {
 		// A faithful stand-in for the host's multi-root asRelativePath: the workspace-folder name is prepended for
 		// contained files unless the caller opts out. If the label pipeline opted out, both files below would collapse
