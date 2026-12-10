@@ -10,6 +10,8 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
+import { namedModules } from "../../../runtimeImportGraph";
 import { REPO_ROOT } from "../../../util/repoRoot";
 
 interface BiomeOverride {
@@ -24,6 +26,43 @@ interface BiomeOverride {
 			};
 		};
 	};
+}
+
+/**
+ * The repository's compiler options, so a specifier lands where they send it: a sibling `agentTools.d.ts` ahead of
+ * `agentTools/index.ts`, a trailing slash to the index. A config that fails to load throws rather than letting the
+ * guard run on defaults.
+ */
+const compilerOptions = ((): ts.CompilerOptions => {
+	const read = ts.readConfigFile(path.join(REPO_ROOT, "tsconfig.json"), ts.sys.readFile);
+	const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, REPO_ROOT);
+	const errors = [...(read.error === undefined ? [] : [read.error]), ...parsed.errors];
+	if (errors.length > 0) {
+		throw new Error(errors.map((error) => ts.flattenDiagnosticMessageText(error.messageText, "\n")).join("\n"));
+	}
+	return parsed.options;
+})();
+
+/**
+ * Where every literal specifier of a file lands, through TypeScript's own resolver; type-only forms count, because a
+ * root file reaching into a feature for a type is a bridge too. A computed specifier names no module and is no bridge
+ * here, and an unresolvable one lands nowhere.
+ */
+function resolvedImports(file: string): string[] {
+	return namedModules(file, readFileSync(file, "utf8")).flatMap((spec) => {
+		const resolved = ts.resolveModuleName(spec, file, compilerOptions, ts.sys).resolvedModule?.resolvedFileName;
+		return resolved === undefined ? [] : [resolved];
+	});
+}
+
+/** Whether `file` sits below `dir`, by path arithmetic, so the resolver's forward slashes and a Windows drive agree. */
+function isInside(dir: string, file: string): boolean {
+	const relative = path.relative(dir, path.resolve(file));
+	if (relative === "" || path.isAbsolute(relative)) {
+		return false;
+	}
+	// The first segment, not a prefix: a file named "..helper.ts" is inside, "../x" is not.
+	return relative.split(path.sep)[0] !== "..";
 }
 
 describe("extension/features cross-feature import ban", () => {
@@ -64,26 +103,30 @@ describe("extension/features cross-feature import ban", () => {
 		}
 	});
 
-	test("exactly one features/-root file bridges into a feature directory", () => {
+	test("no features/-root file bridges into a feature directory", () => {
 		// The features/ root sits outside every per-feature biome override, so a root file CAN import from a feature
-		// tree - which is how the one declared cross-feature bridge (quickFixChatCommands.ts, teaching the participant
-		// /fix and /explain) works at all. That reachability must not become a habit: everything else outside
-		// features/<feature>/ reaches a feature only through its wiring module, so a second bridge fails here until it
-		// is a deliberate, named decision.
+		// tree, and one once did: a bridge teaching a second feature's commands to the first. That reachability must
+		// not become a habit: everything outside features/<feature>/ reaches a feature only through its wiring module,
+		// so a bridge fails here until it is a deliberate, named decision.
 		const featuresDir = path.join(REPO_ROOT, "src", "extension", "features");
 		const entries = readdirSync(featuresDir, { withFileTypes: true });
 		const featureDirs = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+		// Every TypeScript flavor the compiler accepts, declaration files included: a type reached through one is a
+		// bridge like any other.
 		const rootFiles = entries
-			.filter((entry) => entry.isFile() && entry.name.endsWith(".ts") && !entry.name.endsWith(".d.ts"))
+			.filter((entry) => entry.isFile() && /\.[cm]?tsx?$/.test(entry.name))
 			.map((entry) => entry.name)
 			.sort();
 		expect(rootFiles.length).toBeGreaterThan(1);
-		const importsFeatureDir = (file: string): boolean => {
-			const source = readFileSync(path.join(featuresDir, file), "utf8");
-			return featureDirs.some((dir) => new RegExp(`from\\s+"\\./${dir}/`).test(source));
-		};
+		// A bridge is judged by where the specifier lands under the repository's compiler options, not by its spelling:
+		// "./agentTools/wiring" and "../features/agentTools/wiring" are one module, and a bare "./agentTools" is the
+		// sibling file when one exists.
+		const importsFeatureDir = (file: string): boolean =>
+			resolvedImports(path.join(featuresDir, file)).some((target) =>
+				featureDirs.some((dir) => isInside(path.join(featuresDir, dir), target))
+			);
 		const bridges = rootFiles.filter(importsFeatureDir);
-		expect(bridges).toEqual(["quickFixChatCommands.ts"]);
+		expect(bridges).toEqual([]);
 	});
 
 	test("outside the features tree, only a feature's wiring module is imported from its directory", () => {

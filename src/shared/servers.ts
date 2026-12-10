@@ -105,14 +105,10 @@ export function unexpectedFailureCount(statuses: readonly ServerStatus[]): numbe
 }
 
 /**
- * Typed to the two fields it actually reads, not the whole ServerStatus, so surfaces holding a narrower mirror of a
- * status - the chat participant's snapshot shape, for one - can hide removed groups through THIS predicate instead of
- * restating the rule.
+ * A host group the user hid (#316): its entry removed or re-pointed at another URL, or an external group hidden outright.
+ * Served hidden, zero models under an ok status, which the status surfaces read through this one predicate.
  */
-export function isHiddenGroupServerStatus(status: {
-	readonly state: ServerStatus["state"];
-	readonly hiddenByRemoval?: boolean | undefined;
-}): boolean {
+export function isHiddenGroupServerStatus(status: ServerStatus): boolean {
 	return status.state === "ok" && status.hiddenByRemoval === true;
 }
 

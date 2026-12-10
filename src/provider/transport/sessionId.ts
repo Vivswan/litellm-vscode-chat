@@ -82,7 +82,7 @@ export function chatSessionId(
 }
 
 /**
- * The session id a one-shot request (a commit message, a quick fix, a completion) rides, or nothing when the setting
+ * The session id a one-shot request (a commit message, a completion) rides, or nothing when the setting
  * is off. It has no chat to be identified by, so under `on` it rides the window's session.
  */
 export function sessionIdHeader(): HeaderValue | undefined {
