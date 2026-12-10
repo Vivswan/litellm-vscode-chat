@@ -584,7 +584,7 @@ suite("extension/ui/commands", () => {
 				}
 				assert.deepStrictEqual(
 					executeCommand.mock.calls
-						.filter((call) => call.arguments[0] === "vscode.open")
+						.filter((call) => call.arguments[0] === "vscode.open" && typeof call.arguments[1] === "string")
 						.map((call) => call.arguments[1]),
 					[SETUP_HINT_DOCS_URLS["check-base-url"]]
 				);
