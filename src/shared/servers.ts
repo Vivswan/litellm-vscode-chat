@@ -104,7 +104,10 @@ export function unexpectedFailureCount(statuses: readonly ServerStatus[]): numbe
 	return unexpectedServerFailures(statuses).length;
 }
 
-/** A group the user removed that the host still registers (#316): hidden by tombstone, it serves no models and reports ok. */
+/**
+ * A host group whose entry the user removed or re-pointed at another URL (#316): served hidden, zero models under an ok
+ * status, which the status surfaces read through this one predicate.
+ */
 export function isHiddenGroupServerStatus(status: ServerStatus): boolean {
 	return status.state === "ok" && status.hiddenByRemoval === true;
 }

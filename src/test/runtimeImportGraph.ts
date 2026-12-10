@@ -1,8 +1,10 @@
 /**
- * The runtime import graph of the test trees, shared by the bun-tree purity guard (stackDrift.test.ts) and the
- * pre-commit test selection (scripts/dev/changedBunTests.ts): both answer "which files does this suite load", so one
- * scanner keeps their answers identical. Type-only forms are erased by tsc and bun alike, so they are no edge; a
- * relative specifier no candidate file matches throws, since a pruned subtree hides edges while every guard stays green.
+ * The import scanner of the test trees. The runtime reading (runtimeImports) serves the bun-tree purity guard
+ * (stackDrift.test.ts) and the pre-commit test selection (scripts/dev/changedBunTests.ts): both answer "which files
+ * does this suite load", so one scanner keeps their answers identical, and type-only forms are no edge there because
+ * tsc and bun alike erase them. The full reading (namedModules) serves the features-root bridge guard
+ * (featureImportBan.test.ts), where a type reached across the boundary is a crossing too. A relative specifier no
+ * candidate file matches throws, since a pruned subtree hides edges while every guard stays green.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -16,12 +18,22 @@ export interface RuntimeImports {
 }
 
 export function runtimeImports(fileName: string, source: string): RuntimeImports {
+	return scanSpecifiers(fileName, source, false);
+}
+
+/** Every literal module specifier a file names, type-only forms and inline import types included. */
+export function namedModules(fileName: string, source: string): readonly string[] {
+	return scanSpecifiers(fileName, source, true).specs;
+}
+
+/** One walk, two readings: with `typeOnly` the erased forms count too, without it only what runs. */
+function scanSpecifiers(fileName: string, source: string, typeOnly: boolean): RuntimeImports {
 	const sourceFile = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true);
 	const specs: string[] = [];
 	let opaque = false;
 	const visit = (node: ts.Node): void => {
 		if (ts.isImportDeclaration(node)) {
-			if (!importClauseIsTypeOnly(node.importClause) && ts.isStringLiteral(node.moduleSpecifier)) {
+			if ((typeOnly || !importClauseIsTypeOnly(node.importClause)) && ts.isStringLiteral(node.moduleSpecifier)) {
 				specs.push(node.moduleSpecifier.text);
 			}
 		} else if (ts.isExportDeclaration(node)) {
@@ -30,22 +42,26 @@ export function runtimeImports(fileName: string, source: string): RuntimeImports
 				ts.isNamedExports(node.exportClause) &&
 				node.exportClause.elements.length > 0 &&
 				node.exportClause.elements.every((element) => element.isTypeOnly);
-			if (!node.isTypeOnly && !namedTypeOnly && node.moduleSpecifier !== undefined) {
+			if ((typeOnly || (!node.isTypeOnly && !namedTypeOnly)) && node.moduleSpecifier !== undefined) {
 				if (ts.isStringLiteral(node.moduleSpecifier)) {
 					specs.push(node.moduleSpecifier.text);
 				}
 			}
 		} else if (ts.isImportEqualsDeclaration(node)) {
 			if (
-				!node.isTypeOnly &&
+				(typeOnly || !node.isTypeOnly) &&
 				ts.isExternalModuleReference(node.moduleReference) &&
 				ts.isStringLiteral(node.moduleReference.expression)
 			) {
 				specs.push(node.moduleReference.expression.text);
 			}
+		} else if (ts.isImportTypeNode(node)) {
+			// The type-position import("..."): erased at runtime, a crossing in the full reading.
+			if (typeOnly && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
+				specs.push(node.argument.literal.text);
+			}
 		} else if (ts.isCallExpression(node)) {
-			// Dynamic import()/require() in value position; the type-position import("...") form is an ImportTypeNode,
-			// never a CallExpression.
+			// Dynamic import()/require() in value position.
 			const callee = node.expression;
 			const isImportCall = callee.kind === ts.SyntaxKind.ImportKeyword;
 			const isRequireCall = ts.isIdentifier(callee) && callee.text === "require";

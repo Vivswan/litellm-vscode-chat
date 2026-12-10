@@ -8,9 +8,10 @@
  *   the next feature directory lands -> the ban must not fail OPEN
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
+import { namedModules } from "../../../runtimeImportGraph";
 import { REPO_ROOT } from "../../../util/repoRoot";
 
 interface BiomeOverride {
@@ -28,12 +29,31 @@ interface BiomeOverride {
 }
 
 /**
- * Every module a file names, through TypeScript's own pre-processor: static, side-effect, re-export, literal dynamic
- * and require specifiers, plus the type-only declarations and inline import types tsc erases, because a root file
- * reaching into a feature for a type is a bridge too. A computed specifier names no module and is no bridge here.
+ * The repository's compiler options, so a specifier lands here exactly where tsc sends it: a sibling `agentTools.d.ts`
+ * ahead of `agentTools/index.ts`, a trailing slash to the index.
  */
-function namedModules(file: string): string[] {
-	return ts.preProcessFile(readFileSync(file, "utf8"), true, true).importedFiles.map((ref) => ref.fileName);
+const compilerOptions = ts.parseJsonConfigFileContent(
+	ts.readConfigFile(path.join(REPO_ROOT, "tsconfig.json"), ts.sys.readFile).config,
+	ts.sys,
+	REPO_ROOT
+).options;
+
+/**
+ * Where every literal specifier of a file lands, through TypeScript's own resolver; type-only forms count, because a
+ * root file reaching into a feature for a type is a bridge too. A computed specifier names no module and is no bridge
+ * here, and an unresolvable one lands nowhere.
+ */
+function resolvedImports(file: string): string[] {
+	return namedModules(file, readFileSync(file, "utf8")).flatMap((spec) => {
+		const resolved = ts.resolveModuleName(spec, file, compilerOptions, ts.sys).resolvedModule?.resolvedFileName;
+		return resolved === undefined ? [] : [resolved];
+	});
+}
+
+/** Whether `file` sits below `dir`, by path arithmetic, so the resolver's forward slashes and a Windows drive agree. */
+function isInside(dir: string, file: string): boolean {
+	const relative = path.relative(dir, path.resolve(file));
+	return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
 describe("extension/features cross-feature import ban", () => {
@@ -88,20 +108,12 @@ describe("extension/features cross-feature import ban", () => {
 			.map((entry) => entry.name)
 			.sort();
 		expect(rootFiles.length).toBeGreaterThan(1);
-		// A bridge is judged by where the specifier lands, not by its spelling: "./agentTools/wiring" and
-		// "../features/agentTools/wiring" are the same module.
+		// A bridge is judged by where the specifier lands, as tsc resolves it, not by its spelling: "./agentTools/wiring"
+		// and "../features/agentTools/wiring" are one module, and a bare "./agentTools" is the sibling file when one exists.
 		const importsFeatureDir = (file: string): boolean =>
-			namedModules(path.join(featuresDir, file)).some((module) => {
-				if (!module.startsWith(".")) {
-					return false;
-				}
-				const target = path.resolve(featuresDir, module);
-				return featureDirs.some((dir) => {
-					const root = path.join(featuresDir, dir);
-					// A bare "./<dir>" resolves to a sibling file of that name before the directory index, as tsc does.
-					return (target === root && !existsSync(`${root}.ts`)) || target.startsWith(`${root}${path.sep}`);
-				});
-			});
+			resolvedImports(path.join(featuresDir, file)).some((target) =>
+				featureDirs.some((dir) => isInside(path.join(featuresDir, dir), target))
+			);
 		const bridges = rootFiles.filter(importsFeatureDir);
 		expect(bridges).toEqual([]);
 	});
