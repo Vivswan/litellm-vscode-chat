@@ -3,6 +3,7 @@
  * under the same name, a real setContext leaks into the live-host suites whose contributions gate on the key, and the
  * real configuration watcher fires when the host decides rather than when the test does.
  */
+import { mock } from "node:test";
 import * as vscode from "vscode";
 import { Logger } from "../../../shared/logger";
 
@@ -22,18 +23,20 @@ export async function withWiringSpies<T>(fn: (spies: WiringSpies) => T | Promise
 	const registrations: RecordedRegistration[] = [];
 	const contextStates = new Map<string, unknown[]>();
 	const configListeners: ((event: vscode.ConfigurationChangeEvent) => void)[] = [];
-	const originalRegisterTool = vscode.lm.registerTool;
 	const originalExecuteCommand = vscode.commands.executeCommand;
-	const originalOnDidChangeConfiguration = vscode.workspace.onDidChangeConfiguration;
 
-	(vscode.lm as Record<string, unknown>).registerTool = (name: string, tool: vscode.LanguageModelTool<unknown>) => {
-		const record: RecordedRegistration = { name, tool, disposed: false };
-		registrations.push(record);
-		return new vscode.Disposable(() => {
-			record.disposed = true;
-		});
-	};
-	(vscode.commands as Record<string, unknown>).executeCommand = (command: string, ...args: unknown[]) => {
+	const registerTool = mock.method(
+		vscode.lm,
+		"registerTool",
+		(name: string, tool: vscode.LanguageModelTool<unknown>) => {
+			const record: RecordedRegistration = { name, tool, disposed: false };
+			registrations.push(record);
+			return new vscode.Disposable(() => {
+				record.disposed = true;
+			});
+		}
+	);
+	const executeCommand = mock.method(vscode.commands, "executeCommand", (command: string, ...args: unknown[]) => {
 		if (command === "setContext" && typeof args[0] === "string") {
 			const states = contextStates.get(args[0]) ?? [];
 			states.push(args[1]);
@@ -41,13 +44,15 @@ export async function withWiringSpies<T>(fn: (spies: WiringSpies) => T | Promise
 			return Promise.resolve(undefined);
 		}
 		return (originalExecuteCommand as (command: string, ...args: unknown[]) => Thenable<unknown>)(command, ...args);
-	};
-	(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = (
-		listener: (event: vscode.ConfigurationChangeEvent) => void
-	) => {
-		configListeners.push(listener);
-		return new vscode.Disposable(() => {});
-	};
+	});
+	const onDidChangeConfiguration = mock.method(
+		vscode.workspace,
+		"onDidChangeConfiguration",
+		(listener: (event: vscode.ConfigurationChangeEvent) => void) => {
+			configListeners.push(listener);
+			return new vscode.Disposable(() => {});
+		}
+	);
 
 	try {
 		return await fn({
@@ -60,9 +65,9 @@ export async function withWiringSpies<T>(fn: (spies: WiringSpies) => T | Promise
 			},
 		});
 	} finally {
-		(vscode.lm as Record<string, unknown>).registerTool = originalRegisterTool;
-		(vscode.commands as Record<string, unknown>).executeCommand = originalExecuteCommand;
-		(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = originalOnDidChangeConfiguration;
+		registerTool.mock.restore();
+		executeCommand.mock.restore();
+		onDidChangeConfiguration.mock.restore();
 	}
 }
 

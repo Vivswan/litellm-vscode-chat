@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import * as vscode from "vscode";
 import type { UsagePoller } from "../../../extension/servers/usage/poller";
 import { liveStatusItemSlots, realStatusItemCreationCount } from "../../../extension/ui/status";
@@ -38,7 +39,6 @@ suite("extension/wiring statusSlots", () => {
 		const lines: string[] = [];
 		const logger = makeLogger(lines);
 		const context = makeContext();
-		const origRegister = vscode.commands.registerCommand;
 		const fakePoller = {
 			store: {
 				onDidChange: () => ({ dispose() {} }),
@@ -47,10 +47,10 @@ suite("extension/wiring statusSlots", () => {
 			onDidRefresh: () => ({ dispose() {} }),
 			onDidStartRefresh: () => ({ dispose() {} }),
 		} as unknown as Pick<UsagePoller, "store" | "onDidRefresh" | "onDidStartRefresh">;
+		// The usage wiring registers openUsage, which the activated dev extension already owns in this host;
+		// capture instead of colliding.
+		const registerCommand = mock.method(vscode.commands, "registerCommand", () => ({ dispose() {} }));
 		try {
-			// The usage wiring registers openUsage, which the activated dev extension already owns in this host;
-			// capture instead of colliding. Stubbed inside the try so a throw below still restores it.
-			(vscode.commands as Record<string, unknown>).registerCommand = () => ({ dispose() {} });
 			wireStatusSurfaces(context, logger, () => false, windowVerdict().verdict);
 			wireUsageSurfaces(context, logger, {
 				usagePoller: fakePoller,
@@ -64,7 +64,7 @@ suite("extension/wiring statusSlots", () => {
 				"composing the wiring modules must not double-claim a slot"
 			);
 		} finally {
-			(vscode.commands as Record<string, unknown>).registerCommand = origRegister;
+			registerCommand.mock.restore();
 			for (const disposable of context.subscriptions) {
 				disposable.dispose();
 			}

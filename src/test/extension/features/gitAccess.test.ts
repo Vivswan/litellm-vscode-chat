@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import * as vscode from "vscode";
 import { documentLabel } from "../../../extension/features/gitAccess";
 
@@ -23,23 +24,23 @@ suite("extension/features gitAccess documentLabel", () => {
 		// A faithful stand-in for the host's multi-root asRelativePath: the workspace-folder name is prepended for
 		// contained files unless the caller opts out. If the label pipeline opted out, both files below would collapse
 		// into one "src/index.ts" and a model could not tell the user's two files apart.
-		const original = vscode.workspace.asRelativePath;
-		(vscode.workspace as Record<string, unknown>).asRelativePath = (
-			pathOrUri: vscode.Uri | string,
-			includeWorkspaceFolder?: boolean
-		) => {
-			const full = typeof pathOrUri === "string" ? pathOrUri : pathOrUri.path;
-			const match = /^\/(root-[ab])\/(.*)$/.exec(full);
-			if (match === null) {
-				return typeof pathOrUri === "string" ? pathOrUri : pathOrUri.fsPath;
+		const asRelativePath = mock.method(
+			vscode.workspace,
+			"asRelativePath",
+			(pathOrUri: vscode.Uri | string, includeWorkspaceFolder?: boolean) => {
+				const full = typeof pathOrUri === "string" ? pathOrUri : pathOrUri.path;
+				const match = /^\/(root-[ab])\/(.*)$/.exec(full);
+				if (match === null) {
+					return typeof pathOrUri === "string" ? pathOrUri : pathOrUri.fsPath;
+				}
+				return includeWorkspaceFolder === false ? (match[2] ?? full) : `${match[1] ?? ""}/${match[2] ?? ""}`;
 			}
-			return includeWorkspaceFolder === false ? (match[2] ?? full) : `${match[1] ?? ""}/${match[2] ?? ""}`;
-		};
+		);
 		try {
 			assert.strictEqual(documentLabel(vscode.Uri.file("/root-a/src/index.ts")), "root-a/src/index.ts");
 			assert.strictEqual(documentLabel(vscode.Uri.file("/root-b/src/index.ts")), "root-b/src/index.ts");
 		} finally {
-			(vscode.workspace as Record<string, unknown>).asRelativePath = original;
+			asRelativePath.mock.restore();
 		}
 	});
 });

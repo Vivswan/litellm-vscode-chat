@@ -7,6 +7,7 @@
 import * as assert from "node:assert";
 import * as os from "node:os";
 import * as path from "node:path";
+import { mock } from "node:test";
 import { HttpResponse, http } from "msw/http";
 import * as vscode from "vscode";
 import type { API, Change, Repository } from "../../../../extension/features/gitApi";
@@ -139,7 +140,7 @@ suite("extension/features/reviewComments commands", () => {
 	let saved: ReviewThreadsByUri[] = [];
 	let controller: ReviewCommentController | undefined;
 	let deps: ReviewCommandDeps;
-	let originals: Record<string, unknown> = {};
+	let restoreToasts: () => void;
 
 	setup(() => {
 		shown.length = 0;
@@ -149,14 +150,14 @@ suite("extension/features/reviewComments commands", () => {
 			shown.push({ level, message });
 			return Promise.resolve(undefined);
 		};
-		originals = {
-			info: vscode.window.showInformationMessage,
-			warn: vscode.window.showWarningMessage,
-			error: vscode.window.showErrorMessage,
+		const info = mock.method(vscode.window, "showInformationMessage", record("info"));
+		const warning = mock.method(vscode.window, "showWarningMessage", record("warning"));
+		const error = mock.method(vscode.window, "showErrorMessage", record("error"));
+		restoreToasts = () => {
+			info.mock.restore();
+			warning.mock.restore();
+			error.mock.restore();
 		};
-		(vscode.window as Record<string, unknown>).showInformationMessage = record("info");
-		(vscode.window as Record<string, unknown>).showWarningMessage = record("warning");
-		(vscode.window as Record<string, unknown>).showErrorMessage = record("error");
 		deps = {
 			oneShot: new OneShotClient({ userAgent: fixedHeaderValue("test-agent") }),
 			secrets: fakeSecrets(),
@@ -168,9 +169,7 @@ suite("extension/features/reviewComments commands", () => {
 
 	teardown(() => {
 		controller?.dispose();
-		(vscode.window as Record<string, unknown>).showInformationMessage = originals.info;
-		(vscode.window as Record<string, unknown>).showWarningMessage = originals.warn;
-		(vscode.window as Record<string, unknown>).showErrorMessage = originals.error;
+		restoreToasts();
 	});
 
 	function liveController(): ReviewCommentController {
@@ -675,15 +674,15 @@ suite("extension/features/reviewComments commands", () => {
 		// deliberately stopped.
 		await withCommentSpies(async () => {
 			liveController();
-			const originalWithProgress = vscode.window.withProgress;
-			(vscode.window as Record<string, unknown>).withProgress = (
-				_options: unknown,
-				task: (progress: unknown, token: vscode.CancellationToken) => Promise<unknown>
-			) => {
-				const source = new vscode.CancellationTokenSource();
-				source.cancel();
-				return task({ report: () => {} }, source.token);
-			};
+			const withProgress = mock.method(
+				vscode.window,
+				"withProgress",
+				(_options: unknown, task: (progress: unknown, token: vscode.CancellationToken) => Promise<unknown>) => {
+					const source = new vscode.CancellationTokenSource();
+					source.cancel();
+					return task({ report: () => {} }, source.token);
+				}
+			);
 			try {
 				const repo = fakeRepo({ head: "abc123", files: ["a.ts"] });
 				const shownBefore = shown.length;
@@ -692,7 +691,7 @@ suite("extension/features/reviewComments commands", () => {
 				);
 				assert.strictEqual(shown.length, shownBefore, "a cancelled run says nothing");
 			} finally {
-				(vscode.window as Record<string, unknown>).withProgress = originalWithProgress;
+				withProgress.mock.restore();
 			}
 		});
 	});
@@ -751,10 +750,10 @@ suite("extension/features/reviewComments commands", () => {
 		//
 		//   A notification promise settles when the user dismisses it  -> awaiting one inside the queued section would
 		//                                                                 let an ignored toast wedge the thread forever
-		(vscode.window as Record<string, unknown>).showWarningMessage = (message: string) => {
+		mock.method(vscode.window, "showWarningMessage", (message: string) => {
 			shown.push({ level: "warning", message });
 			return new Promise<undefined>(() => {});
-		};
+		});
 		// The first reply gets an empty answer, which is a warning notification. Its request is held so that the handler
 		// swap below cannot reach it: the swap waits for the request to arrive, not for the warning to show.
 		const held = requestHold();
@@ -798,12 +797,12 @@ suite("extension/features/reviewComments commands", () => {
 		const firstWarning = Promise.withResolvers<void>();
 		const secondWarning = Promise.withResolvers<void>();
 		let warnings = 0;
-		(vscode.window as Record<string, unknown>).showWarningMessage = (message: string) => {
+		mock.method(vscode.window, "showWarningMessage", (message: string) => {
 			shown.push({ level: "warning", message });
 			warnings += 1;
 			(warnings === 1 ? firstWarning : secondWarning).resolve();
 			return new Promise<undefined>(() => {});
-		};
+		});
 		await withCommentSpies(async (spies) => {
 			const live = liveController();
 			live.replaceFileThreads(vscode.Uri.parse("file:///workspace/a.ts"), [

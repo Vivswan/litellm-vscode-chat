@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import * as vscode from "vscode";
 import { catalogOff, ensureActivated } from "../../hostApiHelpers";
 import { serverPayload } from "./recordedEnv";
@@ -355,18 +356,17 @@ suite("extension/dashboard/panelIntegration", () => {
 
 	test("litellm.manage resolves through the legacy path in the test-mode host with the quick pick cancelled", async function () {
 		this.timeout(20000);
-		const origQuickPick = vscode.window.showQuickPick;
 		let opened = 0;
-		(vscode.window as Record<string, unknown>).showQuickPick = async () => {
+		const showQuickPick = mock.method(vscode.window, "showQuickPick", async () => {
 			opened += 1;
 			return undefined;
-		};
+		});
 		try {
 			// The REAL registered command, not a captured handler: this covers registerManageCommand's registration and
 			// the test-mode arm of the activation-time mode selection.
 			await vscode.commands.executeCommand("litellm.manage");
 		} finally {
-			(vscode.window as Record<string, unknown>).showQuickPick = origQuickPick;
+			showQuickPick.mock.restore();
 		}
 		assert.strictEqual(opened, 1, "the hub quick pick must open and a cancel must resolve cleanly");
 	});

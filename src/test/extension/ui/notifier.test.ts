@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import { APIConnectionError } from "openai";
 import * as vscode from "vscode";
 import type { DeclaredServerView } from "../../../extension/servers/serverSync/engine";
@@ -22,22 +23,19 @@ suite("extension/ui/notifier", () => {
 
 	setup(() => {
 		toasts = [];
-		const origInfo = vscode.window.showInformationMessage;
-		const origWarn = vscode.window.showWarningMessage;
-		const origError = vscode.window.showErrorMessage;
 		const record =
 			(kind: "info" | "warning" | "error") =>
 			async (message: string, ...buttons: string[]) => {
 				toasts.push({ kind, message, buttons });
 				return undefined;
 			};
-		(vscode.window as Record<string, unknown>).showInformationMessage = record("info");
-		(vscode.window as Record<string, unknown>).showWarningMessage = record("warning");
-		(vscode.window as Record<string, unknown>).showErrorMessage = record("error");
+		const info = mock.method(vscode.window, "showInformationMessage", record("info"));
+		const warning = mock.method(vscode.window, "showWarningMessage", record("warning"));
+		const error = mock.method(vscode.window, "showErrorMessage", record("error"));
 		restore = () => {
-			(vscode.window as Record<string, unknown>).showInformationMessage = origInfo;
-			(vscode.window as Record<string, unknown>).showWarningMessage = origWarn;
-			(vscode.window as Record<string, unknown>).showErrorMessage = origError;
+			info.mock.restore();
+			warning.mock.restore();
+			error.mock.restore();
 		};
 	});
 
@@ -636,14 +634,13 @@ suite("extension/ui/notifier", () => {
 
 	test("Configure Now opens the dashboard, not the hub menu or a native editor", async () => {
 		const executed: string[] = [];
-		const origExecute = vscode.commands.executeCommand;
-		(vscode.commands as Record<string, unknown>).executeCommand = async (command: string) => {
+		const executeCommand = mock.method(vscode.commands, "executeCommand", async (command: string) => {
 			executed.push(command);
-		};
+		});
 		try {
 			await reconfigureAction("Configure Now").run();
 		} finally {
-			(vscode.commands as Record<string, unknown>).executeCommand = origExecute;
+			executeCommand.mock.restore();
 		}
 		assert.deepStrictEqual(executed, ["litellm.openDashboard"]);
 	});
@@ -652,18 +649,17 @@ suite("extension/ui/notifier", () => {
 	// lost here would be a byte lost from every toast and modal in the extension.
 	test("showMessage hands a secret-free message, detail, and labels to VS Code unchanged", async () => {
 		const calls: unknown[][] = [];
-		const origWarn = vscode.window.showWarningMessage;
-		(vscode.window as Record<string, unknown>).showWarningMessage = async (...args: unknown[]) => {
+		const showWarningMessage = mock.method(vscode.window, "showWarningMessage", async (...args: unknown[]) => {
 			calls.push(args);
 			return undefined;
-		};
+		});
 		const message = 'A server named "Prod (http://localhost:4000/v1)" already exists.';
 		const detail = "Overwriting replaces the entry and its stored secrets.\n\tTab, trailing space ";
 		try {
 			await showMessage("warning", message, ["Overwrite", "Skip"], { modal: true, detail });
 			await showMessage("warning", message, ["Overwrite"]);
 		} finally {
-			(vscode.window as Record<string, unknown>).showWarningMessage = origWarn;
+			showWarningMessage.mock.restore();
 		}
 		assert.deepStrictEqual(calls, [
 			[message, { modal: true, detail }, "Overwrite", "Skip"],
@@ -673,11 +669,10 @@ suite("extension/ui/notifier", () => {
 
 	test("showMessage masks a registered value in the message and a configured URL's registered password in the detail", async () => {
 		const calls: unknown[][] = [];
-		const origError = vscode.window.showErrorMessage;
-		(vscode.window as Record<string, unknown>).showErrorMessage = async (...args: unknown[]) => {
+		const showErrorMessage = mock.method(vscode.window, "showErrorMessage", async (...args: unknown[]) => {
 			calls.push(args);
 			return undefined;
-		};
+		});
 		Logger.registerSecrets(["toast-key-Q7-marker", "toast-pass-Q7"]);
 		try {
 			await showMessage("error", "LiteLLM: 401 for toast-key-Q7-marker", ["Reconfigure"], {
@@ -685,7 +680,7 @@ suite("extension/ui/notifier", () => {
 				detail: "Seen at http://user:toast-pass-Q7@localhost:4000/v1",
 			});
 		} finally {
-			(vscode.window as Record<string, unknown>).showErrorMessage = origError;
+			showErrorMessage.mock.restore();
 		}
 		assert.deepStrictEqual(calls, [
 			[

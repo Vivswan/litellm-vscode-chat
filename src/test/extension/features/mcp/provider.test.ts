@@ -4,6 +4,7 @@
  * every kind of credential at once.
  */
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import { HttpResponse, http } from "msw/http";
 import * as vscode from "vscode";
 import { createMcpServerDefinitionProvider } from "../../../../extension/features/mcp/provider";
@@ -699,21 +700,22 @@ suite("extension/features/mcp", () => {
 			// the call under test is bracketed by BOTH indices, captured inside the synchronous callback: a lower bound
 			// alone proves nothing here (these arrays start empty, so it is always zero), and the window that actually
 			// admits a stray registration is the await AFTER the call.
-			const originalRegister = vscode.lm.registerMcpServerDefinitionProvider;
-			const originalOnDidChangeConfiguration = vscode.workspace.onDidChangeConfiguration;
-			(vscode.lm as Record<string, unknown>).registerMcpServerDefinitionProvider = (
-				_id: string,
-				provider: vscode.McpServerDefinitionProvider
-			) => {
-				registrations.push(provider);
-				return new vscode.Disposable(() => {});
-			};
-			(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = (
-				listener: (event: vscode.ConfigurationChangeEvent) => unknown
-			) => {
-				configListeners.push(listener);
-				return new vscode.Disposable(() => {});
-			};
+			const registerMcpServerDefinitionProvider = mock.method(
+				vscode.lm,
+				"registerMcpServerDefinitionProvider",
+				(_id: string, provider: vscode.McpServerDefinitionProvider) => {
+					registrations.push(provider);
+					return new vscode.Disposable(() => {});
+				}
+			);
+			const onDidChangeConfiguration = mock.method(
+				vscode.workspace,
+				"onDidChangeConfiguration",
+				(listener: (event: vscode.ConfigurationChangeEvent) => unknown) => {
+					configListeners.push(listener);
+					return new vscode.Disposable(() => {});
+				}
+			);
 
 			const context = {
 				subscriptions: [] as vscode.Disposable[],
@@ -769,8 +771,8 @@ suite("extension/features/mcp", () => {
 					},
 				} as WiredSpies);
 			} finally {
-				(vscode.lm as Record<string, unknown>).registerMcpServerDefinitionProvider = originalRegister;
-				(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = originalOnDidChangeConfiguration;
+				registerMcpServerDefinitionProvider.mock.restore();
+				onDidChangeConfiguration.mock.restore();
 			}
 		}
 
