@@ -1,3 +1,4 @@
+import { mock } from "node:test";
 import type { JsonBodyType } from "msw";
 import { http } from "msw/http";
 import * as vscode from "vscode";
@@ -29,22 +30,26 @@ export async function withConfig<T>(
 	sectionValues: Record<string, unknown>,
 	fn: () => T | Promise<T>
 ): Promise<Awaited<T>> {
-	const originalGetConfiguration = vscode.workspace.getConfiguration;
-	vscode.workspace.getConfiguration = ((section?: string, scope?: vscode.ConfigurationScope | null) => {
-		if (section === "litellm-vscode-chat") {
-			return {
-				get: (key: string, defaultValue?: unknown) =>
-					Object.hasOwn(sectionValues, key) ? sectionValues[key] : defaultValue,
-				inspect: (key: string) =>
-					Object.hasOwn(sectionValues, key) ? { key, globalValue: sectionValues[key] } : { key },
-			} as unknown as vscode.WorkspaceConfiguration;
+	const original = vscode.workspace.getConfiguration;
+	const getConfiguration = mock.method(
+		vscode.workspace,
+		"getConfiguration",
+		(section?: string, scope?: vscode.ConfigurationScope | null) => {
+			if (section === "litellm-vscode-chat") {
+				return {
+					get: (key: string, defaultValue?: unknown) =>
+						Object.hasOwn(sectionValues, key) ? sectionValues[key] : defaultValue,
+					inspect: (key: string) =>
+						Object.hasOwn(sectionValues, key) ? { key, globalValue: sectionValues[key] } : { key },
+				} as unknown as vscode.WorkspaceConfiguration;
+			}
+			return original(section, scope);
 		}
-		return originalGetConfiguration(section, scope);
-	}) as unknown as typeof vscode.workspace.getConfiguration;
+	);
 	try {
 		return await fn();
 	} finally {
-		vscode.workspace.getConfiguration = originalGetConfiguration;
+		getConfiguration.mock.restore();
 	}
 }
 
@@ -54,19 +59,12 @@ export async function withConfig<T>(
  * afterwards.
  */
 export async function withWorkspaceFolder<T>(folderPath: string, fn: () => T | Promise<T>): Promise<Awaited<T>> {
-	const descriptor = Object.getOwnPropertyDescriptor(vscode.workspace, "workspaceFolders");
-	Object.defineProperty(vscode.workspace, "workspaceFolders", {
-		configurable: true,
-		value: [{ uri: vscode.Uri.file(folderPath), name: folderPath, index: 0 } satisfies vscode.WorkspaceFolder],
-	});
+	const folders = [{ uri: vscode.Uri.file(folderPath), name: folderPath, index: 0 } satisfies vscode.WorkspaceFolder];
+	const workspaceFolders = mock.getter(vscode.workspace, "workspaceFolders", () => folders);
 	try {
 		return await fn();
 	} finally {
-		if (descriptor === undefined) {
-			Reflect.deleteProperty(vscode.workspace, "workspaceFolders");
-		} else {
-			Object.defineProperty(vscode.workspace, "workspaceFolders", descriptor);
-		}
+		workspaceFolders.mock.restore();
 	}
 }
 
