@@ -458,7 +458,7 @@
 	"Ghost text suggestions from a LiteLLM model. Requires enabling this and choosing a model below.": "Ghost text suggestions from a LiteLLM model. Requires enabling this and choosing a model below.",
 	"GitHub repository": "GitHub repository",
 	"Gives Copilot's agent tools that read this extension's diagnostics and configuration. Each tool that changes something has its own switch below.": "Gives Copilot's agent tools that read this extension's diagnostics and configuration. Each tool that changes something has its own switch below.",
-	"Hard bound for one chat, commit-message, pull-request-description, or consult-tool call.": "Hard bound for one chat, commit-message, pull-request-description, or consult-tool call.",
+	"Hard bound for one chat, commit-message, pull-request-description, consult-tool, or review-comment call.": "Hard bound for one chat, commit-message, pull-request-description, consult-tool, or review-comment call.",
 	"Hard bound for one model discovery attempt; transient failures are retried.": "Hard bound for one model discovery attempt; transient failures are retried.",
 	"Header name": "Header name",
 	"Header value": "Header value",

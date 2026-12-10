@@ -4,17 +4,10 @@ import { documentLabel } from "../../../extension/features/gitAccess";
 
 suite("extension/features gitAccess documentLabel", () => {
 	test("a file outside every workspace folder is labelled by name, never by its absolute path", () => {
-		// The host hands an uncontained URI back untouched, and that string is the absolute path, home directory
-		// included. The label rides into a model prompt, so only the file's own name may leave.
-		const original = vscode.workspace.asRelativePath;
-		(vscode.workspace as Record<string, unknown>).asRelativePath = (pathOrUri: vscode.Uri | string) =>
-			typeof pathOrUri === "string" ? pathOrUri : pathOrUri.fsPath;
-		try {
-			const outside = vscode.Uri.file("/outside/project/source.ts");
-			assert.strictEqual(documentLabel(outside), "source.ts");
-		} finally {
-			(vscode.workspace as Record<string, unknown>).asRelativePath = original;
-		}
+		// Through the real host API: it hands an uncontained URI back untouched, and that string is the absolute path,
+		// home directory included. The label rides into a model prompt, so only the file's own name may leave.
+		const outside = vscode.Uri.file("/outside/project/source.ts");
+		assert.strictEqual(documentLabel(outside), "source.ts");
 	});
 
 	test("multi-root: same-named files in different roots keep distinct labels", () => {

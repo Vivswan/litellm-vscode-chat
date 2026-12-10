@@ -11,7 +11,6 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { runtimeImports } from "../../../runtimeImportGraph";
 import { REPO_ROOT } from "../../../util/repoRoot";
 
 interface BiomeOverride {
@@ -29,21 +28,12 @@ interface BiomeOverride {
 }
 
 /**
- * Every module a file names: the shared scanner's runtime edges (static, side-effect, dynamic, re-export), plus the
- * type-only declarations it erases, because a root file reaching into a feature for a type is a bridge too.
+ * Every module a file names, through TypeScript's own pre-processor: static, side-effect, re-export, literal dynamic
+ * and require specifiers, plus the type-only declarations and inline import types tsc erases, because a root file
+ * reaching into a feature for a type is a bridge too. A computed specifier names no module and is no bridge here.
  */
 function namedModules(file: string): string[] {
-	const source = readFileSync(file, "utf8");
-	const declared = ts
-		.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
-		.statements.filter((statement) => ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement))
-		.flatMap((statement) =>
-			statement.moduleSpecifier !== undefined && ts.isStringLiteralLike(statement.moduleSpecifier)
-				? [statement.moduleSpecifier.text]
-				: []
-		);
-
-	return [...runtimeImports(file, source).specs, ...declared];
+	return ts.preProcessFile(readFileSync(file, "utf8"), true, true).importedFiles.map((ref) => ref.fileName);
 }
 
 describe("extension/features cross-feature import ban", () => {
@@ -97,10 +87,19 @@ describe("extension/features cross-feature import ban", () => {
 			.map((entry) => entry.name)
 			.sort();
 		expect(rootFiles.length).toBeGreaterThan(1);
+		// A bridge is judged by where the specifier lands, not by its spelling: "./agentTools/wiring" and
+		// "../features/agentTools/wiring" are the same module.
 		const importsFeatureDir = (file: string): boolean =>
-			namedModules(path.join(featuresDir, file)).some((module) =>
-				featureDirs.some((dir) => module === `./${dir}` || module.startsWith(`./${dir}/`))
-			);
+			namedModules(path.join(featuresDir, file)).some((module) => {
+				if (!module.startsWith(".")) {
+					return false;
+				}
+				const target = path.resolve(featuresDir, module);
+				return featureDirs.some((dir) => {
+					const root = path.join(featuresDir, dir);
+					return target === root || target.startsWith(`${root}${path.sep}`);
+				});
+			});
 		const bridges = rootFiles.filter(importsFeatureDir);
 		expect(bridges).toEqual([]);
 	});

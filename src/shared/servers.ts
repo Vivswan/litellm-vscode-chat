@@ -104,14 +104,8 @@ export function unexpectedFailureCount(statuses: readonly ServerStatus[]): numbe
 	return unexpectedServerFailures(statuses).length;
 }
 
-/**
- * Typed to the two fields it actually reads, not the whole ServerStatus, so a surface holding a narrower mirror of a
- * status can hide removed groups through THIS predicate instead of restating the rule.
- */
-export function isHiddenGroupServerStatus(status: {
-	readonly state: ServerStatus["state"];
-	readonly hiddenByRemoval?: boolean | undefined;
-}): boolean {
+/** A removed group the host still serves, hidden by tombstone (#316): every status surface asks this one predicate. */
+export function isHiddenGroupServerStatus(status: ServerStatus): boolean {
 	return status.state === "ok" && status.hiddenByRemoval === true;
 }
 

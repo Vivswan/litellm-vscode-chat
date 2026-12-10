@@ -471,7 +471,9 @@ export function numberSettingPresentation(id: NumberSettingId): NumberSettingPre
 		case "chat.timeout":
 			return {
 				label: l10n.t("Request timeout"),
-				description: l10n.t("Hard bound for one chat, commit-message, pull-request-description, or consult-tool call."),
+				description: l10n.t(
+					"Hard bound for one chat, commit-message, pull-request-description, consult-tool, or review-comment call."
+				),
 				unit: l10n.t({ message: "ms", comment: ["Abbreviation for milliseconds; unit suffix after duration inputs."] }),
 			};
 		case "chat.maxToolsPerRequest":

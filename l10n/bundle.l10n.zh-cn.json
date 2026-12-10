@@ -423,7 +423,7 @@
 	"Ghost text suggestions from a LiteLLM model. Requires enabling this and choosing a model below.": "由 LiteLLM 模型提供幽灵文本补全建议。需要同时启用此项并在下方选择模型。",
 	"GitHub repository": "GitHub 仓库",
 	"Gives Copilot's agent tools that read this extension's diagnostics and configuration. Each tool that changes something has its own switch below.": "为 Copilot 的代理提供读取本扩展诊断信息和配置的工具。每个会做出更改的工具在下方都有自己的开关。",
-	"Hard bound for one chat, commit-message, pull-request-description, or consult-tool call.": "单次聊天、提交消息、拉取请求描述或咨询工具调用的硬性上限。",
+	"Hard bound for one chat, commit-message, pull-request-description, consult-tool, or review-comment call.": "单次聊天、提交消息、拉取请求描述、咨询工具或评审评论调用的硬性上限。",
 	"Hard bound for one model discovery attempt; transient failures are retried.": "单次模型发现尝试的硬性上限; 瞬时失败会重试。",
 	"Header name": "标头名称",
 	"Header value": "标头值",
