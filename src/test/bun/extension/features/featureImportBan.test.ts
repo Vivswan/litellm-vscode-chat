@@ -8,7 +8,7 @@
  *   the next feature directory lands -> the ban must not fail OPEN
  */
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { REPO_ROOT } from "../../../util/repoRoot";
@@ -82,8 +82,9 @@ describe("extension/features cross-feature import ban", () => {
 		const featuresDir = path.join(REPO_ROOT, "src", "extension", "features");
 		const entries = readdirSync(featuresDir, { withFileTypes: true });
 		const featureDirs = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+		// Declaration files count too: a type reached through one is a bridge like any other.
 		const rootFiles = entries
-			.filter((entry) => entry.isFile() && entry.name.endsWith(".ts") && !entry.name.endsWith(".d.ts"))
+			.filter((entry) => entry.isFile() && entry.name.endsWith(".ts"))
 			.map((entry) => entry.name)
 			.sort();
 		expect(rootFiles.length).toBeGreaterThan(1);
@@ -97,7 +98,8 @@ describe("extension/features cross-feature import ban", () => {
 				const target = path.resolve(featuresDir, module);
 				return featureDirs.some((dir) => {
 					const root = path.join(featuresDir, dir);
-					return target === root || target.startsWith(`${root}${path.sep}`);
+					// A bare "./<dir>" resolves to a sibling file of that name before the directory index, as tsc does.
+					return (target === root && !existsSync(`${root}.ts`)) || target.startsWith(`${root}${path.sep}`);
 				});
 			});
 		const bridges = rootFiles.filter(importsFeatureDir);
