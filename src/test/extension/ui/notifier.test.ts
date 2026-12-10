@@ -633,26 +633,22 @@ suite("extension/ui/notifier", () => {
 	});
 
 	test("Configure Now opens the dashboard, not the hub menu or a native editor", async () => {
-		const executed: string[] = [];
-		const executeCommand = mock.method(vscode.commands, "executeCommand", async (command: string) => {
-			executed.push(command);
-		});
+		const executeCommand = mock.method(vscode.commands, "executeCommand", async (_command: string) => {});
 		try {
 			await reconfigureAction("Configure Now").run();
 		} finally {
 			executeCommand.mock.restore();
 		}
-		assert.deepStrictEqual(executed, ["litellm.openDashboard"]);
+		assert.deepStrictEqual(
+			executeCommand.mock.calls.map((call) => call.arguments[0]),
+			["litellm.openDashboard"]
+		);
 	});
 
 	// The door is the one place toast text is masked, so it must change nothing in text that carries no value: a byte
 	// lost here would be a byte lost from every toast and modal in the extension.
 	test("showMessage hands a secret-free message, detail, and labels to VS Code unchanged", async () => {
-		const calls: unknown[][] = [];
-		const showWarningMessage = mock.method(vscode.window, "showWarningMessage", async (...args: unknown[]) => {
-			calls.push(args);
-			return undefined;
-		});
+		const showWarningMessage = mock.method(vscode.window, "showWarningMessage", async () => undefined);
 		const message = 'A server named "Prod (http://localhost:4000/v1)" already exists.';
 		const detail = "Overwriting replaces the entry and its stored secrets.\n\tTab, trailing space ";
 		try {
@@ -661,18 +657,17 @@ suite("extension/ui/notifier", () => {
 		} finally {
 			showWarningMessage.mock.restore();
 		}
-		assert.deepStrictEqual(calls, [
-			[message, { modal: true, detail }, "Overwrite", "Skip"],
-			[message, "Overwrite"],
-		]);
+		assert.deepStrictEqual(
+			showWarningMessage.mock.calls.map((call) => call.arguments),
+			[
+				[message, { modal: true, detail }, "Overwrite", "Skip"],
+				[message, "Overwrite"],
+			]
+		);
 	});
 
 	test("showMessage masks a registered value in the message and a configured URL's registered password in the detail", async () => {
-		const calls: unknown[][] = [];
-		const showErrorMessage = mock.method(vscode.window, "showErrorMessage", async (...args: unknown[]) => {
-			calls.push(args);
-			return undefined;
-		});
+		const showErrorMessage = mock.method(vscode.window, "showErrorMessage", async () => undefined);
 		Logger.registerSecrets(["toast-key-Q7-marker", "toast-pass-Q7"]);
 		try {
 			await showMessage("error", "LiteLLM: 401 for toast-key-Q7-marker", ["Reconfigure"], {
@@ -682,12 +677,15 @@ suite("extension/ui/notifier", () => {
 		} finally {
 			showErrorMessage.mock.restore();
 		}
-		assert.deepStrictEqual(calls, [
+		assert.deepStrictEqual(
+			showErrorMessage.mock.calls.map((call) => call.arguments),
 			[
-				"LiteLLM: 401 for [redacted]",
-				{ modal: true, detail: "Seen at http://user:[redacted]@localhost:4000/v1" },
-				"Reconfigure",
-			],
-		]);
+				[
+					"LiteLLM: 401 for [redacted]",
+					{ modal: true, detail: "Seen at http://user:[redacted]@localhost:4000/v1" },
+					"Reconfigure",
+				],
+			]
+		);
 	});
 });
