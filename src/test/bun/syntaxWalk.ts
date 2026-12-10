@@ -1,5 +1,6 @@
 /**
- * The syntactic reads the bun-tree audits share (childProcessTimeoutCoverage.test.ts, listScaledBackoffCoverage.test.ts).
+ * The syntactic reads the bun-tree audits share (childProcessTimeoutCoverage.test.ts, listScaledBackoffCoverage.test.ts,
+ * extension/features/probeCarveOut.test.ts).
  * Everything here is parser-only: no type checker, no program, so a read never depends on how a symbol resolves.
  */
 import { readFileSync, statSync } from "node:fs";
