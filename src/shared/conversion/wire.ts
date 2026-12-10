@@ -16,7 +16,7 @@ export interface EphemeralCacheControl {
 
 export interface OpenAIFunctionToolDef {
 	type: "function";
-	function: { name: string; description?: string; parameters?: object };
+	function: { name: string; description?: string; parameters?: Record<string, unknown> };
 	cache_control?: EphemeralCacheControl;
 }
 

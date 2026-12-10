@@ -1,3 +1,11 @@
+import type {
+	FunctionTool,
+	ResponseFunctionCallOutputItem,
+	ResponseInputContent,
+	ResponseInputItem,
+	ResponseOutputRefusal,
+	ResponseOutputText,
+} from "openai/resources/responses/responses";
 import type * as vscode from "vscode";
 import { convertMessages } from "./messages";
 import { countTextTokens } from "./textTokens";
@@ -102,7 +110,74 @@ export function estimateMessagesTokens(
 	return estimateWireMessagesTokens(convertMessages(msgs, options));
 }
 
-export function estimateToolTokens(tools: readonly OpenAIFunctionToolDef[] | undefined): number {
+/** Every content part a Responses input message or function call output can carry. */
+type ResponsesContentPart =
+	| ResponseInputContent
+	| ResponseFunctionCallOutputItem
+	| ResponseOutputText
+	| ResponseOutputRefusal;
+
+/** The same per-media figures as the chat blocks: the estimate is endpoint-neutral by construction. */
+function responsesContentPartTokens(part: ResponsesContentPart): number {
+	switch (part.type) {
+		case "input_text":
+		case "output_text":
+			return countTextTokens(part.text);
+		case "refusal":
+			return countTextTokens(part.refusal);
+		case "input_image":
+			return IMAGE_TOKEN_ESTIMATE;
+		case "input_file":
+			return PDF_TOKEN_ESTIMATE;
+		default:
+			return part satisfies never;
+	}
+}
+
+function responsesContentTokens(content: string | readonly ResponsesContentPart[]): number {
+	if (typeof content === "string") {
+		return countTextTokens(content);
+	}
+	let total = 0;
+	for (const part of content) {
+		total += responsesContentPartTokens(part);
+	}
+	return total;
+}
+
+/**
+ * Item kinds this extension never builds (computer, shell, MCP, references) price zero: nothing here knows what they
+ * carry.
+ */
+function responsesItemTokens(item: ResponseInputItem): number {
+	switch (item.type) {
+		case undefined:
+		case "message":
+			return "content" in item ? responsesContentTokens(item.content) : 0;
+		case "function_call":
+			return countTextTokens(item.name + item.arguments);
+		case "function_call_output":
+			return responsesContentTokens(item.output);
+		case "reasoning":
+			// Encrypted ciphertext is not tokens the estimate can see, and the replayed summary is empty.
+			return 0;
+		default:
+			return 0;
+	}
+}
+
+/** The Responses twin of estimateWireMessagesTokens: callers price the very array they send. */
+export function estimateResponsesInputTokens(items: readonly ResponseInputItem[]): number {
+	let total = 0;
+	for (const item of items) {
+		total += responsesItemTokens(item);
+	}
+	return total;
+}
+
+export function estimateToolTokens(
+	tools: readonly OpenAIFunctionToolDef[] | readonly FunctionTool[] | undefined
+): number {
 	if (!tools || tools.length === 0) {
 		return 0;
 	}

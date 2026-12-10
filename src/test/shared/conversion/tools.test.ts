@@ -1,6 +1,6 @@
 import * as assert from "node:assert";
 import * as vscode from "vscode";
-import { convertTools } from "../../../shared/conversion/tools";
+import { convertTools, type ResponsesToolConfig, toResponsesTools } from "../../../shared/conversion/tools";
 import { expectDefined } from "../../pureHelpers";
 
 suite("shared/conversion/tools", () => {
@@ -281,5 +281,56 @@ suite("shared/conversion/tools additional schema keywords", () => {
 		assert.strictEqual(Object.getPrototypeOf(params), Object.prototype, "the prototype must stay untouched");
 		assert.strictEqual(Object.hasOwn(params, "__proto__"), false);
 		assert.strictEqual(params.maximum, undefined, "nothing may be inherited from the schema value");
+	});
+});
+
+suite("shared/conversion/tools toResponsesTools", () => {
+	function convertedWith(
+		toolMode: vscode.LanguageModelChatToolMode,
+		...names: string[]
+	): ReturnType<typeof toResponsesTools> {
+		const converted = convertTools({
+			toolMode,
+			requestInitiator: "test",
+			tools: names.map((name) => ({ name, description: "", inputSchema: {} })),
+		} satisfies vscode.ProvideLanguageModelChatResponseOptions);
+		return toResponsesTools(expectDefined(converted));
+	}
+
+	test("flattens the sanitized chat definition into the SDK's function tool with strict false, under the wire name", () => {
+		// The expected literal is typed by the SDK, so the flat shape (name, description, parameters beside type) is
+		// the SDK's; the integer narrowing shows the sanitizer ran once, upstream of both endpoints.
+		const converted = expectDefined(
+			convertTools({
+				toolMode: vscode.LanguageModelChatToolMode.Required,
+				requestInitiator: "test",
+				tools: [
+					{
+						name: "1c_mcp_server-execute_query",
+						description: "Runs a query",
+						inputSchema: { type: "object", properties: { count: { type: "number" } } },
+					},
+				],
+			} satisfies vscode.ProvideLanguageModelChatResponseOptions)
+		);
+		const expected: ResponsesToolConfig = {
+			tools: [
+				{
+					type: "function",
+					name: "tool_1c_mcp_server-execute_query",
+					description: "Runs a query",
+					parameters: { type: "object", properties: { count: { type: "integer" } } },
+					strict: false,
+				},
+			],
+			tool_choice: { type: "function", name: "tool_1c_mcp_server-execute_query" },
+		};
+		assert.deepStrictEqual(toResponsesTools(converted), expected);
+	});
+
+	test("auto and required pass through unchanged", () => {
+		const { Auto, Required } = vscode.LanguageModelChatToolMode;
+		assert.strictEqual(convertedWith(Auto, "a", "b").tool_choice, "auto");
+		assert.strictEqual(convertedWith(Required, "a", "b").tool_choice, "required");
 	});
 });

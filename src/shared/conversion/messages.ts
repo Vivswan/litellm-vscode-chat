@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { type DataPartWireForm, type DataPartWireGates, dataPartWireForm } from "./dataPartForm";
 import { isImageMimeType, isSafeMimeType, isTextMimeType } from "./mime";
-import { thinkingPartCtor } from "./thinkingPart";
+import { encryptedReasoningStampSchema, thinkingPartCtor } from "./thinkingPart";
 import { isToolResultPart, pairToolCallIds, wireIdKey } from "./toolCallIds";
 import { wireToolName } from "./tools";
 import type {
@@ -29,23 +29,38 @@ export interface ConvertMessagesOptions {
 	replayReasoningContent?: boolean | undefined;
 }
 
-function imageDataPartToBlock(part: vscode.LanguageModelDataPart): OpenAIChatImageUrlContentBlock {
-	const base64 = Buffer.from(part.data).toString("base64");
-	return { type: "image_url", image_url: { url: `data:${part.mimeType.toLowerCase()};base64,${base64}` } };
+/**
+ * A media-heavy history would otherwise evict the whole issue-report buffer on every turn: one drop log per
+ * conversion, whether the part rode a tool result or a turn of its own.
+ */
+export function logOnce(log: LogFn | undefined): LogFn {
+	let logged = false;
+	return (message, data) => {
+		if (!logged) {
+			logged = true;
+			log?.(message, data);
+		}
+	};
+}
+
+/** The data URL the image and file blocks of both endpoints carry a binary part as. */
+export function dataPartDataUrl(part: vscode.LanguageModelDataPart): string {
+	return `data:${part.mimeType.toLowerCase()};base64,${Buffer.from(part.data).toString("base64")}`;
+}
+
+function imageUrlBlock(url: string): OpenAIChatImageUrlContentBlock {
+	return { type: "image_url", image_url: { url } };
 }
 
 function convertDataPartToContentBlock(
 	part: vscode.LanguageModelDataPart,
 	wire: DataPartWireForm
 ): OpenAIChatImageUrlContentBlock | OpenAIChatFileContentBlock | OpenAIChatInputAudioContentBlock | null {
-	const mime = part.mimeType.toLowerCase();
 	switch (wire.form) {
 		case "image":
-			return imageDataPartToBlock(part);
-		case "pdf": {
-			const base64 = Buffer.from(part.data).toString("base64");
-			return { type: "file", file: { file_data: `data:${mime};base64,${base64}` } };
-		}
+			return imageUrlBlock(dataPartDataUrl(part));
+		case "pdf":
+			return { type: "file", file: { file_data: dataPartDataUrl(part) } };
 		case "audio":
 			return {
 				type: "input_audio",
@@ -66,8 +81,29 @@ function decodeDataPartText(part: vscode.LanguageModelDataPart): string | null {
 	return null;
 }
 
+/**
+ * What a data part with no block at its position contributes: its decoded text, or nothing after the drop log. The
+ * mime is model-controlled on assistant turns and this log feeds the issue-report buffer, so it is allowlisted by
+ * shape.
+ */
+export function dataPartFallbackText(
+	part: vscode.LanguageModelDataPart,
+	role: Exclude<OpenAIChatRole, "tool">,
+	logDrop: LogFn
+): string | undefined {
+	const decoded = decodeDataPartText(part);
+	if (decoded !== null) {
+		return decoded;
+	}
+	logDrop("Skipping LanguageModelDataPart with no wire mapping", {
+		role,
+		mimeType: isSafeMimeType(part.mimeType) ? part.mimeType : "unparseable",
+	});
+	return undefined;
+}
+
 /** JSON.stringify returns undefined for values with no JSON rendering, so callers must treat undefined as dropped. */
-function extractPromptTsxText(part: vscode.LanguageModelPromptTsxPart): string | undefined {
+export function extractPromptTsxText(part: vscode.LanguageModelPromptTsxPart): string | undefined {
 	if (typeof part.value === "string") {
 		return part.value;
 	}
@@ -95,21 +131,18 @@ export function mapRole(message: vscode.LanguageModelChatRequestMessage, log?: L
 	return "system";
 }
 
-/**
- * Tool messages themselves never carry image blocks: LiteLLM forwards tool-message content verbatim and OpenAI-family
- * models reject image blocks there, so the images ride a user message after the turn instead.
- */
-interface ToolResultContent {
+/** One tool result flattened: its text, and the image data URLs each endpoint places in its own way. */
+export interface ToolResultContent {
 	text: string;
-	images: OpenAIChatImageUrlContentBlock[];
+	imageUrls: string[];
 }
 
-function collectToolResultContent(
+export function collectToolResultContent(
 	pr: vscode.LanguageModelToolResultPart,
 	gates: DataPartWireGates,
 	logDrop: LogFn
 ): ToolResultContent {
-	const images: OpenAIChatImageUrlContentBlock[] = [];
+	const imageUrls: string[] = [];
 	let text = "";
 	for (const c of pr.content ?? []) {
 		if (c instanceof vscode.LanguageModelTextPart) {
@@ -119,7 +152,7 @@ function collectToolResultContent(
 			if (wire.form === "text") {
 				text += decodeDataPartText(c) ?? "";
 			} else if (wire.form === "image") {
-				images.push(imageDataPartToBlock(c));
+				imageUrls.push(dataPartDataUrl(c));
 			} else if (isImageMimeType(c.mimeType)) {
 				logDrop("Tool returned image data which cannot be forwarded as tool result text");
 			} else {
@@ -145,20 +178,33 @@ function collectToolResultContent(
 			}
 		}
 	}
-	return { text, images };
+	return { text, imageUrls };
+}
+
+/**
+ * The exact arguments string the wire carries: stringify returns undefined for an input whose toJSON yields no
+ * rendering, and the wire requires a string, so that and a throwing input both ship "{}".
+ */
+export function toolCallArguments(input: unknown): string {
+	try {
+		return JSON.stringify(input ?? {}) ?? "{}";
+	} catch {
+		return "{}";
+	}
 }
 
 /**
  * A constant, never response-derived text: it tells the model these blocks are tool output, not a new user question.
  */
-const TOOL_IMAGES_LEAD_IN = "Images returned by the tool calls above:";
+export const TOOL_IMAGES_LEAD_IN = "Images returned by the tool calls above:";
 
-type ThinkingHistoryEntry =
+export type ThinkingHistoryEntry =
 	| { kind: "unsigned"; text: string }
 	| { kind: "signed"; text: string; signature: string }
-	| { kind: "redacted"; data: string };
+	| { kind: "redacted"; data: string }
+	| { kind: "encrypted"; id: string; encryptedContent: string };
 
-function extractThinkingHistoryEntry(part: unknown): ThinkingHistoryEntry | undefined {
+export function extractThinkingHistoryEntry(part: unknown): ThinkingHistoryEntry | undefined {
 	if (!part || typeof part !== "object" || part instanceof vscode.LanguageModelToolCallPart) {
 		return undefined;
 	}
@@ -173,6 +219,11 @@ function extractThinkingHistoryEntry(part: unknown): ThinkingHistoryEntry | unde
 	}
 	if (typeof metadata?.signature === "string") {
 		return { kind: "signed", text, signature: metadata.signature };
+	}
+	// A stamp missing a field is not ours: the part classifies below as it always did.
+	const stamp = encryptedReasoningStampSchema.safeParse(metadata);
+	if (stamp.success) {
+		return { kind: "encrypted", id: stamp.data.id, encryptedContent: stamp.data.encrypted_content };
 	}
 	if (thinkingPartCtor && part instanceof thinkingPartCtor) {
 		return { kind: "unsigned", text };
@@ -207,6 +258,9 @@ function foldThinkingBlocks(entries: readonly ThinkingHistoryEntry[]): FoldedThi
 				break;
 			case "unsigned":
 				pendingText += entry.text;
+				break;
+			case "encrypted":
+				// The chat wire has no block for it; responsesInput.ts replays the stamp on its own endpoint.
 				break;
 		}
 	}
@@ -280,15 +334,7 @@ export function convertMessages(
 			}
 		}
 	};
-	// A media-heavy history would otherwise evict the whole issue-report buffer on every turn: one drop log per
-	// conversion, whether the part rode a tool result or a turn of its own.
-	let loggedDroppedDataPart = false;
-	const logDroppedDataPart: LogFn = (message, data) => {
-		if (!loggedDroppedDataPart) {
-			loggedDroppedDataPart = true;
-			log?.(message, data);
-		}
-	};
+	const logDroppedDataPart = logOnce(log);
 	// One pairing decides every wire id; validation rejects on the same analysis, so both halves of a pair always ship
 	// the same id.
 	const pairing = pairToolCallIds(messages);
@@ -306,15 +352,11 @@ export function convertMessages(
 			} else if (part instanceof vscode.LanguageModelToolCallPart) {
 				// The pairing covers every tool-call part; `?? part.callId` only satisfies the type.
 				const id = pairing.wireIds.get(wireIdKey(messageIndex, partIndex)) ?? part.callId;
-				let args: string;
-				try {
-					// `?? "{}"`: stringify returns undefined for an input whose toJSON yields no rendering, and the
-					// wire requires an arguments string.
-					args = JSON.stringify(part.input ?? {}) ?? "{}";
-				} catch {
-					args = "{}";
-				}
-				toolCalls.push({ id, type: "function", function: { name: wireToolName(part.name), arguments: args } });
+				toolCalls.push({
+					id,
+					type: "function",
+					function: { name: wireToolName(part.name), arguments: toolCallArguments(part.input) },
+				});
 			} else if (isToolResultPart(part)) {
 				toolResults.push({
 					callId: pairing.wireIds.get(wireIdKey(messageIndex, partIndex)) ?? part.callId,
@@ -333,16 +375,9 @@ export function convertMessages(
 					}
 					contentBlocks.push(block);
 				} else {
-					const decoded = decodeDataPartText(part);
-					if (decoded !== null) {
+					const decoded = dataPartFallbackText(part, role, logDroppedDataPart);
+					if (decoded !== undefined) {
 						textParts.push(decoded);
-					} else {
-						// The mime is model-controlled on assistant turns and this log feeds the issue-report buffer,
-						// so it is allowlisted by shape.
-						logDroppedDataPart("Skipping LanguageModelDataPart with no wire mapping", {
-							role,
-							mimeType: isSafeMimeType(part.mimeType) ? part.mimeType : "unparseable",
-						});
 					}
 				}
 			} else if (part instanceof vscode.LanguageModelPromptTsxPart) {
@@ -376,8 +411,13 @@ export function convertMessages(
 			});
 		}
 
+		// Tool messages carry flat text only: LiteLLM forwards tool-message content verbatim and OpenAI-family models
+		// reject image blocks there, so the images ride a user message after the turn instead.
 		for (const tr of toolResults) {
-			push({ role: "tool", tool_call_id: tr.callId, content: tr.content.text }, tr.content.images);
+			push(
+				{ role: "tool", tool_call_id: tr.callId, content: tr.content.text },
+				tr.content.imageUrls.map(imageUrlBlock)
+			);
 		}
 
 		if (role === "user" && contentBlocks.length > 0) {

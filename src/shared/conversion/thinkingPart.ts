@@ -1,4 +1,18 @@
 import * as vscode from "vscode";
+import { z } from "zod";
+
+/**
+ * The metadata the Responses stream decoder stamps on a thinking part, and the one shape the history parser in
+ * messages.ts reads back as the "encrypted" kind: the contract between the two. The item id rides inside the opaque
+ * metadata, never on the part, because the host merges thinking parts and mints ids of its own.
+ */
+export const encryptedReasoningStampSchema = z.object({
+	type: z.literal("reasoning"),
+	id: z.string().min(1),
+	encrypted_content: z.string().min(1),
+});
+
+export type EncryptedReasoningStamp = z.infer<typeof encryptedReasoningStampSchema>;
 
 export type ThinkingPartCtor = new (text: string, id?: string, metadata?: unknown) => vscode.LanguageModelResponsePart;
 
