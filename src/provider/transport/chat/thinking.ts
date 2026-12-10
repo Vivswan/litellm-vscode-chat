@@ -1,11 +1,5 @@
-import * as l10n from "@vscode/l10n";
+import type { ThinkingContent } from "../streaming/partEmitter";
 import type { ChunkChoice, ChunkDelta, ThinkingBlock, ThinkingBlockDelta } from "./wire";
-
-export interface ThinkingContent {
-	text: string;
-	id?: string | undefined;
-	metadata?: unknown;
-}
 
 function structuredThinkingContents(raw: string | ThinkingBlock | undefined): ThinkingContent[] {
 	if (raw === undefined) {
@@ -52,32 +46,4 @@ export function extractThinking(choice: ChunkChoice, delta: ChunkDelta | undefin
 	}
 	const reasoning = delta?.reasoning_content || delta?.reasoning;
 	return reasoning ? [{ text: reasoning }] : [];
-}
-
-/**
- * A thrown error rather than a fallback text part: text parts round-trip into replayed chat history, and an error
- * surfaces in the chat UI and flows through the provider boundary's single-point logging. Static string only; nothing
- * response-derived.
- */
-export const REASONING_ONLY_RESPONSE_MESSAGE =
-	"The model produced only reasoning output, which this version of VS Code could not display: the LanguageModelThinkingPart API is missing or failed. Update VS Code to a version that supports thinking parts, or use a model that returns final text.";
-
-/** Lazy so the display string resolves through the l10n bundle at throw time, not module load. */
-export function reasoningOnlyResponseMessage(): string {
-	return l10n.t(
-		"The model produced only reasoning output, which this version of VS Code could not display: the LanguageModelThinkingPart API is missing or failed. Update VS Code to a version that supports thinking parts, or use a model that returns final text."
-	);
-}
-
-/**
- * Per-request aggregate of reasoning dropped because no thinking part could be built: counts and lengths only, never
- * the text. "parts" counts thinking items, not SSE chunks.
- */
-export interface DroppedReasoning {
-	parts: number;
-	length: number;
-}
-
-export function freshDroppedReasoning(): DroppedReasoning {
-	return { parts: 0, length: 0 };
 }

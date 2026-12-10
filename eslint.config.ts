@@ -112,9 +112,9 @@ const DOORS = [
 			"once.",
 	},
 	{
-		// A tool exit's text is masked upstream (agentTools/render.ts); the processor masks the one part it builds whole
-		// (the Sources trailer), while refusal and content deltas arrive in token-sized pieces no mask can judge.
-		doors: ["src/extension/features/modelFacingExit.ts", "src/provider/transport/chat/processor.ts"],
+		// A tool exit's text is masked upstream (agentTools/render.ts); the part emitter masks the one part it builds
+		// whole (the Sources trailer), while refusal and content deltas arrive in token-sized pieces no mask can judge.
+		doors: ["src/extension/features/modelFacingExit.ts", "src/provider/transport/streaming/partEmitter.ts"],
 		properties: [],
 		selectors: [
 			'NewExpression[callee.property.name="LanguageModelTextPart"]',
@@ -123,7 +123,7 @@ const DOORS = [
 		],
 		message:
 			"A model-facing text part is built by src/extension/features/modelFacingExit.ts (tool exits) or " +
-			"src/provider/transport/chat/processor.ts (chat replies), nowhere else.",
+			"src/provider/transport/streaming/partEmitter.ts (chat replies), nowhere else.",
 	},
 ] as const;
 
