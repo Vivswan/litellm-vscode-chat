@@ -127,6 +127,21 @@ describe("manifest contributions renderer", () => {
 		);
 	});
 
+	test("a provider icon file missing from the checkout is refused by path, and nothing renders: the manifest would otherwise name an image the package does not carry", () => {
+		const present = new Set(["assets/mark.svg"]);
+		const exists = (relative: string): boolean => present.has(relative);
+		const [provider] = renderLanguageModelChatProviders(
+			[],
+			{ light: "assets/mark.svg", dark: "assets/mark.svg" },
+			exists
+		);
+		assert.deepStrictEqual(provider?.icon, { light: "assets/mark.svg", dark: "assets/mark.svg" });
+		assert.throws(
+			() => renderLanguageModelChatProviders([], { light: "assets/mark.svg", dark: "assets/missing.svg" }, exists),
+			/the provider icon names a file that does not exist: assets\/missing\.svg/
+		);
+	});
+
 	test("a walkthrough step whose media file does not exist is refused by step and path, and nothing renders", () => {
 		const present = new Set(["assets/a.md"]);
 		const exists = (relative: string): boolean => present.has(relative);
