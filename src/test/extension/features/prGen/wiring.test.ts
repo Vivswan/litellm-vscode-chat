@@ -4,6 +4,7 @@
  * `apply`, so driving it is driving the deferred path.
  */
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import { HttpResponse, http } from "msw/http";
 import * as vscode from "vscode";
 import type { API, Branch, Repository } from "../../../../extension/features/gitApi";
@@ -243,13 +244,15 @@ function quietLogger(): Logger {
 suite("extension/features/prGen wiring", () => {
 	test("the command is registered even while the feature is off - executeCommand and keybindings do not read when-clauses", async () => {
 		const commandIds: string[] = [];
-		const originalRegisterCommand = vscode.commands.registerCommand;
-		const originalOnDidChangeConfiguration = vscode.workspace.onDidChangeConfiguration;
-		(vscode.commands as Record<string, unknown>).registerCommand = (id: string) => {
+		const registerCommand = mock.method(vscode.commands, "registerCommand", (id: string) => {
 			commandIds.push(id);
 			return new vscode.Disposable(() => {});
-		};
-		(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = () => new vscode.Disposable(() => {});
+		});
+		const onDidChangeConfiguration = mock.method(
+			vscode.workspace,
+			"onDidChangeConfiguration",
+			() => new vscode.Disposable(() => {})
+		);
 		try {
 			await withConfig({ "prGeneration.enabled": false }, () => {
 				wirePrGeneration(fakeContext(), quietLogger(), {
@@ -259,8 +262,8 @@ suite("extension/features/prGen wiring", () => {
 			});
 			assert.ok(commandIds.includes(CMD.generatePrDescription), "the palette command must exist regardless");
 		} finally {
-			(vscode.commands as Record<string, unknown>).registerCommand = originalRegisterCommand;
-			(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = originalOnDidChangeConfiguration;
+			registerCommand.mock.restore();
+			onDidChangeConfiguration.mock.restore();
 		}
 	});
 });
@@ -298,22 +301,22 @@ suite("extension/features/prGen activation-failure logging", () => {
 		const lines: string[] = [];
 		const buffered: string[] = [];
 		const listeners: ((event: vscode.ConfigurationChangeEvent) => void)[] = [];
-		const originalRegisterCommand = vscode.commands.registerCommand;
-		const originalOnDidChangeConfiguration = vscode.workspace.onDidChangeConfiguration;
-		const originalGetExtension = vscode.extensions.getExtension;
-		(vscode.commands as Record<string, unknown>).registerCommand = () => new vscode.Disposable(() => {});
-		(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = (
-			listener: (event: vscode.ConfigurationChangeEvent) => void
-		) => {
-			listeners.push(listener);
-			return new vscode.Disposable(() => {});
-		};
+		const registerCommand = mock.method(vscode.commands, "registerCommand", () => new vscode.Disposable(() => {}));
+		const onDidChangeConfiguration = mock.method(
+			vscode.workspace,
+			"onDidChangeConfiguration",
+			(listener: (event: vscode.ConfigurationChangeEvent) => void) => {
+				listeners.push(listener);
+				return new vscode.Disposable(() => {});
+			}
+		);
 		// vscode.extensions.onDidChange is getter-only and cannot be stubbed; the real one never fires here, so the
 		// wiring's subscription is harmless.
-		(vscode.extensions as Record<string, unknown>).getExtension = (id: string) =>
+		const getExtension = mock.method(vscode.extensions, "getExtension", (id: string) =>
 			id === "GitHub.vscode-pull-request-github"
 				? { isActive: false, exports: undefined, activate: () => Promise.reject(new Error("broken install")) }
-				: undefined;
+				: undefined
+		);
 		try {
 			await withConfig(MODEL_CONFIG, async () => {
 				wirePrGeneration(
@@ -340,9 +343,9 @@ suite("extension/features/prGen activation-failure logging", () => {
 				});
 			});
 		} finally {
-			(vscode.commands as Record<string, unknown>).registerCommand = originalRegisterCommand;
-			(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = originalOnDidChangeConfiguration;
-			(vscode.extensions as Record<string, unknown>).getExtension = originalGetExtension;
+			registerCommand.mock.restore();
+			onDidChangeConfiguration.mock.restore();
+			getExtension.mock.restore();
 		}
 	}
 
@@ -596,18 +599,20 @@ suite("extension/features/prGen send", () => {
 	};
 
 	function sendOf(): ReturnType<typeof wirePrGeneration>["prSend"] {
-		const originalRegisterCommand = vscode.commands.registerCommand;
-		const originalOnDidChangeConfiguration = vscode.workspace.onDidChangeConfiguration;
-		(vscode.commands as Record<string, unknown>).registerCommand = () => new vscode.Disposable(() => {});
-		(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = () => new vscode.Disposable(() => {});
+		const registerCommand = mock.method(vscode.commands, "registerCommand", () => new vscode.Disposable(() => {}));
+		const onDidChangeConfiguration = mock.method(
+			vscode.workspace,
+			"onDidChangeConfiguration",
+			() => new vscode.Disposable(() => {})
+		);
 		try {
 			return wirePrGeneration(fakeContext(), quietLogger(), {
 				oneShot: new OneShotClient({ userAgent: fixedHeaderValue("test-agent") }),
 				outputChannel: { appendLine() {} } as unknown as vscode.OutputChannel,
 			}).prSend;
 		} finally {
-			(vscode.commands as Record<string, unknown>).registerCommand = originalRegisterCommand;
-			(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = originalOnDidChangeConfiguration;
+			registerCommand.mock.restore();
+			onDidChangeConfiguration.mock.restore();
 		}
 	}
 

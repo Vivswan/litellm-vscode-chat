@@ -6,6 +6,7 @@
  */
 
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import * as vscode from "vscode";
 import { classifyOverall, overallStatusText } from "../../../dashboard/presenters";
 import { buildDashboardState, type SettingsReader } from "../../../extension/dashboard/state";
@@ -40,22 +41,19 @@ suite("extension/ui statusVocabulary (cross-surface table, host half)", () => {
 
 	setup(() => {
 		toasts = [];
-		const origInfo = vscode.window.showInformationMessage;
-		const origWarn = vscode.window.showWarningMessage;
-		const origError = vscode.window.showErrorMessage;
 		const record =
 			(kind: "info" | "warning" | "error") =>
 			async (message: string): Promise<undefined> => {
 				toasts.push({ kind, message });
 				return undefined;
 			};
-		(vscode.window as Record<string, unknown>).showInformationMessage = record("info");
-		(vscode.window as Record<string, unknown>).showWarningMessage = record("warning");
-		(vscode.window as Record<string, unknown>).showErrorMessage = record("error");
+		const info = mock.method(vscode.window, "showInformationMessage", record("info"));
+		const warning = mock.method(vscode.window, "showWarningMessage", record("warning"));
+		const error = mock.method(vscode.window, "showErrorMessage", record("error"));
 		restore = () => {
-			(vscode.window as Record<string, unknown>).showInformationMessage = origInfo;
-			(vscode.window as Record<string, unknown>).showWarningMessage = origWarn;
-			(vscode.window as Record<string, unknown>).showErrorMessage = origError;
+			info.mock.restore();
+			warning.mock.restore();
+			error.mock.restore();
 		};
 	});
 	teardown(() => {

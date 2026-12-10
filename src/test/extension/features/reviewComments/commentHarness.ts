@@ -3,6 +3,7 @@
  * back off it; wiring.test.ts pins the recorded shapes against the real API in one separate test, so the double cannot
  * drift into fiction.
  */
+import { mock } from "node:test";
 import * as vscode from "vscode";
 
 export interface FakeThread {
@@ -77,10 +78,6 @@ export async function withCommentSpies<T>(fn: (spies: CommentSpies) => T | Promi
 	const commandIds: string[] = [];
 	const configListeners: ((event: vscode.ConfigurationChangeEvent) => void)[] = [];
 
-	const originalCreateController = vscode.comments.createCommentController;
-	const originalRegisterCommand = vscode.commands.registerCommand;
-	const originalOnDidChangeConfiguration = vscode.workspace.onDidChangeConfiguration;
-
 	const makeThread = (uri: vscode.Uri, range: vscode.Range, comments: readonly vscode.Comment[]): FakeThread => {
 		const thread: FakeThread = {
 			uri,
@@ -96,55 +93,61 @@ export async function withCommentSpies<T>(fn: (spies: CommentSpies) => T | Promi
 		return thread;
 	};
 
-	(vscode.comments as Record<string, unknown>).createCommentController = (id: string, label: string) => {
-		const controller: FakeController = {
-			id,
-			label,
-			options: undefined,
-			commentingRangeProvider: undefined,
-			threads: [],
-			disposed: false,
-			createHostThread: (uri: vscode.Uri, range: vscode.Range) => makeThread(uri, range, []),
-		};
-		controllers.push(controller);
-		return {
-			id,
-			label,
-			get options() {
-				return controller.options;
-			},
-			set options(value: vscode.CommentOptions | undefined) {
-				controller.options = value;
-			},
-			get commentingRangeProvider() {
-				return controller.commentingRangeProvider;
-			},
-			set commentingRangeProvider(value: vscode.CommentingRangeProvider | undefined) {
-				controller.commentingRangeProvider = value;
-			},
-			createCommentThread: (uri: vscode.Uri, range: vscode.Range, comments: readonly vscode.Comment[]) => {
-				const thread = makeThread(uri, range, comments);
-				controller.threads.push(thread);
-				return thread as unknown as vscode.CommentThread;
-			},
-			dispose: () => {
-				controller.disposed = true;
-				for (const thread of controller.threads) {
-					thread.disposed = true;
-				}
-			},
-		} as unknown as vscode.CommentController;
-	};
-	(vscode.commands as Record<string, unknown>).registerCommand = (id: string) => {
+	const createCommentController = mock.method(
+		vscode.comments,
+		"createCommentController",
+		(id: string, label: string) => {
+			const controller: FakeController = {
+				id,
+				label,
+				options: undefined,
+				commentingRangeProvider: undefined,
+				threads: [],
+				disposed: false,
+				createHostThread: (uri: vscode.Uri, range: vscode.Range) => makeThread(uri, range, []),
+			};
+			controllers.push(controller);
+			return {
+				id,
+				label,
+				get options() {
+					return controller.options;
+				},
+				set options(value: vscode.CommentOptions | undefined) {
+					controller.options = value;
+				},
+				get commentingRangeProvider() {
+					return controller.commentingRangeProvider;
+				},
+				set commentingRangeProvider(value: vscode.CommentingRangeProvider | undefined) {
+					controller.commentingRangeProvider = value;
+				},
+				createCommentThread: (uri: vscode.Uri, range: vscode.Range, comments: readonly vscode.Comment[]) => {
+					const thread = makeThread(uri, range, comments);
+					controller.threads.push(thread);
+					return thread as unknown as vscode.CommentThread;
+				},
+				dispose: () => {
+					controller.disposed = true;
+					for (const thread of controller.threads) {
+						thread.disposed = true;
+					}
+				},
+			} as unknown as vscode.CommentController;
+		}
+	);
+	const registerCommand = mock.method(vscode.commands, "registerCommand", (id: string) => {
 		commandIds.push(id);
 		return new vscode.Disposable(() => {});
-	};
-	(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = (
-		listener: (event: vscode.ConfigurationChangeEvent) => void
-	) => {
-		configListeners.push(listener);
-		return new vscode.Disposable(() => {});
-	};
+	});
+	const onDidChangeConfiguration = mock.method(
+		vscode.workspace,
+		"onDidChangeConfiguration",
+		(listener: (event: vscode.ConfigurationChangeEvent) => void) => {
+			configListeners.push(listener);
+			return new vscode.Disposable(() => {});
+		}
+	);
 
 	try {
 		return await fn({
@@ -157,9 +160,9 @@ export async function withCommentSpies<T>(fn: (spies: CommentSpies) => T | Promi
 			},
 		});
 	} finally {
-		(vscode.comments as Record<string, unknown>).createCommentController = originalCreateController;
-		(vscode.commands as Record<string, unknown>).registerCommand = originalRegisterCommand;
-		(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = originalOnDidChangeConfiguration;
+		createCommentController.mock.restore();
+		registerCommand.mock.restore();
+		onDidChangeConfiguration.mock.restore();
 	}
 }
 

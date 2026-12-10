@@ -3,6 +3,7 @@
  * end to end.
  */
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import { http } from "msw/http";
 import * as vscode from "vscode";
 import {
@@ -51,23 +52,18 @@ async function withWiringSpies<T>(fn: (spies: WiringSpies) => T | Promise<T>): P
 	const commandIds: string[] = [];
 	const configListeners: ((event: vscode.ConfigurationChangeEvent) => void)[] = [];
 
-	const originalRegister = vscode.languages.registerInlineCompletionItemProvider;
-	const originalCreateStatus = vscode.languages.createLanguageStatusItem;
-	const originalRegisterCommand = vscode.commands.registerCommand;
-	const originalOnDidChangeConfiguration = vscode.workspace.onDidChangeConfiguration;
-	const originalOnDidChangeActiveTextEditor = vscode.window.onDidChangeActiveTextEditor;
-
-	(vscode.languages as Record<string, unknown>).registerInlineCompletionItemProvider = (
-		selector: vscode.DocumentSelector,
-		provider: vscode.InlineCompletionItemProvider
-	) => {
-		const record: RecordedRegistration = { selector, provider, disposed: false };
-		registrations.push(record);
-		return new vscode.Disposable(() => {
-			record.disposed = true;
-		});
-	};
-	(vscode.languages as Record<string, unknown>).createLanguageStatusItem = (id: string) => {
+	const registerInlineCompletionItemProvider = mock.method(
+		vscode.languages,
+		"registerInlineCompletionItemProvider",
+		(selector: vscode.DocumentSelector, provider: vscode.InlineCompletionItemProvider) => {
+			const record: RecordedRegistration = { selector, provider, disposed: false };
+			registrations.push(record);
+			return new vscode.Disposable(() => {
+				record.disposed = true;
+			});
+		}
+	);
+	const createLanguageStatusItem = mock.method(vscode.languages, "createLanguageStatusItem", (id: string) => {
 		const record: RecordedStatusItem = { id, disposed: false };
 		statusItems.push(record);
 		return {
@@ -84,18 +80,24 @@ async function withWiringSpies<T>(fn: (spies: WiringSpies) => T | Promise<T>): P
 				record.disposed = true;
 			},
 		} as unknown as vscode.LanguageStatusItem;
-	};
-	(vscode.commands as Record<string, unknown>).registerCommand = (id: string) => {
+	});
+	const registerCommand = mock.method(vscode.commands, "registerCommand", (id: string) => {
 		commandIds.push(id);
 		return new vscode.Disposable(() => {});
-	};
-	(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = (
-		listener: (event: vscode.ConfigurationChangeEvent) => void
-	) => {
-		configListeners.push(listener);
-		return new vscode.Disposable(() => {});
-	};
-	(vscode.window as Record<string, unknown>).onDidChangeActiveTextEditor = () => new vscode.Disposable(() => {});
+	});
+	const onDidChangeConfiguration = mock.method(
+		vscode.workspace,
+		"onDidChangeConfiguration",
+		(listener: (event: vscode.ConfigurationChangeEvent) => void) => {
+			configListeners.push(listener);
+			return new vscode.Disposable(() => {});
+		}
+	);
+	const onDidChangeActiveTextEditor = mock.method(
+		vscode.window,
+		"onDidChangeActiveTextEditor",
+		() => new vscode.Disposable(() => {})
+	);
 
 	try {
 		return await fn({
@@ -131,11 +133,11 @@ async function withWiringSpies<T>(fn: (spies: WiringSpies) => T | Promise<T>): P
 				);
 			}
 		} finally {
-			(vscode.languages as Record<string, unknown>).registerInlineCompletionItemProvider = originalRegister;
-			(vscode.languages as Record<string, unknown>).createLanguageStatusItem = originalCreateStatus;
-			(vscode.commands as Record<string, unknown>).registerCommand = originalRegisterCommand;
-			(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = originalOnDidChangeConfiguration;
-			(vscode.window as Record<string, unknown>).onDidChangeActiveTextEditor = originalOnDidChangeActiveTextEditor;
+			registerInlineCompletionItemProvider.mock.restore();
+			createLanguageStatusItem.mock.restore();
+			registerCommand.mock.restore();
+			onDidChangeConfiguration.mock.restore();
+			onDidChangeActiveTextEditor.mock.restore();
 		}
 	}
 }

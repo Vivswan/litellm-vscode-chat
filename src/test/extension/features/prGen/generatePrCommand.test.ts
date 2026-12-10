@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import { HttpResponse, http } from "msw/http";
 import * as vscode from "vscode";
 import { featureChatSend } from "../../../../extension/features/featureChatSend";
@@ -87,10 +88,7 @@ suite("extension/features/prGen generatePrCommand", () => {
 	// Toast promises stay pending until dismissed in a live host, which would hang any await on showActionableMessage;
 	// the stubs record and resolve.
 	const shownMessages: string[] = [];
-	let origInfo: unknown;
-	let origWarn: unknown;
-	let origError: unknown;
-	let origProgress: unknown;
+	let restoreWindow: () => void;
 	setup(() => {
 		shownMessages.length = 0;
 		copied = "";
@@ -99,30 +97,30 @@ suite("extension/features/prGen generatePrCommand", () => {
 			shownMessages.push(message);
 			return Promise.resolve(undefined);
 		};
-		origInfo = vscode.window.showInformationMessage;
-		origWarn = vscode.window.showWarningMessage;
-		origError = vscode.window.showErrorMessage;
-		origProgress = vscode.window.withProgress;
-		(vscode.window as Record<string, unknown>).showInformationMessage = record;
-		(vscode.window as Record<string, unknown>).showWarningMessage = record;
-		(vscode.window as Record<string, unknown>).showErrorMessage = record;
+		const info = mock.method(vscode.window, "showInformationMessage", record);
+		const warning = mock.method(vscode.window, "showWarningMessage", record);
+		const error = mock.method(vscode.window, "showErrorMessage", record);
 		// The real progress host would need a live window; the task is what matters.
-		(vscode.window as Record<string, unknown>).withProgress = (
-			_options: unknown,
-			task: (progress: unknown, token: vscode.CancellationToken) => Thenable<unknown>
-		) => {
-			const source = new vscode.CancellationTokenSource();
-			if (cancelProgress) {
-				source.cancel();
+		const withProgress = mock.method(
+			vscode.window,
+			"withProgress",
+			(_options: unknown, task: (progress: unknown, token: vscode.CancellationToken) => Thenable<unknown>) => {
+				const source = new vscode.CancellationTokenSource();
+				if (cancelProgress) {
+					source.cancel();
+				}
+				return task({ report: () => {} }, source.token);
 			}
-			return task({ report: () => {} }, source.token);
+		);
+		restoreWindow = () => {
+			info.mock.restore();
+			warning.mock.restore();
+			error.mock.restore();
+			withProgress.mock.restore();
 		};
 	});
 	teardown(() => {
-		(vscode.window as Record<string, unknown>).showInformationMessage = origInfo;
-		(vscode.window as Record<string, unknown>).showWarningMessage = origWarn;
-		(vscode.window as Record<string, unknown>).showErrorMessage = origError;
-		(vscode.window as Record<string, unknown>).withProgress = origProgress;
+		restoreWindow();
 	});
 
 	test("a disabled feature answers with the enable hint and sends nothing", async () => {
