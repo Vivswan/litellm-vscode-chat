@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.1.0](https://github.com/Vivswan/litellm-vscode-chat/compare/v1.0.2...v1.1.0) (2026-12-10)
+
+
+### Features
+
+* **picker:** the LiteLLM mark as the model picker's provider icon ([#710](https://github.com/Vivswan/litellm-vscode-chat/issues/710)) ([96e02f1](https://github.com/Vivswan/litellm-vscode-chat/commit/96e02f16ae6dfc28b6209c6d9fc2e7a8872fb039))
+* remove the chat participant and the quick-fix lightbulb ahead of VS Code's Local harness removal ([#654](https://github.com/Vivswan/litellm-vscode-chat/issues/654), thanks [@digitarald](https://github.com/digitarald)) ([#659](https://github.com/Vivswan/litellm-vscode-chat/issues/659)) ([0709f0c](https://github.com/Vivswan/litellm-vscode-chat/commit/0709f0c80341a4052e1ae290379039e4f4960fd7))
+* support the Agents window ([#702](https://github.com/Vivswan/litellm-vscode-chat/issues/702), thanks [@pgciq](https://github.com/pgciq)) ([#703](https://github.com/Vivswan/litellm-vscode-chat/issues/703)) ([bee6da2](https://github.com/Vivswan/litellm-vscode-chat/commit/bee6da2004986eb7a51c04e7fad8061a610bdf6a))
+
+
+### Bug Fixes
+
+* **features:** documentLabel keeps a backslash inside a Unix file name ([#705](https://github.com/Vivswan/litellm-vscode-chat/issues/705)) ([#709](https://github.com/Vivswan/litellm-vscode-chat/issues/709)) ([b91ded4](https://github.com/Vivswan/litellm-vscode-chat/commit/b91ded44432980d24eeebefac07e0ff926d5ce8e))
+
 ## [1.0.2](https://github.com/Vivswan/litellm-vscode-chat/compare/v1.0.1...v1.0.2) (2026-12-09)
 
 
