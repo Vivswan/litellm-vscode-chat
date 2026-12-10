@@ -1,7 +1,7 @@
 /**
- * The syntactic reads the bun-tree audits share (childProcessTimeoutCoverage.test.ts, listScaledBackoffCoverage.test.ts,
- * extension/features/probeCarveOut.test.ts).
- * Everything here is parser-only: no type checker, no program, so a read never depends on how a symbol resolves.
+ * The syntactic reads the test audits share. A host-side suite imports this module too, so it compiles under the root
+ * project as well as the bun one. Everything here is parser-only: no type checker, no program, so a read never depends
+ * on how a symbol resolves.
  */
 import { readFileSync, statSync } from "node:fs";
 import ts from "typescript";
@@ -128,4 +128,20 @@ export function importStatements(sf: ts.SourceFile): ImportStatement[] {
 		statements.push({ statement, specifier: statement.moduleSpecifier.text, bindings });
 	}
 	return statements;
+}
+
+/**
+ * The string elements of the first `featureProbes: [...]` array literal in a parsed module, or undefined when no
+ * such property is assigned anywhere in it.
+ */
+export function declaredFeatureProbes(node: ts.Node): string[] | undefined {
+	if (
+		ts.isPropertyAssignment(node) &&
+		ts.isIdentifier(node.name) &&
+		node.name.text === "featureProbes" &&
+		ts.isArrayLiteralExpression(node.initializer)
+	) {
+		return node.initializer.elements.filter(ts.isStringLiteralLike).map((element) => element.text);
+	}
+	return ts.forEachChild(node, declaredFeatureProbes);
 }
