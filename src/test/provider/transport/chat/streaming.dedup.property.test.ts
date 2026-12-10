@@ -1,9 +1,9 @@
 import * as assert from "node:assert";
 import * as fc from "fast-check";
 import * as vscode from "vscode";
-import { StreamProcessor } from "../../../provider/transport/streaming/processor";
-import { parseChunk } from "../../../provider/transport/wire";
-import type { ExpectedToolCall, FuzzEvent } from "../../fuzzCorpus";
+import { StreamProcessor } from "../../../../provider/transport/chat/processor";
+import { parseChunk } from "../../../../provider/transport/chat/wire";
+import type { ExpectedToolCall, FuzzEvent } from "../../../fuzzCorpus";
 import {
 	assemble,
 	chunkOf,
@@ -14,9 +14,9 @@ import {
 	type PropertyEventKind,
 	resolveFuzzSeed,
 	TAIL_EVENT_KINDS,
-} from "../../fuzzStream";
-import { extractThinkingParts } from "../../hostApiHelpers";
-import { expectDefined } from "../../pureHelpers";
+} from "../../../fuzzStream";
+import { extractThinkingParts } from "../../../hostApiHelpers";
+import { expectDefined } from "../../../pureHelpers";
 
 /**
  * StreamProcessor uses its default host-probed thinking ctor and the pinned host exposes LanguageModelThinkingPart,

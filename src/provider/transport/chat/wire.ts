@@ -1,4 +1,4 @@
-import { isRecord } from "../../shared/util/json";
+import { isRecord } from "../../../shared/util/json";
 
 /**
  * Streaming wire format for /v1/chat/completions SSE chunks, and the lenient per-line narrowing the stream processor

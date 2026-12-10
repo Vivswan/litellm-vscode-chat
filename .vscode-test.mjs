@@ -178,6 +178,7 @@ export default defineConfig({
 				"out/test/provider/*.test.js",
 				"out/test/provider/catalog/*.test.js",
 				"out/test/provider/transport/*.test.js",
+				"out/test/provider/transport/chat/*.test.js",
 				"out/test/extension/*.test.js",
 				"out/test/extension/dashboard/*.test.js",
 				"out/test/extension/features/*.test.js",

@@ -1,5 +1,5 @@
 import * as l10n from "@vscode/l10n";
-import type { ChunkChoice, ChunkDelta, ThinkingBlock, ThinkingBlockDelta } from "../wire";
+import type { ChunkChoice, ChunkDelta, ThinkingBlock, ThinkingBlockDelta } from "./wire";
 
 export interface ThinkingContent {
 	text: string;

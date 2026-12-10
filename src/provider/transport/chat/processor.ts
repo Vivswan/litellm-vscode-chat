@@ -17,15 +17,14 @@ import { Logger } from "../../../shared/logger";
 import { chatErrorMessage, localizedError } from "../../../shared/mirroredError";
 import { errorLabel } from "../../../shared/util/errorLabel";
 import { tryParseJSONObject } from "../../../shared/util/json";
-import type { TextParseResult, TextToolCall } from "../textToolCallParser";
-import { isTruncatedToolCallText, TextToolCallParser } from "../textToolCallParser";
+import type { AudioBuffer } from "../streaming/media";
+import { audioMimeForFormat, decodeBase64DataUrl, decodeBase64Strict } from "../streaming/media";
+import { sseFrames } from "../streaming/sse";
+import { knownUsageCounts, usageDataPartPayload } from "../streaming/usage";
 import { streamErrorFrame } from "../transportErrors";
-import type { ChatCompletionChunk, ChunkAudio, ChunkDelta, ChunkSearchResult } from "../wire";
-import { parseChunk } from "../wire";
 import { ToolCallLedger } from "./dedup";
-import type { AudioBuffer } from "./media";
-import { audioMimeForFormat, decodeBase64DataUrl, decodeBase64Strict } from "./media";
-import { sseFrames } from "./sse";
+import type { TextParseResult, TextToolCall } from "./textToolCallParser";
+import { isTruncatedToolCallText, TextToolCallParser } from "./textToolCallParser";
 import type { DroppedReasoning, ThinkingContent } from "./thinking";
 import {
 	extractThinking,
@@ -34,7 +33,8 @@ import {
 	reasoningOnlyResponseMessage,
 } from "./thinking";
 import { type ToolCallSlot, ToolCallSlots } from "./toolCallSlots";
-import { knownUsageCounts, usageDataPartPayload } from "./usage";
+import type { ChatCompletionChunk, ChunkAudio, ChunkDelta, ChunkSearchResult } from "./wire";
+import { parseChunk } from "./wire";
 
 /**
  * Shared across concurrent requests, so next() must advance state synchronously: two overlapping streams may

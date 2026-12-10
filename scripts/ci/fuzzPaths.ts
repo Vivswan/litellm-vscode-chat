@@ -12,7 +12,7 @@ export const FUZZ_PATHS = {
 		"src/test/bun/preload.ts",
 		"src/test/dockerTestLabels.ts",
 	],
-	directories: ["src/provider/transport/streaming/"],
+	directories: ["src/provider/transport/streaming/", "src/provider/transport/chat/"],
 	/** Name prefixes under either test root: fuzzSeed.ts, monkeyCorpus.ts, scenarios.test.ts, fakeStack/models.ts. */
 	testRoots: ["src/test/", "src/test/bun/"],
 	testNames: [

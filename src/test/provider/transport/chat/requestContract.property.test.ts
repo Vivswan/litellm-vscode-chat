@@ -1,11 +1,11 @@
 import * as assert from "node:assert";
 import * as fc from "fast-check";
 import * as vscode from "vscode";
-import { DEFAULT_REASONING_EFFORT_LEVELS } from "../../../provider/catalog/modelConfiguration";
-import { resolveFuzzSeed } from "../../fuzzStream";
-import { mswServer, useMsw } from "../../mocks/handlers";
-import { makeModelInfo } from "../../pureHelpers";
-import { captureRequestBody, createConfiguredProvider, userMessage, withConfig } from "../../testUtils";
+import { DEFAULT_REASONING_EFFORT_LEVELS } from "../../../../provider/catalog/modelConfiguration";
+import { resolveFuzzSeed } from "../../../fuzzStream";
+import { mswServer, useMsw } from "../../../mocks/handlers";
+import { makeModelInfo } from "../../../pureHelpers";
+import { captureRequestBody, createConfiguredProvider, userMessage, withConfig } from "../../../testUtils";
 
 const NUM_RUNS = Number(process.env.FUZZ_RUNS) || 200;
 const SEED = resolveFuzzSeed();

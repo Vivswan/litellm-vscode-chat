@@ -1,4 +1,4 @@
-import type { StreamedToolCall, ToolCallBuffer } from "../wire";
+import type { StreamedToolCall, ToolCallBuffer } from "./wire";
 
 /** A wire index (a numeric string is the same index), or the server's call id for a delta that carries no index. */
 export type ToolCallSlot = number | string;

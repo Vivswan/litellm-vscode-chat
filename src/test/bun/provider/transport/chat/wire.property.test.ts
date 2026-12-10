@@ -13,8 +13,8 @@ import {
 	type StreamedToolCall,
 	type ThinkingBlock,
 	type ThinkingBlockDelta,
-} from "../../../../provider/transport/wire";
-import { resolveFuzzSeed } from "../../../fuzzStream";
+} from "../../../../../provider/transport/chat/wire";
+import { resolveFuzzSeed } from "../../../../fuzzStream";
 
 const NUM_RUNS = Number(process.env.FUZZ_RUNS) || 200;
 const SEED = resolveFuzzSeed();

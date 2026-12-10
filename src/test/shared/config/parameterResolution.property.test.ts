@@ -5,7 +5,7 @@
 import * as assert from "node:assert";
 import * as fc from "fast-check";
 import type { ModelConfigurationRequestParams } from "../../../provider/catalog/modelConfiguration";
-import { buildRequestBody } from "../../../provider/transport/request";
+import { buildRequestBody } from "../../../provider/transport/chat/request";
 import type { ModelParametersRecord } from "../../../shared/config/parameterResolution";
 import {
 	parameterSkipReason,

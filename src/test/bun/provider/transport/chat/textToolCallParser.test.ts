@@ -3,7 +3,7 @@ import {
 	MAX_TOOL_CALL_HEADER_LENGTH,
 	type TextParseEvent,
 	TextToolCallParser,
-} from "../../../../provider/transport/textToolCallParser";
+} from "../../../../../provider/transport/chat/textToolCallParser";
 
 const BEGIN = "<|tool_call_begin|>";
 const ARG_BEGIN = "<|tool_call_argument_begin|>";

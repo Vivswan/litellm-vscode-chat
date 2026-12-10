@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { type ToolCallSlot, ToolCallSlots } from "../../../../../provider/transport/streaming/toolCallSlots";
-import type { StreamedToolCall, ToolCallBuffer } from "../../../../../provider/transport/wire";
+import { type ToolCallSlot, ToolCallSlots } from "../../../../../provider/transport/chat/toolCallSlots";
+import type { StreamedToolCall, ToolCallBuffer } from "../../../../../provider/transport/chat/wire";
 
 function start(id: string | undefined, name: string, args: string, index?: number | string): StreamedToolCall {
 	return {
@@ -25,7 +25,7 @@ interface SlotCase {
 	buffers: Array<[ToolCallSlot, ToolCallBuffer]>;
 }
 
-describe("provider/transport/streaming ToolCallSlots", () => {
+describe("provider/transport/chat ToolCallSlots", () => {
 	test.each<SlotCase>([
 		{
 			shape: "indexed deltas keep their wire index, numeric string included",

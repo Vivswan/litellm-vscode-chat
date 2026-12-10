@@ -1,20 +1,20 @@
 import * as assert from "node:assert";
 import { HttpResponse, http } from "msw/http";
 import * as vscode from "vscode";
-import { entryModelParametersFor } from "../../../extension/servers/serverSync/setting";
-import type { GroupServer, LiteLLMModelInfo } from "../../../provider/catalog/groupModels";
-import { attachGroup, groupClientId, parseModelMetadata } from "../../../provider/catalog/groupModels";
-import { groupIdentity } from "../../../provider/catalog/statusWindow";
-import { ChatClient } from "../../../provider/transport/chatClient";
-import type { CapabilityCatalogLookup } from "../../../shared/config/capabilityResolution";
-import { resolveModelParameters } from "../../../shared/config/parameterResolution";
-import { resolveSessionIdHeader } from "../../../shared/config/sessionId";
-import { getModelParametersConfig } from "../../../shared/config/settings";
-import { convertMessages } from "../../../shared/conversion/messages";
-import { estimateWireMessagesTokens } from "../../../shared/conversion/tokenEstimation";
-import type { OpenAIChatMessage } from "../../../shared/conversion/wire";
-import { normalizeBaseUrl } from "../../../shared/util/baseUrl";
-import { fixedHeaderValue } from "../../../shared/util/headers";
+import { entryModelParametersFor } from "../../../../extension/servers/serverSync/setting";
+import type { GroupServer, LiteLLMModelInfo } from "../../../../provider/catalog/groupModels";
+import { attachGroup, groupClientId, parseModelMetadata } from "../../../../provider/catalog/groupModels";
+import { groupIdentity } from "../../../../provider/catalog/statusWindow";
+import { ChatClient } from "../../../../provider/transport/chatClient";
+import type { CapabilityCatalogLookup } from "../../../../shared/config/capabilityResolution";
+import { resolveModelParameters } from "../../../../shared/config/parameterResolution";
+import { resolveSessionIdHeader } from "../../../../shared/config/sessionId";
+import { getModelParametersConfig } from "../../../../shared/config/settings";
+import { convertMessages } from "../../../../shared/conversion/messages";
+import { estimateWireMessagesTokens } from "../../../../shared/conversion/tokenEstimation";
+import type { OpenAIChatMessage } from "../../../../shared/conversion/wire";
+import { normalizeBaseUrl } from "../../../../shared/util/baseUrl";
+import { fixedHeaderValue } from "../../../../shared/util/headers";
 import {
 	CHAT_COMPLETIONS_URL,
 	discoveryHandlers,
@@ -23,8 +23,8 @@ import {
 	sseResponse,
 	TEST_BASE_URL,
 	useMsw,
-} from "../../mocks/handlers";
-import { DEFAULT_DISCOVERY_PAYLOAD, makeModelInfo } from "../../pureHelpers";
+} from "../../../mocks/handlers";
+import { DEFAULT_DISCOVERY_PAYLOAD, makeModelInfo } from "../../../pureHelpers";
 import {
 	captureRequest,
 	captureRequestBody,
@@ -35,7 +35,7 @@ import {
 	userMessage,
 	withConfig,
 	withWorkspaceFolder,
-} from "../../testUtils";
+} from "../../../testUtils";
 
 const modelInfo = makeModelInfo();
 /** The Default group as the host serves it, for requests that bypass captureRequest. */
