@@ -28,6 +28,11 @@
 	"engines": {
 		"vscode": "^1.146.0"
 	},
+	"capabilities": {
+		"agentsWindow": {
+			"supported": true
+		}
+	},
 	"categories": [
 		"AI",
 		"Chat",
