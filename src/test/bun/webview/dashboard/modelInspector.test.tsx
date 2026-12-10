@@ -950,19 +950,26 @@ function nameText(cell: Element | null): string | null {
 	return (cell.querySelector(".tip-wrap > span:not(.tip-bubble)") ?? cell).textContent;
 }
 
-test("the core fields render first in their pinned order; open fields land under Other fields, sorted by wire key", () => {
+test("the core fields render first in their pinned order, every consumed field after them (the endpoint word bare), and open fields land under Other fields, sorted by wire key", () => {
 	const root = mountCapsAnswered(
 		makeCapabilities({
 			fields: {
 				...makeCapabilities().fields,
 				supports_prompt_caching: { value: true, level: "server", shadowed: [] },
+				replay_reasoning_content: { value: false, level: "server", shadowed: [] },
+				endpoint: { value: "responses", level: "server", shadowed: [] },
+				reasoning_effort_levels: { value: ["low", "high"], level: "server", shadowed: [] },
 				supports_web_search: { value: true, level: "entry", key: "gpt-4", shadowed: [] },
 				custom_rank: { value: 3, level: "global", key: "gpt*", shadowed: [] },
 			},
 		})
 	);
-	const names = [...root.querySelectorAll("table.resolution tbody tr:not(.res-shadow) td.res-name")].map(nameText);
-	expect(names).toEqual([
+	const namesIn = (body: string) =>
+		[...root.querySelectorAll(`table.resolution ${body} tr:not(.res-shadow):not(.res-group) td.res-name`)].map(
+			nameText
+		);
+	// The first body holds the vocabulary's rows; the band opens the second, which holds the open extras alone.
+	expect(namesIn("tbody:first-of-type")).toEqual([
 		"Context length",
 		"Max input tokens",
 		"Max output tokens",
@@ -971,18 +978,20 @@ test("the core fields render first in their pinned order; open fields land under
 		"Reasoning",
 		"Audio input",
 		"Prompt caching",
-		"custom_rank",
-		"supports_web_search",
+		"Reasoning replay",
+		"Reasoning effort levels",
+		"Endpoint",
 	]);
 	const bands = [...root.querySelectorAll("tr.res-group th")].map((cell) => cell.textContent);
 	expect(bands).toEqual(["Other fields"]);
-	const text = root.textContent ?? "";
-	expect(text).toContain("custom_rank");
-	const webSearchRow = [...root.querySelectorAll("table.resolution tbody tr")].find((row) =>
-		row.textContent?.includes("supports_web_search")
-	);
+	expect(namesIn("tbody:nth-of-type(2)")).toEqual(["custom_rank", "supports_web_search"]);
+	const rows = [...root.querySelectorAll("table.resolution tbody tr")];
+	const webSearchRow = rows.find((row) => row.textContent?.includes("supports_web_search"));
 	expect(webSearchRow?.textContent).toContain("yes");
 	expect(webSearchRow?.textContent?.replace(/\s+/g, " ")).toContain("entry gpt-4");
+	const endpointRow = rows.find((row) => row.textContent?.includes("Endpoint"));
+	expect(endpointRow?.textContent).toContain("responses");
+	expect(endpointRow?.textContent).not.toContain('"responses"');
 });
 
 test("a core-only response renders no in-table bands; the section headers carry the document structure", () => {

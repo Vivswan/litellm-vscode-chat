@@ -59,6 +59,7 @@ const CAPABILITY_DISPLAY_LABELS: Readonly<Record<ConsumedCapabilityField, () => 
 	replay_reasoning_content: () => l10n.t("Reasoning replay"),
 	supported_openai_params: () => l10n.t("Supported parameters"),
 	reasoning_effort_levels: () => l10n.t("Reasoning effort levels"),
+	endpoint: () => l10n.t("Endpoint"),
 	input_cost_per_token: () => l10n.t({ message: "Input", comment: ["Pricing row label: cost of input tokens"] }),
 	output_cost_per_token: () => l10n.t({ message: "Output", comment: ["Pricing row label: cost of output tokens"] }),
 	cache_read_input_token_cost: () =>

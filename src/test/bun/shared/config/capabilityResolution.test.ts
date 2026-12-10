@@ -206,6 +206,26 @@ describe("shared/config capabilityResolution parseCapabilityRecord", () => {
 		}
 	});
 
+	test("endpoint takes the words chat and responses only: a path, a flag, or another spelling is diagnosed and a lower level wins", () => {
+		const valid = parseCapabilityRecord({ endpoint: "responses" });
+		assert.deepStrictEqual(valid.fields, { endpoint: "responses" });
+		// The docs name endpoint as a field a user writes: it must never come back as an unrecognized-key hint.
+		assert.deepStrictEqual(valid.diagnostics, []);
+		assert.deepStrictEqual(parseCapabilityRecord({ endpoint: "chat" }).fields, { endpoint: "chat" });
+
+		for (const value of ["messages", true, "/v1/responses", "Responses", null]) {
+			const parsed = parseCapabilityRecord({ endpoint: value });
+			assert.strictEqual(parsed.fields.endpoint, undefined, String(value));
+			assert.deepStrictEqual(parsed.diagnostics, [{ kind: "invalid-value", key: "endpoint" }]);
+		}
+
+		const resolved = resolve({
+			globalCapabilities: { "*": { endpoint: "messages" } },
+			serverDeclared: { kind: "discovered", values: { endpoint: "responses" }, defaultMaxTokens: 4096 },
+		});
+		assert.deepStrictEqual(resolved.fields.endpoint, { value: "responses", level: "server", shadowed: [] });
+	});
+
 	test("a leftover _declare key is an unknown underscore key: silently ignored", () => {
 		const parsed = parseCapabilityRecord({ _declare: true, context_length: 1000 });
 		assert.deepStrictEqual(parsed.diagnostics, []);

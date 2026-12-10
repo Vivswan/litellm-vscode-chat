@@ -7,6 +7,7 @@
  */
 
 import { trimHttpWhitespace } from "../util/headers";
+import { type Endpoint, isEndpoint } from "./endpoints";
 import type { ModelRecordMap } from "./modelMatcher";
 import { DEFAULT_MAX_TOKENS_CAP } from "./parameterResolution";
 import type { ParsedRecord, RecordChainResolution, RecordDiagnostic, RecordLayer } from "./recordResolution";
@@ -46,15 +47,18 @@ export type BooleanCapabilityField = Exclude<CapabilityFieldName, NumberCapabili
 
 /**
  * The value kinds the consumed vocabulary validates: "number" is a positive integer, "cost" a finite non-negative
- * number (zero is how "free" is written), "string-array" an array of non-empty strings (empty is valid).
+ * number (zero is how "free" is written), "string-array" an array of non-empty strings (empty is valid), "endpoint" one
+ * of the ENDPOINTS words.
  */
-export type CapabilityValueKind = "number" | "boolean" | "cost" | "string-array";
+export type CapabilityValueKind = "number" | "boolean" | "cost" | "string-array" | "endpoint";
 
 type ValueOfKind<Kind extends CapabilityValueKind> = Kind extends "number" | "cost"
 	? number
 	: Kind extends "boolean"
 		? boolean
-		: readonly string[];
+		: Kind extends "endpoint"
+			? Endpoint
+			: readonly string[];
 
 type CapabilityFieldValue<K extends CapabilityFieldName> = ValueOfKind<(typeof CAPABILITY_FIELDS)[K]>;
 
@@ -89,6 +93,7 @@ export const CONSUMED_CAPABILITY_FIELDS = {
 	replay_reasoning_content: "boolean",
 	supported_openai_params: "string-array",
 	reasoning_effort_levels: "string-array",
+	endpoint: "endpoint",
 } as const satisfies Record<string, CapabilityValueKind>;
 
 export type ConsumedCapabilityField = keyof typeof CONSUMED_CAPABILITY_FIELDS;
@@ -134,6 +139,8 @@ export function isValidConsumedCapabilityValue(kind: CapabilityValueKind, value:
 			return typeof value === "boolean";
 		case "string-array":
 			return Array.isArray(value) && value.every((item) => typeof item === "string" && item.length > 0);
+		case "endpoint":
+			return isEndpoint(value);
 	}
 }
 

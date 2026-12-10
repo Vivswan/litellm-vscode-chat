@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { CostCapabilityField } from "../../shared/config/capabilityResolution";
 import { consumedFieldsOfKind } from "../../shared/config/capabilityResolution";
+import type { Endpoint } from "../../shared/config/endpoints";
 import { recordFromKeys } from "../../shared/util/json";
 
 /**
@@ -71,6 +72,8 @@ export interface LiteLLMProvider extends PerTokenCosts {
 	 * null is "unknown".
 	 */
 	replay_reasoning_content?: boolean | null | undefined;
+	/** Authored by discovery from mode and supported_endpoints, never passed through raw; null is "unknown". */
+	endpoint?: Endpoint | null | undefined;
 	supported_openai_params?: string[] | null | undefined;
 	/**
 	 * Authored by discovery, never passed through raw: modelConfiguration's mirror of LiteLLM's resolver over this
@@ -126,6 +129,11 @@ export interface LiteLLMModelItem {
 	 * reasoning_effort_levels then decide).
 	 */
 	reasoningEfforts?: readonly string[] | null | undefined;
+	/**
+	 * The endpoint the entry's own model_info selects, carried on the item so the providers-array shapes, the bare one
+	 * included, keep it; the deployment shape's provider carries its own instead. Null is "unknown".
+	 */
+	endpoint?: Endpoint | null | undefined;
 }
 
 /**
@@ -176,6 +184,13 @@ const lenientLimit = lenient(z.union([z.number(), z.string()]).nullable());
  * are read dynamically from the loose pass-through, so they carry no declarations here.
  */
 const lenientCost = lenient(z.number().nullable());
+/** A string list with per-element leniency: a non-string member drops alone instead of degrading the list to unknown. */
+const lenientStringList = lenient(
+	z
+		.array(z.unknown())
+		.transform((items) => items.filter((item): item is string => typeof item === "string"))
+		.nullable()
+);
 
 const modelInfoFieldsSchema = z.looseObject({
 	id: lenient(z.string()),
@@ -200,13 +215,9 @@ const modelInfoFieldsSchema = z.looseObject({
 	supports_pdf_input: lenientFlag,
 	supports_audio_input: lenientFlag,
 	supports_audio_output: lenientFlag,
-	// Per-element leniency: a non-string member drops alone instead of degrading the whole list to unknown.
-	supported_openai_params: lenient(
-		z
-			.array(z.unknown())
-			.transform((params) => params.filter((param): param is string => typeof param === "string"))
-			.nullable()
-	),
+	supported_openai_params: lenientStringList,
+	/** The endpoints a deployment advertises, e.g. ["/v1/responses"], a bridged route included; the endpoint capability reads it. */
+	supported_endpoints: lenientStringList,
 	...recordFromKeys(WIRE_COST_FIELDS, () => lenientCost),
 });
 
@@ -240,12 +251,7 @@ export type LiteLLMModelInfoItem = z.infer<typeof rawModelInfoItemSchema>;
  */
 export const modelGroupInfoItemSchema = z.looseObject({
 	model_group: z.string(),
-	supported_reasoning_efforts: lenient(
-		z
-			.array(z.unknown())
-			.transform((levels) => levels.filter((level): level is string => typeof level === "string"))
-			.nullable()
-	),
+	supported_reasoning_efforts: lenientStringList,
 });
 
 /**
@@ -256,3 +262,9 @@ export type ModelInfoFields = Pick<
 	z.infer<typeof modelInfoFieldsSchema>,
 	keyof (typeof modelInfoFieldsSchema)["shape"]
 >;
+
+/** A listing-shaped entry's model_info through the rich shape's field schema; undefined when it is not an object. */
+export function parseModelInfoFields(value: unknown): ModelInfoFields | undefined {
+	const parsed = modelInfoFieldsSchema.safeParse(value);
+	return parsed.success ? parsed.data : undefined;
+}

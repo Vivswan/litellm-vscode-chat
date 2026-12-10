@@ -610,6 +610,8 @@ function consumedInvalidHint(kind: CapabilityValueKind, key: string): string {
 				'"{0}" takes a list of non-empty strings, e.g. ["temperature"]; this value is ignored and lower levels fill in',
 				key
 			);
+		case "endpoint":
+			return l10n.t('"{0}" takes "chat" or "responses"; this value is ignored and lower levels fill in', key);
 	}
 }
 

@@ -2,6 +2,7 @@ import * as l10n from "@vscode/l10n";
 import type OpenAI from "openai";
 import { APIConnectionError, APIConnectionTimeoutError, APIError } from "openai";
 import { consumedFieldsOfKind } from "../../shared/config/capabilityResolution";
+import type { Endpoint } from "../../shared/config/endpoints";
 import { CONFIG_SECTION, DISCOVERY_MAX_RETRIES } from "../../shared/config/settingSpec";
 import type { UnservedEndpointEvidence } from "../../shared/errorClassification";
 import type { NonChatMode, SkippedModeCounts } from "../../shared/serverEntry";
@@ -24,7 +25,7 @@ import type { MapErrorContext } from "../transport/transportErrors";
 import { RequestError, timeoutRequestError } from "../transport/transportErrors";
 import type { DiscoveryLog } from "./discoveryLog";
 import { discoveryLineWriter, failureKindOf, parseWire } from "./discoveryLog";
-import { collapseTokenLimits, deriveTokenConstraints, reportedReasoningLevels } from "./modelCatalog";
+import { collapseTokenLimits, deriveTokenConstraints, endpointAcross, reportedReasoningLevels } from "./modelCatalog";
 import { orderedReasoningLevels, resolveSupportedReasoningEfforts } from "./modelConfiguration";
 import type {
 	LiteLLMArchitecture,
@@ -42,6 +43,7 @@ import {
 	LONG_CONTEXT_COST_FIELDS,
 	LONG_CONTEXT_COST_PREFIX,
 	modelGroupInfoItemSchema,
+	parseModelInfoFields,
 	providerEntrySchema,
 	rawModelInfoItemSchema,
 	rawModelItemSchema,
@@ -133,8 +135,38 @@ function replayRequirementOf(providerName: string): boolean | null {
 	return providerName === "deepseek" ? true : null;
 }
 
+/** The supported_endpoints spellings LiteLLM uses for the two endpoints, with and without the version segment. */
+const RESPONSES_ENDPOINT_PATHS: ReadonlySet<string> = new Set(["/v1/responses", "/responses"]);
+const CHAT_ENDPOINT_PATHS: ReadonlySet<string> = new Set(["/v1/chat/completions", "/chat/completions"]);
+
+/**
+ * Which endpoint a model_info entry says carries the model's chat requests; null is "unknown". LiteLLM's registry marks
+ * a Responses-native model with mode "responses", and some such entries list a bridged chat route beside
+ * /v1/responses, so the mode decides first.
+ *   mode "responses"                       -> responses
+ *   list naming /v1/responses and no chat  -> responses
+ *   mode "chat", or a chat spelling listed -> chat, the route every model took before the capability existed
+ */
+function endpointOf(
+	mode: string | undefined,
+	supportedEndpoints: readonly string[] | null | undefined
+): Endpoint | null {
+	if (mode === "responses") {
+		return "responses";
+	}
+	const paths = supportedEndpoints ?? [];
+	const listsResponses = paths.some((path) => RESPONSES_ENDPOINT_PATHS.has(path));
+	const listsChat = paths.some((path) => CHAT_ENDPOINT_PATHS.has(path));
+	if (listsResponses && !listsChat) {
+		return "responses";
+	}
+	return mode === "chat" || listsChat ? "chat" : null;
+}
+
 /** Exported so tests can drive the same /v1/models normalization path production uses. */
 export function normalizeModelItem(raw: RawModelItem, log: DiscoveryLog): LiteLLMModelItem {
+	// A listing-shaped /v1/model/info entry carries the model's model_info, read through the rich shape's field schema.
+	const modelInfo = parseModelInfoFields(raw.model_info);
 	const providers: LiteLLMProvider[] = [];
 	for (const [index, wire] of (raw.providers ?? []).entries()) {
 		const provider = parseWire(providerEntrySchema, wire);
@@ -152,6 +184,8 @@ export function normalizeModelItem(raw: RawModelItem, log: DiscoveryLog): LiteLL
 				// null is the one "unknown" a discovery-authored provider carries, on both listing paths.
 				reasoning_effort_levels: resolveSupportedReasoningEfforts(entry, UNMAPPED_DEPLOYMENT) ?? null,
 				replay_reasoning_content: replayRequirementOf(entry.provider),
+				// The entry's model_info selects the endpoint and rides the item; a provider's own key never authors it.
+				endpoint: null,
 				context_length: normalizePositiveNumber(entry.context_length),
 				max_tokens: normalizePositiveNumber(entry.max_tokens),
 				max_input_tokens: normalizePositiveNumber(entry.max_input_tokens),
@@ -169,6 +203,7 @@ export function normalizeModelItem(raw: RawModelItem, log: DiscoveryLog): LiteLL
 		// The architecture field is read on the same trust basis as the rest of the entry: shape-checked only where
 		// registration actually consumes it.
 		architecture: raw.architecture as LiteLLMArchitecture | undefined,
+		endpoint: endpointOf(modelInfo?.mode, modelInfo?.supported_endpoints),
 	};
 }
 
@@ -206,6 +241,7 @@ export function mapModelInfoEntry(item: LiteLLMModelInfoItem): MappedModelInfo {
 		supports_reasoning: item.model_info?.supports_reasoning ?? null,
 		supports_pdf_input: item.model_info?.supports_pdf_input ?? null,
 		replay_reasoning_content: replayRequirementOf(providerName),
+		endpoint: endpointOf(item.model_info?.mode, item.model_info?.supported_endpoints),
 		supported_openai_params: item.model_info?.supported_openai_params ?? null,
 		reasoning_effort_levels: resolveSupportedReasoningEfforts(item.model_info, UNMAPPED_DEPLOYMENT) ?? null,
 		...serverCostsOf(item.model_info),
@@ -279,6 +315,7 @@ export function mergeModelDeployments(deployments: ModelDeployments): MappedMode
 		supports_reasoning: everyDeploymentSupports(providers.map((p) => p.supports_reasoning)),
 		supports_pdf_input: everyDeploymentSupports(providers.map((p) => p.supports_pdf_input)),
 		replay_reasoning_content: everyDeploymentSupports(providers.map((p) => p.replay_reasoning_content)),
+		endpoint: endpointAcross(providers),
 		supported_openai_params: intersectSupportedParams(providers.map((p) => p.supported_openai_params)),
 		reasoning_effort_levels: reportedReasoningLevels(providers) ?? null,
 		...recordFromKeys(COST_FIELDS, (field) => agreedCost(providers.map((p) => p[field]))),

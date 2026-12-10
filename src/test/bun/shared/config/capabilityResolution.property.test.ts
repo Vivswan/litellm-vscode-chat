@@ -98,6 +98,7 @@ const serverValuesArb: fc.Arbitrary<Partial<ServerCapabilityValues>> = fc
 				supports_prompt_caching: fc.boolean(),
 				supports_pdf_input: fc.boolean(),
 				supported_openai_params: fc.constantFrom<readonly string[]>([], ["temperature"], ["tools", "reasoning"]),
+				endpoint: fc.constantFrom<"chat" | "responses">("chat", "responses"),
 			},
 			{ requiredKeys: [] }
 		)
@@ -110,7 +111,8 @@ const fieldValueArb = fc.oneof(
 	{ arbitrary: validNumber, weight: 3 },
 	{ arbitrary: fc.boolean(), weight: 3 },
 	{ arbitrary: fc.constantFrom<unknown>(0, 0.000003, -1, 1.5), weight: 2 },
-	{ arbitrary: fc.constantFrom<unknown>([], ["temperature"], [""], "128k", null, { nested: true }), weight: 2 }
+	{ arbitrary: fc.constantFrom<unknown>([], ["temperature"], [""], "128k", null, { nested: true }), weight: 2 },
+	{ arbitrary: fc.constantFrom<unknown>("chat", "responses"), weight: 1 }
 );
 const recordKeyArb = fc.oneof(
 	{ arbitrary: fc.constantFrom<string>(...FIELD_NAMES), weight: 5 },
@@ -284,7 +286,9 @@ function sanitizeRecord(record: Readonly<Record<string, unknown>>): Record<strin
 						? typeof value === "number" && Number.isFinite(value) && value >= 0
 						: kind === "boolean"
 							? typeof value === "boolean"
-							: Array.isArray(value) && value.every((item) => typeof item === "string" && item.length > 0);
+							: kind === "endpoint"
+								? value === "chat" || value === "responses"
+								: Array.isArray(value) && value.every((item) => typeof item === "string" && item.length > 0);
 			if (valid) {
 				sanitized[key] = value;
 			}

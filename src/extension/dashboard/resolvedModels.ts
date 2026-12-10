@@ -73,6 +73,11 @@ interface WalkModel {
 	readonly serverDeclared: ServerDeclaredCapabilities;
 }
 
+/** The endpoint word reads bare, as the inspector shows it; every other value keeps its JSON form. */
+function capabilityValueText(name: string, value: unknown): string {
+	return name === "endpoint" && typeof value === "string" ? value : formatJsonValue(value);
+}
+
 function inheritDisplay(parsed: ParsedRecord): { barrier: boolean; inheritFrom?: string } {
 	switch (parsed.inheritFrom.kind) {
 		case "default":
@@ -219,7 +224,10 @@ function buildTree(
 		if (winner !== undefined) {
 			const resolved = resolveLayer(model.id, records);
 			const resolvedText = [...resolved.fields.entries()]
-				.map(([name, field]) => `${name} ${formatJsonValue(field.value)}`)
+				.map(
+					([name, field]) =>
+						`${name} ${kind === "capabilities" ? capabilityValueText(name, field.value) : formatJsonValue(field.value)}`
+				)
 				.join(", ");
 			const leaves = leavesByKey.get(winner.key) ?? [];
 			leaves.push({ id: model.id, resolvedText });
@@ -340,7 +348,7 @@ export function buildResolvedModelsView(query: ResolvedModelsQuery): ResolvedMod
 				: [
 						{
 							name,
-							valueText: formatJsonValue(field.value),
+							valueText: capabilityValueText(name, field.value),
 							level: field.level,
 							...(field.key !== undefined ? { key: field.key } : {}),
 							...(field.inheritedBy !== undefined ? { inheritedBy: field.inheritedBy } : {}),

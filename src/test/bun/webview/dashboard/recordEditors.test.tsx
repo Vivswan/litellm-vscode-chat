@@ -21,6 +21,7 @@ import {
 	fireFocus,
 	fireInput,
 	fireKeyDown,
+	fireSelect,
 	lastRequest,
 	mount,
 	postedCalls,
@@ -932,6 +933,55 @@ test("the capability add popover seeds a support flag true and offers the fallba
 			value: { "*": { context_length: 131072, supports_vision: true, _fallback: ["supports_vision"] } },
 		},
 	]);
+});
+
+test("the endpoint capability edits through a dropdown: a stored path keeps the text input and its hint, picking the key seeds responses, and the chosen word lands in the record bare", () => {
+	const root = mount(<App />);
+	pushToWebview(
+		statePush(
+			makeState({
+				settings: settingsWithCaps({ "*": { context_length: 131072 }, "legacy*": { endpoint: "/v1/responses" } }),
+			})
+		)
+	);
+	const section = () => sectionByHeading(root, "Model capabilities");
+
+	// A stored path is no word the dropdown could show, so the row keeps its raw text and the parser's hint; clearing
+	// the text keeps the input too, since the dropdown has no honest face for an empty draft.
+	fireClick(chipFor(section(), "endpoint"));
+	expect(popoverOf(section()).querySelector("select")).toBeNull();
+	const stored = popoverOf(section()).querySelector("input.value") as HTMLInputElement;
+	expect(stored.value).toBe('"/v1/responses"');
+	expect(popoverOf(section()).textContent).toContain('"endpoint" takes "chat" or "responses"');
+	fireInput(stored, "");
+	expect(popoverOf(section()).querySelector("select")).toBeNull();
+	fireInput(popoverOf(section()).querySelector("input.value") as HTMLInputElement, '"/v1/responses"');
+	fireKeyDown(popoverOf(section()), "Escape");
+
+	// Rows display lowest precedence first, so the first [+] belongs to "*".
+	fireClick(section().querySelector("button.chip-add") as HTMLButtonElement);
+	const popover = () => popoverOf(section());
+	fireInput(popover().querySelector("input.key") as HTMLInputElement, "endpoint");
+	const select = popover().querySelector("select") as HTMLSelectElement;
+	expect(select.value).toBe('"responses"');
+	expect(Array.from(select.options).map((option) => option.textContent)).toEqual(["Chat Completions", "Responses"]);
+	fireSelect(select, '"chat"');
+	fireClick(buttonByText(popover(), "Add field"));
+	resetPosted();
+	fireClick(buttonByText(section(), "Apply"));
+	expect(postedRecordWrites()).toEqual([
+		{
+			type: "setModelCapabilities",
+			value: { "*": { context_length: 131072, endpoint: "chat" }, "legacy*": { endpoint: "/v1/responses" } },
+		},
+	]);
+
+	// The edit popover and the full editor open the dropdown on the stored word.
+	fireClick(chipFor(section(), "endpoint"));
+	expect((popoverOf(section()).querySelector("select") as HTMLSelectElement).value).toBe('"chat"');
+	fireKeyDown(popoverOf(section()), "Escape");
+	const editor = openEditorFor(section(), "*");
+	expect((editor.querySelector("select.value") as HTMLSelectElement).value).toBe('"chat"');
 });
 
 test("an open add popover follows its matcher key through a push that reorders the record", () => {

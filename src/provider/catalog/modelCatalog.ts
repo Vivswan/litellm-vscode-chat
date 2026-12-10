@@ -5,6 +5,7 @@ import {
 	FLOOR_MAX_OUTPUT_TOKENS,
 	guessedMaxTokensDefault,
 } from "../../shared/config/capabilityResolution";
+import type { Endpoint } from "../../shared/config/endpoints";
 import { normalizeCostPerToken } from "../../shared/util/numbers";
 import { intersectSupportedReasoningEfforts } from "./modelConfiguration";
 import type { DeclaredPerTokenCosts, LiteLLMProvider, PerTokenCosts, TokenConstraints } from "./schemas";
@@ -129,6 +130,20 @@ export function replaysReasoningContent(providers: readonly LiteLLMProvider[]): 
 	return providers.length > 0 && providers.every((p) => p.replay_reasoning_content === true);
 }
 
+/**
+ * The endpoint a set of contributors carries the model's chat requests on; the deployment merge and the baseline read
+ * it.
+ *   every contributor responses -> responses
+ *   any contributor chat        -> chat: the proxy may route there, the route every model took before the capability
+ *   otherwise                   -> null, unknown
+ */
+export function endpointAcross(providers: readonly LiteLLMProvider[]): Endpoint | null {
+	if (providers.some((p) => p.endpoint === "chat")) {
+		return "chat";
+	}
+	return providers.length > 0 && providers.every((p) => p.endpoint === "responses") ? "responses" : null;
+}
+
 export interface DiscoveredBaselineInput {
 	/** The provider entries backing this registered entry; empty for bare /v1/models entries. */
 	readonly providers: readonly LiteLLMProvider[];
@@ -145,6 +160,11 @@ export interface DiscoveredBaselineInput {
 	 * what the providers' flags resolved to, null reading as unreported.
 	 */
 	readonly reasoningEfforts?: readonly string[] | null | undefined;
+	/**
+	 * The entry-level endpoint the providers-array shapes carry (LiteLLMModelItem.endpoint); the deployment shape's
+	 * provider carries its own, so undefined here defers to the contributors.
+	 */
+	readonly endpoint?: Endpoint | null | undefined;
 	/**
 	 * The per-token costs this entry's registration would have priced: present ONLY for the shapes whose route pins the
 	 * serving deployment's cost. The untooled base entry and the cheapest/fastest aggregates pass none - registration
@@ -168,6 +188,7 @@ export function discoveredCapabilityBaseline(input: DiscoveredBaselineInput): Se
 	const promptCachingReported = providers.some((p) => typeof p.supports_prompt_caching === "boolean");
 	const responseSchemaReported = providers.some((p) => typeof p.supports_response_schema === "boolean");
 	const reasoningReplayReported = providers.some((p) => typeof p.replay_reasoning_content === "boolean");
+	const endpoint = input.endpoint ?? endpointAcross(providers);
 	const supportedParams = intersectReportedParams(providers);
 	const reasoningLevels =
 		input.reasoningEfforts === undefined
@@ -195,6 +216,7 @@ export function discoveredCapabilityBaseline(input: DiscoveredBaselineInput): Se
 			? { supports_response_schema: providers.every((p) => p.supports_response_schema === true) }
 			: {}),
 		...(reasoningReplayReported ? { replay_reasoning_content: replaysReasoningContent(providers) } : {}),
+		...(endpoint !== null ? { endpoint } : {}),
 		...(supportedParams !== undefined ? { supported_openai_params: supportedParams } : {}),
 		...(reasoningLevels !== undefined ? { reasoning_effort_levels: reasoningLevels } : {}),
 		...(input.costs !== undefined ? serverCostValues(input.costs) : {}),

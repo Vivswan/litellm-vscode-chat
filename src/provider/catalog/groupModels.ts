@@ -1,6 +1,7 @@
 import type { LanguageModelChatInformation } from "vscode";
 import { ThemeIcon } from "vscode";
 import { guessedMaxTokensDefault, type ServerDeclaredCapabilities } from "../../shared/config/capabilityResolution";
+import { DEFAULT_ENDPOINT, type Endpoint, isEndpoint } from "../../shared/config/endpoints";
 import { transportClassificationOf } from "../../shared/errorClassification";
 import type { FailureCause, FailureTexts } from "../../shared/failureCause";
 import { failureTexts } from "../../shared/failureCause";
@@ -77,6 +78,11 @@ interface LiteLLMModelMetadataBase {
 	 * Optional for the same round-trip reason as supportsAudioInput; absent reads as false.
 	 */
 	readonly replayReasoningContent?: boolean;
+	/**
+	 * Which LiteLLM endpoint carries the model's chat requests (the resolved endpoint capability). Optional for the
+	 * same round-trip reason; absent reads as chat.
+	 */
+	readonly endpoint?: Endpoint;
 	/** True for a declared model (an entry's discovery.declared; discovery does not list it). */
 	readonly declared?: boolean;
 }
@@ -580,6 +586,7 @@ export function attachGroup(info: PreAttachModelInfo, group: string): AttachedMo
 			defaultMaxTokens: modelDefaultMaxTokens(info),
 			supportsAudioInput: modelSupportsAudioInput(info),
 			replayReasoningContent: modelReplaysReasoningContent(info),
+			endpoint: modelEndpoint(info),
 			...(info.litellm.declared === true ? { declared: true } : {}),
 			group,
 		},
@@ -623,6 +630,8 @@ export interface ParsedModelMetadata {
 	readonly supportsPromptCaching: boolean;
 	readonly supportsAudioInput: boolean;
 	readonly replayReasoningContent: boolean;
+	/** The endpoint the request path sends to; absent or malformed metadata reads as chat. */
+	readonly endpoint: Endpoint;
 	/** The registered imageInput capability, re-narrowed like the litellm fields; gates image message conversion. */
 	readonly imageInput: boolean;
 	/** See LiteLLMModelMetadataBase.defaultMaxTokens. */
@@ -640,6 +649,7 @@ export function parseModelMetadata(model: LiteLLMModelInfo): ParsedModelMetadata
 		supportsPromptCaching: modelSupportsPromptCaching(model),
 		supportsAudioInput: modelSupportsAudioInput(model),
 		replayReasoningContent: modelReplaysReasoningContent(model),
+		endpoint: modelEndpoint(model),
 		imageInput: model.capabilities?.imageInput === true,
 		defaultMaxTokens: modelDefaultMaxTokens(model),
 	};
@@ -656,6 +666,12 @@ function modelSupportsAudioInput(model: LiteLLMModelInfo): boolean {
 
 function modelReplaysReasoningContent(model: LiteLLMModelInfo): boolean {
 	return model.litellm?.replayReasoningContent === true;
+}
+
+/** Absent (older metadata) or a word outside the vocabulary reads as chat, the route every model took before. */
+function modelEndpoint(model: LiteLLMModelInfo): Endpoint {
+	const endpoint = model.litellm?.endpoint;
+	return isEndpoint(endpoint) ? endpoint : DEFAULT_ENDPOINT;
 }
 
 function modelDefaultMaxTokens(model: LiteLLMModelInfo): number {

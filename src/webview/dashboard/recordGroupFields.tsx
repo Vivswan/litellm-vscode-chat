@@ -15,7 +15,12 @@ import {
 	toggleDirectiveField,
 	wrongRecordTypeHint,
 } from "../../dashboard/recordDraft";
-import { CONSUMED_CAPABILITY_FIELDS, consumedFieldKind } from "../../shared/config/capabilityResolution";
+import {
+	type CapabilityValueKind,
+	CONSUMED_CAPABILITY_FIELDS,
+	consumedFieldKind,
+} from "../../shared/config/capabilityResolution";
+import { ENDPOINTS, type Endpoint } from "../../shared/config/endpoints";
 import {
 	FALLBACK_DIRECTIVE,
 	FORCE_DIRECTIVE,
@@ -677,12 +682,66 @@ export function SuggestInput({
 /**
  *   the vocabulary is open -> unknown keys stay free-form
  */
-export function capabilityValueKind(key: string): "number" | "boolean" | "cost" | "catalog-id" | "json" {
+export function capabilityValueKind(key: string): Exclude<CapabilityValueKind, "string-array"> | "catalog-id" | "json" {
 	if (key === OPENROUTER_MODEL_DIRECTIVE) {
 		return "catalog-id";
 	}
 	const kind = consumedFieldKind(key);
 	return kind === undefined || kind === "string-array" ? "json" : kind;
+}
+
+/** The endpoint words as a capability row stores them: the JSON string spelling the row parser reads. */
+const ENDPOINT_VALUE_TEXTS: ReadonlyMap<string, Endpoint> = new Map(
+	ENDPOINTS.map((endpoint) => [JSON.stringify(endpoint), endpoint])
+);
+
+/** Resolved at call time, like every localized label. */
+function endpointLabel(endpoint: Endpoint): string {
+	return endpoint === "responses" ? l10n.t("Responses") : l10n.t("Chat Completions");
+}
+
+/**
+ * The value a freshly keyed row starts with, so the typed control opens on a value the parser accepts: a flag on true,
+ * the endpoint on responses (chat is what an absent field already means). Undefined keeps the text as typed.
+ */
+export function capabilitySeedText(key: string): string | undefined {
+	switch (capabilityValueKind(key)) {
+		case "boolean":
+			return "true";
+		case "endpoint":
+			return JSON.stringify("responses");
+		default:
+			return undefined;
+	}
+}
+
+/** The endpoint words as a native dropdown; the draft keeps the JSON string spelling the row parser reads. */
+export function EndpointSelect({
+	value,
+	disabled,
+	ariaLabel,
+	onValue,
+}: {
+	value: string;
+	disabled: boolean;
+	ariaLabel: string;
+	onValue: (next: string) => void;
+}) {
+	return (
+		<Select
+			className="value"
+			aria-label={ariaLabel}
+			value={trimHttpWhitespace(value)}
+			disabled={disabled}
+			onChange={(event) => onValue(event.currentTarget.value)}
+		>
+			{[...ENDPOINT_VALUE_TEXTS].map(([text, endpoint]) => (
+				<option key={endpoint} value={text}>
+					{endpointLabel(endpoint)}
+				</option>
+			))}
+		</Select>
+	);
 }
 
 /** The number-family value inputs' shared attributes; costs allow 0 and decimals, token counts do not. */
@@ -709,6 +768,10 @@ export function capabilityControlKind(key: string, valueText: string): ReturnTyp
 		// The checkbox reads trimmed text ("true " still shows checked), so fitting is judged trimmed too.
 		const trimmed = trimHttpWhitespace(valueText);
 		return trimmed === "" || trimmed === "true" || trimmed === "false" ? kind : "json";
+	}
+	if (kind === "endpoint") {
+		// No option can stand for an empty draft, so only a stored word gets the dropdown; the key pick seeds one.
+		return ENDPOINT_VALUE_TEXTS.has(trimHttpWhitespace(valueText)) ? kind : "json";
 	}
 	if (kind === "number" || kind === "cost") {
 		return valueText === "" || NUMBER_INPUT_TEXT.test(valueText) ? kind : "json";
@@ -972,10 +1035,11 @@ export function CapabilityGroupsFields({
 										describedBy={wrongTypeId}
 										disabled={inert}
 										onValue={(nextKey) => {
-											const seedsTrue =
-												capabilityValueKind(resolvedFieldName("caps", nextKey)) === "boolean" &&
-												trimHttpWhitespace(param.valueText).length === 0;
-											patchRow({ key: nextKey, ...(seedsTrue ? { valueText: "true" } : {}) });
+											const seed =
+												trimHttpWhitespace(param.valueText).length === 0
+													? capabilitySeedText(resolvedFieldName("caps", nextKey))
+													: undefined;
+											patchRow({ key: nextKey, ...(seed !== undefined ? { valueText: seed } : {}) });
 										}}
 										onEnter={onEnter}
 									/>
@@ -993,6 +1057,15 @@ export function CapabilityGroupsFields({
 										/>
 										{l10n.t("supported")}
 									</label>
+								) : kind === "endpoint" ? (
+									<span className="cell value">
+										<EndpointSelect
+											value={param.valueText}
+											disabled={inert}
+											ariaLabel={l10n.t("Value")}
+											onValue={(next) => patchRow({ valueText: next })}
+										/>
+									</span>
 								) : kind === "catalog-id" ? (
 									<CatalogPicker
 										value={param.valueText}

@@ -265,6 +265,7 @@ const serverValuesArb: fc.Arbitrary<Partial<ServerCapabilityValues>> = fc
 				supports_pdf_input: fc.boolean(),
 				supports_response_schema: fc.boolean(),
 				supported_openai_params: fc.constantFrom<readonly string[]>([], ["temperature"], ["reasoning_effort"]),
+				endpoint: fc.constantFrom<"chat" | "responses">("chat", "responses"),
 			},
 			{ requiredKeys: [] }
 		),
@@ -299,6 +300,8 @@ function valueForField(name: string): fc.Arbitrary<unknown> {
 			return fc.boolean();
 		case "string-array":
 			return fc.constantFrom<unknown>([], ["temperature"], ["reasoning_effort"]);
+		case "endpoint":
+			return fc.constantFrom<unknown>("chat", "responses");
 		default:
 			return fieldValueArb;
 	}

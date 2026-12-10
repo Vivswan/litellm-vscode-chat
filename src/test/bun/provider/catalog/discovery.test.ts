@@ -162,28 +162,28 @@ describe("a stalled error body keeps its status", () => {
 	);
 });
 
+/** Through the production parse-and-map path, never by hand. */
+function deployment(modelInfo: Record<string, unknown>) {
+	const item = parseModelInfoItem({ model_name: "thinking", model_info: modelInfo });
+	if (item === undefined) {
+		throw new Error("the fixture did not parse");
+	}
+	return mapModelInfoEntry(item);
+}
+
+/** The server level the capability walk reads for this deployment set. */
+function serverValues(mapped: ReturnType<typeof deployment>) {
+	const baseline = discoveredCapabilityBaseline({
+		providers: [mapped.provider],
+		limits: mapped.limits,
+		modalities: undefined,
+		toolCalling: true,
+		reasoning: true,
+	});
+	return baseline.kind === "discovered" ? baseline.values : {};
+}
+
 describe("the reasoning replay default a deployment's provider name sets", () => {
-	/** Through the production parse-and-map path, never by hand. */
-	function deployment(modelInfo: Record<string, unknown>) {
-		const item = parseModelInfoItem({ model_name: "thinking", model_info: modelInfo });
-		if (item === undefined) {
-			throw new Error("the fixture did not parse");
-		}
-		return mapModelInfoEntry(item);
-	}
-
-	/** The server level the capability walk reads for this deployment set. */
-	function serverValues(mapped: ReturnType<typeof deployment>) {
-		const baseline = discoveredCapabilityBaseline({
-			providers: [mapped.provider],
-			limits: mapped.limits,
-			modalities: undefined,
-			toolCalling: true,
-			reasoning: true,
-		});
-		return baseline.kind === "discovered" ? baseline.values : {};
-	}
-
 	test("LiteLLM spells the provider `deepseek`: that deployment's server level carries replay_reasoning_content true, any other leaves the field unset", () => {
 		expect(serverValues(deployment({ litellm_provider: "deepseek" })).replay_reasoning_content).toBe(true);
 		for (const modelInfo of [{}, { litellm_provider: "openai" }, { litellm_provider: "anthropic" }]) {
@@ -232,6 +232,76 @@ describe("the reasoning replay default a deployment's provider name sets", () =>
 		expect(groupValues(["deepseek", "openrouter"]).replay_reasoning_content).toBe(false);
 		expect(replaysReasoningContent(groupProviders(["openrouter", "anthropic"]))).toBe(false);
 		expect(groupValues(["openrouter", "anthropic"])).not.toHaveProperty("replay_reasoning_content");
+	});
+});
+
+describe("the endpoint a deployment's model info selects", () => {
+	test("LiteLLM marks a Responses-only model with mode responses, or a supported_endpoints list naming only /v1/responses: either puts responses on the server level, a chat signal puts chat, and no signal reports nothing", () => {
+		expect(serverValues(deployment({ mode: "responses" })).endpoint).toBe("responses");
+		expect(serverValues(deployment({ supported_endpoints: ["/v1/responses"] })).endpoint).toBe("responses");
+		expect(serverValues(deployment({ supported_endpoints: ["/responses"] })).endpoint).toBe("responses");
+		// LiteLLM's registry lists a bridged chat route beside /v1/responses on some Responses-native models; the mode decides.
+		expect(
+			serverValues(deployment({ mode: "responses", supported_endpoints: ["/v1/chat/completions", "/v1/responses"] }))
+				.endpoint
+		).toBe("responses");
+		// Without a mode, a list naming both endpoints keeps the default route: chat completions serve such a model today.
+		expect(serverValues(deployment({ supported_endpoints: ["/v1/chat/completions", "/v1/responses"] })).endpoint).toBe(
+			"chat"
+		);
+		expect(serverValues(deployment({ mode: "chat" })).endpoint).toBe("chat");
+		expect(serverValues(deployment({ supported_endpoints: ["/chat/completions"] })).endpoint).toBe("chat");
+		for (const modelInfo of [{}, { mode: "audio_speech" }, { supported_endpoints: ["/v1/embeddings"] }]) {
+			expect(serverValues(deployment(modelInfo))).not.toHaveProperty("endpoint");
+		}
+	});
+
+	test("a model_name load-balanced over a responses and a chat deployment merges to chat; all-responses deployments merge to responses; a responses deployment beside an unknown one reports nothing", () => {
+		const mixed = mergeModelDeployments([deployment({ mode: "responses" }), deployment({ mode: "chat" })]);
+		expect(serverValues(mixed).endpoint).toBe("chat");
+		const allResponses = mergeModelDeployments([
+			deployment({ mode: "responses" }),
+			deployment({ supported_endpoints: ["/v1/responses"] }),
+		]);
+		expect(serverValues(allResponses).endpoint).toBe("responses");
+		const partlyUnknown = mergeModelDeployments([deployment({ mode: "responses" }), deployment({})]);
+		expect(serverValues(partlyUnknown)).not.toHaveProperty("endpoint");
+	});
+
+	test("the providers-array shapes read the endpoint from the entry's model_info, never from a provider's own key: a /v1/models entry reports nothing, a listing-shaped /v1/model/info entry reports its mode, grouped or bare", () => {
+		const noLog = (() => {}) as DiscoveryLog;
+		// The same wiring registration's baselineFor uses: the entry-level endpoint rides the item beside its providers.
+		const entryValues = (raw: Parameters<typeof normalizeModelItem>[0]) => {
+			const item = normalizeModelItem(raw, noLog);
+			const baseline = discoveredCapabilityBaseline({
+				providers: item.shape.kind === "group" ? item.shape.providers : [],
+				endpoint: item.endpoint,
+				limits: deployment({}).limits,
+				modalities: undefined,
+				toolCalling: true,
+				reasoning: true,
+			});
+			return baseline.kind === "discovered" ? baseline.values : {};
+		};
+
+		expect(
+			entryValues({ id: "thinking", providers: [{ provider: "openai", endpoint: "responses" }, { provider: "azure" }] })
+		).not.toHaveProperty("endpoint");
+		// The registration filter already reads a listing-shaped entry's model_info.mode; the endpoint follows the same field.
+		expect(
+			entryValues({ id: "thinking", providers: [{ provider: "openai" }], model_info: { mode: "responses" } }).endpoint
+		).toBe("responses");
+		// No usable provider leaves the bare shape, which keeps the entry's report all the same.
+		expect(entryValues({ id: "thinking", providers: [], model_info: { mode: "responses" } }).endpoint).toBe(
+			"responses"
+		);
+		expect(
+			entryValues({
+				id: "thinking",
+				providers: [{ provider: "openai" }],
+				model_info: { supported_endpoints: ["/v1/chat/completions"] },
+			}).endpoint
+		).toBe("chat");
 	});
 });
 
