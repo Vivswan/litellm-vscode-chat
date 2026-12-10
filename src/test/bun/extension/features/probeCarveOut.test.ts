@@ -21,27 +21,13 @@ import ts from "typescript";
 import { SETTING_PROSE } from "../../../../../scripts/docs/settingsReferenceProse";
 import type { SettingId } from "../../../../shared/config/settingSpec";
 import { REPO_ROOT } from "../../../util/repoRoot";
-import { parsedSource } from "../../syntaxWalk";
-
-/**
- * The string elements of the first `featureProbes: [...]` array literal in a parsed module, or undefined when no
- * such property is assigned anywhere in it.
- */
-function declaredProbes(node: ts.Node): string[] | undefined {
-	if (
-		ts.isPropertyAssignment(node) &&
-		ts.isIdentifier(node.name) &&
-		node.name.text === "featureProbes" &&
-		ts.isArrayLiteralExpression(node.initializer)
-	) {
-		return node.initializer.elements.filter(ts.isStringLiteralLike).map((element) => element.text);
-	}
-	return ts.forEachChild(node, declaredProbes);
-}
+import { declaredFeatureProbes, parsedSource } from "../../syntaxWalk";
 
 /** The shipped probe set, from the fixture features.test.ts pins to production. */
 function probeFeatures(): string[] {
-	const declared = declaredProbes(parsedSource(path.join(REPO_ROOT, "scripts", "dev", "renderFixtures", "shared.ts")));
+	const declared = declaredFeatureProbes(
+		parsedSource(path.join(REPO_ROOT, "scripts", "dev", "renderFixtures", "shared.ts"))
+	);
 	expect(declared, "the render fixture declares a featureProbes list").toBeDefined();
 	return declared ?? [];
 }
@@ -103,7 +89,7 @@ describe("dashboard probe carve-out copy", () => {
 };`,
 			ts.ScriptTarget.Latest
 		);
-		expect(declaredProbes(fixture)).toEqual(["consultTool", "reviewComments"]);
+		expect(declaredFeatureProbes(fixture)).toEqual(["consultTool", "reviewComments"]);
 	});
 
 	test("every probe-carrying feature's enable description keeps the claim and its carve-out, per locale", () => {
