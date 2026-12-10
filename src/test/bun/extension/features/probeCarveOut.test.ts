@@ -6,7 +6,7 @@
  *   This bit the commitGeneration probe once (the probe landed, the copy kept the absolute claim)
  *     -> the rule is pinned fail-closed twice over
  *
- *   the probe list              -> read from the render fixture
+ *   the probe list              -> read from the render fixture by TypeScript's parser (a commented-out id is trivia)
  *   the render fixture          -> pinned equal to the production probe registry by features.test.ts
  *   every withholding claim     -> must mention the button in every locale
  *   every claim-bearing feature -> must still MAKE the claim in every locale
@@ -17,16 +17,33 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { SETTING_PROSE } from "../../../../../scripts/docs/settingsReferenceProse";
 import type { SettingId } from "../../../../shared/config/settingSpec";
 import { REPO_ROOT } from "../../../util/repoRoot";
+import { parsedSource } from "../../syntaxWalk";
+
+/**
+ * The string elements of the first `featureProbes: [...]` array literal in a parsed module, or undefined when no
+ * such property is assigned anywhere in it.
+ */
+function declaredProbes(node: ts.Node): string[] | undefined {
+	if (
+		ts.isPropertyAssignment(node) &&
+		ts.isIdentifier(node.name) &&
+		node.name.text === "featureProbes" &&
+		ts.isArrayLiteralExpression(node.initializer)
+	) {
+		return node.initializer.elements.filter(ts.isStringLiteralLike).map((element) => element.text);
+	}
+	return ts.forEachChild(node, declaredProbes);
+}
 
 /** The shipped probe set, from the fixture features.test.ts pins to production. */
 function probeFeatures(): string[] {
-	const fixture = readFileSync(path.join(REPO_ROOT, "scripts", "dev", "renderFixtures", "shared.ts"), "utf8");
-	const declared = /featureProbes:\s*\[([^\]]*)\]/.exec(fixture);
-	expect(declared, "the render fixture declares a featureProbes list").not.toBeNull();
-	return [...(declared?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((match) => match[1] as string);
+	const declared = declaredProbes(parsedSource(path.join(REPO_ROOT, "scripts", "dev", "renderFixtures", "shared.ts")));
+	expect(declared, "the render fixture declares a featureProbes list").toBeDefined();
+	return declared ?? [];
 }
 
 interface LocaleShapes {
@@ -74,6 +91,21 @@ function assertCell(cell: string, locale: LocaleShapes, text: string): void {
 }
 
 describe("dashboard probe carve-out copy", () => {
+	test("the fixture reader skips a quoted id inside a comment, which a text match counted as a probe (#706)", () => {
+		const fixture = ts.createSourceFile(
+			"fixture.ts",
+			`export const state = {
+	featureProbes: [
+		"consultTool", // "quickFix" used to sit here
+		/* "inlineCompletions", */
+		"reviewComments",
+	],
+};`,
+			ts.ScriptTarget.Latest
+		);
+		expect(declaredProbes(fixture)).toEqual(["consultTool", "reviewComments"]);
+	});
+
 	test("every probe-carrying feature's enable description keeps the claim and its carve-out, per locale", () => {
 		const features = probeFeatures();
 		expect(features.length).toBeGreaterThan(0);
