@@ -53,11 +53,6 @@ suite("extension/ui/commands", () => {
 		const showQuickPick = mock.method(vscode.window, "showQuickPick", async (items: QuickPickItem[]) => {
 			return pickLabel === undefined ? undefined : items.find((i) => i.label === pickLabel);
 		});
-		const openExternal = mock.method(vscode.env, "openExternal", async (uri: vscode.Uri) => {
-			// The browser href VS Code derives from a Uri handed to env.openExternal (openerService).
-			onOpen(encodeURI(uri.toString(true)));
-			return true;
-		});
 		const executeCommand = mock.method(
 			vscode.commands,
 			"executeCommand",
@@ -73,7 +68,6 @@ suite("extension/ui/commands", () => {
 		return {
 			restore() {
 				showQuickPick.mock.restore();
-				openExternal.mock.restore();
 				executeCommand.mock.restore();
 			},
 		};
