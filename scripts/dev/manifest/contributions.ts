@@ -49,6 +49,13 @@ function settingClause(key: BooleanSettingId): string {
 	return `config.${CONFIG_SECTION}.${key}`;
 }
 
+const SOURCE_CHECKOUT = path.resolve(__dirname, "..", "..", "..");
+
+/** Whether a repo-relative path is a file in the source checkout (not under the --root output directory). */
+function fileInSourceCheckout(relative: string): boolean {
+	return fs.statSync(path.join(SOURCE_CHECKOUT, relative), { throwIfNoEntry: false })?.isFile() === true;
+}
+
 /*
  * The rendered shapes below are exact interfaces, one per contribution point, because the host's schemas declare
  * additionalProperties: false: a key outside them makes VS Code reject the whole contribution, so a stray key must be
@@ -308,14 +315,24 @@ interface ProviderProperty {
 	readonly description: string;
 }
 
+/** The picker's provider icon, one image per theme: the host draws a file icon as an image, so each file fixes its fill. */
+interface ProviderIcon {
+	readonly light: string;
+	readonly dark: string;
+}
+
 interface ContributedChatProvider {
 	readonly vendor: string;
 	readonly displayName: string;
+	readonly icon: ProviderIcon;
 	readonly configuration: {
 		readonly properties: Readonly<Record<string, ProviderProperty>>;
 		readonly required: readonly string[];
 	};
 }
+
+/** The logo's disc with its bolt cut out, in the workbench's default icon.foreground greys (light and dark). */
+const PROVIDER_ICON: ProviderIcon = { light: "assets/logo-mono-light.svg", dark: "assets/logo-mono-dark.svg" };
 
 /** One descriptor field's property; `secret` and `format` sit between the type and the prose, as the manifest reads. */
 function providerProperty(field: ProviderField): ProviderProperty {
@@ -346,10 +363,20 @@ const BASE_PROVIDER_PROPERTIES: Readonly<Record<string, ProviderProperty>> = {
 /**
  *   label -> mirrors the servers entry label serverSync stamps in, giving groups that share a URL and credentials
  *            distinct identities
+ *
+ * An icon file missing from the checkout is refused, as a walkthrough's media is: the manifest would otherwise name an
+ * image the package does not carry, and no gate reads the picker.
  */
 export function renderLanguageModelChatProviders(
-	optionalFields: readonly ProviderField[] = OPTIONAL_ENTRY_FIELDS
+	optionalFields: readonly ProviderField[] = OPTIONAL_ENTRY_FIELDS,
+	icon: ProviderIcon = PROVIDER_ICON,
+	iconExists: (relative: string) => boolean = fileInSourceCheckout
 ): ContributedChatProvider[] {
+	for (const file of [icon.light, icon.dark]) {
+		if (!iconExists(file)) {
+			throw new Error(`the provider icon names a file that does not exist: ${file}`);
+		}
+	}
 	const properties: Record<string, ProviderProperty> = { ...BASE_PROVIDER_PROPERTIES };
 	for (const field of optionalFields) {
 		properties[field.id] = providerProperty(field);
@@ -358,6 +385,7 @@ export function renderLanguageModelChatProviders(
 		{
 			vendor: VENDOR_ID,
 			displayName: "%litellm.provider.displayName%",
+			icon,
 			configuration: { properties, required: ["baseUrl"] },
 		},
 	];
@@ -439,16 +467,9 @@ interface ContributedWalkthrough {
 	readonly steps: readonly ContributedWalkthroughStep[];
 }
 
-const SOURCE_CHECKOUT = path.resolve(__dirname, "..", "..", "..");
-
-/** Whether a repo-relative path exists in the source checkout (not under the --root output directory). */
-function mediaInSourceCheckout(relative: string): boolean {
-	return fs.existsSync(path.join(SOURCE_CHECKOUT, relative));
-}
-
 export function renderWalkthroughs(
 	steps: readonly WalkthroughStep[] = WALKTHROUGH_STEPS,
-	mediaExists: (relative: string) => boolean = mediaInSourceCheckout
+	mediaExists: (relative: string) => boolean = fileInSourceCheckout
 ): ContributedWalkthrough[] {
 	return [
 		{

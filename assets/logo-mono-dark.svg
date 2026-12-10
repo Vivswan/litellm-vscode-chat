@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>LiteLLM</title>
+  <!--
+    The chat model picker's provider icon for dark themes. The host draws the file as an image, so the fill is
+    fixed here; assets/logo-mono-light.svg is the same shape in the light themes' grey. The disc is a circle of
+    radius 420 at assets/logo.svg's center (the logo's own disc is an ellipse); the bolt is the logo's, dilated by
+    20 units so its cut still reads at 16 px; the gradient, the nodes, and the wires are too fine for that size
+    and are left out.
+  -->
+  <path fill="#C5C5C5" fill-rule="evenodd"
+    d="M 92.33 508.95 A 420 420 0 1 0 932.33 508.95 A 420 420 0 1 0 92.33 508.95 Z
+       M 396.35 568.27 L 451.67 565.81 L 409.15 682.12 A 26.75 26.75 0 0 0 453.66 709.74 L 653.11 500.06
+       A 26.75 26.75 0 0 0 632.75 454.89 L 577.71 456.92 L 622.62 335.1 A 26.75 26.75 0 0 0 578.01 307.54
+       L 375.65 523.24 A 26.75 26.75 0 0 0 396.35 568.27 Z"/>
+</svg>

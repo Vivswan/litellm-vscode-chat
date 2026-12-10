@@ -80,6 +80,10 @@
 			{
 				"vendor": "litellm",
 				"displayName": "%litellm.provider.displayName%",
+				"icon": {
+					"light": "assets/logo-mono-light.svg",
+					"dark": "assets/logo-mono-dark.svg"
+				},
 				"configuration": {
 					"properties": {
 						"baseUrl": {
