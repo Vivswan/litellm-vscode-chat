@@ -29,14 +29,19 @@ interface BiomeOverride {
 }
 
 /**
- * The repository's compiler options, so a specifier lands here exactly where tsc sends it: a sibling `agentTools.d.ts`
- * ahead of `agentTools/index.ts`, a trailing slash to the index.
+ * The repository's compiler options, so a specifier lands where they send it: a sibling `agentTools.d.ts` ahead of
+ * `agentTools/index.ts`, a trailing slash to the index. A config that fails to load throws rather than letting the
+ * guard run on defaults.
  */
-const compilerOptions = ts.parseJsonConfigFileContent(
-	ts.readConfigFile(path.join(REPO_ROOT, "tsconfig.json"), ts.sys.readFile).config,
-	ts.sys,
-	REPO_ROOT
-).options;
+const compilerOptions = ((): ts.CompilerOptions => {
+	const read = ts.readConfigFile(path.join(REPO_ROOT, "tsconfig.json"), ts.sys.readFile);
+	const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, REPO_ROOT);
+	const errors = [...(read.error === undefined ? [] : [read.error]), ...parsed.errors];
+	if (errors.length > 0) {
+		throw new Error(errors.map((error) => ts.flattenDiagnosticMessageText(error.messageText, "\n")).join("\n"));
+	}
+	return parsed.options;
+})();
 
 /**
  * Where every literal specifier of a file lands, through TypeScript's own resolver; type-only forms count, because a
@@ -53,7 +58,11 @@ function resolvedImports(file: string): string[] {
 /** Whether `file` sits below `dir`, by path arithmetic, so the resolver's forward slashes and a Windows drive agree. */
 function isInside(dir: string, file: string): boolean {
 	const relative = path.relative(dir, path.resolve(file));
-	return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+	if (relative === "" || path.isAbsolute(relative)) {
+		return false;
+	}
+	// The first segment, not a prefix: a file named "..helper.ts" is inside, "../x" is not.
+	return relative.split(path.sep)[0] !== "..";
 }
 
 describe("extension/features cross-feature import ban", () => {
@@ -102,14 +111,16 @@ describe("extension/features cross-feature import ban", () => {
 		const featuresDir = path.join(REPO_ROOT, "src", "extension", "features");
 		const entries = readdirSync(featuresDir, { withFileTypes: true });
 		const featureDirs = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
-		// Declaration files count too: a type reached through one is a bridge like any other.
+		// Every TypeScript flavor the compiler accepts, declaration files included: a type reached through one is a
+		// bridge like any other.
 		const rootFiles = entries
-			.filter((entry) => entry.isFile() && entry.name.endsWith(".ts"))
+			.filter((entry) => entry.isFile() && /\.[cm]?tsx?$/.test(entry.name))
 			.map((entry) => entry.name)
 			.sort();
 		expect(rootFiles.length).toBeGreaterThan(1);
-		// A bridge is judged by where the specifier lands, as tsc resolves it, not by its spelling: "./agentTools/wiring"
-		// and "../features/agentTools/wiring" are one module, and a bare "./agentTools" is the sibling file when one exists.
+		// A bridge is judged by where the specifier lands under the repository's compiler options, not by its spelling:
+		// "./agentTools/wiring" and "../features/agentTools/wiring" are one module, and a bare "./agentTools" is the
+		// sibling file when one exists.
 		const importsFeatureDir = (file: string): boolean =>
 			resolvedImports(path.join(featuresDir, file)).some((target) =>
 				featureDirs.some((dir) => isInside(path.join(featuresDir, dir), target))

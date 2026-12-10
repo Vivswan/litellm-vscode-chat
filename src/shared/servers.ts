@@ -105,8 +105,8 @@ export function unexpectedFailureCount(statuses: readonly ServerStatus[]): numbe
 }
 
 /**
- * A host group whose entry the user removed or re-pointed at another URL (#316): served hidden, zero models under an ok
- * status, which the status surfaces read through this one predicate.
+ * A host group the user hid (#316): its entry removed or re-pointed at another URL, or an external group hidden outright.
+ * Served hidden, zero models under an ok status, which the status surfaces read through this one predicate.
  */
 export function isHiddenGroupServerStatus(status: ServerStatus): boolean {
 	return status.state === "ok" && status.hiddenByRemoval === true;

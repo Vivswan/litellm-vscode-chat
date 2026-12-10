@@ -21,7 +21,7 @@ export function runtimeImports(fileName: string, source: string): RuntimeImports
 	return scanSpecifiers(fileName, source, false);
 }
 
-/** Every literal module specifier a file names, type-only forms and inline import types included. */
+/** Every literal module specifier a file names, type-only forms, inline import types and module augmentations included. */
 export function namedModules(fileName: string, source: string): readonly string[] {
 	return scanSpecifiers(fileName, source, true).specs;
 }
@@ -60,12 +60,17 @@ function scanSpecifiers(fileName: string, source: string, typeOnly: boolean): Ru
 			if (typeOnly && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
 				specs.push(node.argument.literal.text);
 			}
+		} else if (ts.isModuleDeclaration(node)) {
+			// A module augmentation, declare module "...": types only, a crossing in the full reading.
+			if (typeOnly && ts.isStringLiteral(node.name)) {
+				specs.push(node.name.text);
+			}
 		} else if (ts.isCallExpression(node)) {
-			// Dynamic import()/require() in value position.
+			// Dynamic import()/require() in value position; a parenthesized literal is still a literal.
 			const callee = node.expression;
 			const isImportCall = callee.kind === ts.SyntaxKind.ImportKeyword;
 			const isRequireCall = ts.isIdentifier(callee) && callee.text === "require";
-			const argument = node.arguments[0];
+			const argument = node.arguments[0] === undefined ? undefined : unwrapParentheses(node.arguments[0]);
 			if (isImportCall || isRequireCall) {
 				if (argument !== undefined && ts.isStringLiteralLike(argument)) {
 					specs.push(argument.text);
@@ -78,6 +83,15 @@ function scanSpecifiers(fileName: string, source: string, typeOnly: boolean): Ru
 	};
 	visit(sourceFile);
 	return { specs, opaque };
+}
+
+/** The public API has no skipParentheses, so the literal inside (('...')) is reached by hand. */
+function unwrapParentheses(expression: ts.Expression): ts.Expression {
+	let current = expression;
+	while (ts.isParenthesizedExpression(current)) {
+		current = current.expression;
+	}
+	return current;
 }
 
 function importClauseIsTypeOnly(clause: ts.ImportClause | undefined): boolean {
