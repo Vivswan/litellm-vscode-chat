@@ -555,7 +555,6 @@ suite("extension/ui/commands", () => {
 					isHostCancellation
 				);
 				const statusBar = makeStatusBar({ state: "not-configured" });
-				const opened: string[] = [];
 				const origExecute = vscode.commands.executeCommand;
 				const showErrorMessage = mock.method(vscode.window, "showErrorMessage", async () => "Troubleshooting Docs");
 				const executeCommand = mock.method(
@@ -563,7 +562,6 @@ suite("extension/ui/commands", () => {
 					"executeCommand",
 					async (command: string, ...args: unknown[]) => {
 						if (command === "vscode.open" && typeof args[0] === "string") {
-							opened.push(args[0]);
 							return;
 						}
 						return origExecute(command, ...args);
@@ -584,7 +582,12 @@ suite("extension/ui/commands", () => {
 					showErrorMessage.mock.restore();
 					executeCommand.mock.restore();
 				}
-				assert.deepStrictEqual(opened, [SETUP_HINT_DOCS_URLS["check-base-url"]]);
+				assert.deepStrictEqual(
+					executeCommand.mock.calls
+						.filter((call) => call.arguments[0] === "vscode.open")
+						.map((call) => call.arguments[1]),
+					[SETUP_HINT_DOCS_URLS["check-base-url"]]
+				);
 			});
 		});
 
@@ -1018,33 +1021,23 @@ suite("extension/ui/commands", () => {
 			logSafeError: markLogSafe("RequestError(http, status 404, discovery)"),
 		};
 
-		interface GateMocks {
-			warnings: { message: string; buttons: string[] }[];
-			executed: unknown[][];
-			restore: () => void;
-		}
+		/** The gate's and the hint's dialogs both offer Report Anyway; a stray host toast never does. */
+		const offersReportAnyway = (buttons: readonly unknown[]) => buttons.includes("Report Anyway");
 
-		function mockGate(answer: string | undefined): GateMocks {
-			const warnings: GateMocks["warnings"] = [];
-			const executed: unknown[][] = [];
+		function mockGate(answer: string | undefined) {
 			const showWarningMessage = mock.method(
 				vscode.window,
 				"showWarningMessage",
-				async (message: string, ...buttons: string[]) => {
-					warnings.push({ message, buttons });
-					return answer;
-				}
+				async (_message: string, ..._buttons: string[]) => answer
 			);
 			const executeCommand = mock.method(
 				vscode.commands,
 				"executeCommand",
-				async (command: string, ...args: unknown[]) => {
-					executed.push([command, ...args]);
-				}
+				async (_command: string, ..._args: unknown[]) => {}
 			);
 			return {
-				warnings,
-				executed,
+				showWarningMessage,
+				executeCommand,
 				restore() {
 					showWarningMessage.mock.restore();
 					executeCommand.mock.restore();
@@ -1052,17 +1045,21 @@ suite("extension/ui/commands", () => {
 			};
 		}
 
+		type GateMocks = ReturnType<typeof mockGate>;
+
 		/**
 		 * Only the gate's own dialogs: the mocks intercept process-wide, so a stray host toast must not shift indices.
 		 */
-		function gateWarnings(mocks: GateMocks): GateMocks["warnings"] {
-			return mocks.warnings.filter((warning) => warning.buttons.includes("Report Anyway"));
+		function gateWarnings(mocks: GateMocks) {
+			return mocks.showWarningMessage.mock.calls
+				.map(({ arguments: [message, ...buttons] }) => ({ message, buttons }))
+				.filter((warning) => offersReportAnyway(warning.buttons));
 		}
 
 		/** Only the commands the gate's actions run, for the same reason. */
 		function gateExecuted(mocks: GateMocks): unknown[][] {
 			const gateCommands = new Set<unknown>(["litellm.openDashboard", "litellm.testConnection", "vscode.open"]);
-			return mocks.executed.filter((call) => gateCommands.has(call[0]));
+			return mocks.executeCommand.mock.calls.map((call) => call.arguments).filter((call) => gateCommands.has(call[0]));
 		}
 
 		test("a not-configured status gates with Configure Now, and Report Anyway opens the prebuilt issue", async () => {
@@ -1121,7 +1118,7 @@ suite("extension/ui/commands", () => {
 					makeReporter(openedIssueUrls),
 					freshMemento()
 				);
-				await waitFor(() => mocks.executed.length > 0, "the docs link to open");
+				await waitFor(() => mocks.executeCommand.mock.callCount() > 0, "the docs link to open");
 			} finally {
 				mocks.restore();
 			}
@@ -1303,35 +1300,20 @@ suite("extension/ui/commands", () => {
 				serverStatuses: [makeServerStatus({ servedModelCount: 2 })],
 			};
 
-			interface HintMocks {
-				dialogs: { message: string; modal: boolean; buttons: string[] }[];
-				executed: unknown[][];
-				restore: () => void;
-			}
-
-			function mockHint(answer: string | undefined): HintMocks {
-				const dialogs: HintMocks["dialogs"] = [];
-				const executed: unknown[][] = [];
+			function mockHint(answer: string | undefined) {
 				const showInformationMessage = mock.method(
 					vscode.window,
 					"showInformationMessage",
-					async (message: string, options: unknown, ...buttons: string[]) => {
-						const modal =
-							typeof options === "object" && options !== null && (options as { modal?: boolean }).modal === true;
-						dialogs.push({ message, modal, buttons: modal ? buttons : [] });
-						return answer;
-					}
+					async (_message: string, _options: unknown, ..._buttons: string[]) => answer
 				);
 				const executeCommand = mock.method(
 					vscode.commands,
 					"executeCommand",
-					async (command: string, ...args: unknown[]) => {
-						executed.push([command, ...args]);
-					}
+					async (_command: string, ..._args: unknown[]) => {}
 				);
 				return {
-					dialogs,
-					executed,
+					showInformationMessage,
+					executeCommand,
 					restore() {
 						showInformationMessage.mock.restore();
 						executeCommand.mock.restore();
@@ -1339,9 +1321,17 @@ suite("extension/ui/commands", () => {
 				};
 			}
 
+			type HintMocks = ReturnType<typeof mockHint>;
+
 			/** Only the hint's own dialogs: the mock intercepts process-wide, and the shared host toasts too. */
-			function hintDialogs(mocks: HintMocks): HintMocks["dialogs"] {
-				return mocks.dialogs.filter((dialog) => dialog.buttons.includes("Report Anyway"));
+			function hintDialogs(mocks: HintMocks) {
+				return mocks.showInformationMessage.mock.calls
+					.map(({ arguments: [message, options, ...buttons] }) => {
+						const modal =
+							typeof options === "object" && options !== null && (options as { modal?: boolean }).modal === true;
+						return { message, modal, buttons: modal ? buttons : [] };
+					})
+					.filter((dialog) => offersReportAnyway(dialog.buttons));
 			}
 
 			function storedReport(storage: ReturnType<typeof makeExtensionStorage>): {
@@ -1424,11 +1414,7 @@ suite("extension/ui/commands", () => {
 					},
 					() => []
 				);
-				const errorToasts: string[] = [];
-				const showErrorMessage = mock.method(vscode.window, "showErrorMessage", async (message: string) => {
-					errorToasts.push(message);
-					return undefined;
-				});
+				const showErrorMessage = mock.method(vscode.window, "showErrorMessage", async (_message: string) => undefined);
 				try {
 					const first = mockHint(undefined);
 					try {
@@ -1439,7 +1425,7 @@ suite("extension/ui/commands", () => {
 					const anyway = mockHint("Report Anyway");
 					try {
 						await runReportIssue(() => healthy, NO_DECLARED, "1.2.3", "9.9.9", reporter, storage.memento);
-						await waitFor(() => errorToasts.length === 1, "the failing report to toast");
+						await waitFor(() => showErrorMessage.mock.callCount() === 1, "the failing report to toast");
 					} finally {
 						anyway.restore();
 					}
@@ -1450,17 +1436,20 @@ suite("extension/ui/commands", () => {
 					});
 					try {
 						await runReportIssue(() => healthy, NO_DECLARED, "1.2.3", "9.9.9", reporter, storage.memento);
-						await waitFor(() => errorToasts.length === 2, "the failing issues list to toast");
+						await waitFor(() => showErrorMessage.mock.callCount() === 2, "the failing issues list to toast");
 					} finally {
 						existing.restore();
 					}
 				} finally {
 					showErrorMessage.mock.restore();
 				}
-				assert.deepStrictEqual(errorToasts, [
-					"LiteLLM: Could not open the issue report - opener down for sk-liv... at http://bob:[redacted]@hub.test",
-					"LiteLLM: Could not open the issues list - no opener for sk-liv...",
-				]);
+				assert.deepStrictEqual(
+					showErrorMessage.mock.calls.map((call) => call.arguments[0]),
+					[
+						"LiteLLM: Could not open the issue report - opener down for sk-liv... at http://bob:[redacted]@hub.test",
+						"LiteLLM: Could not open the issues list - no opener for sk-liv...",
+					]
+				);
 			});
 
 			test("Report Anyway opens the issue and refreshes the stored fingerprint", async () => {
@@ -1503,14 +1492,17 @@ suite("extension/ui/commands", () => {
 				const mocks = mockHint("Open Existing Issues");
 				try {
 					await runReportIssue(() => healthy, NO_DECLARED, "1.2.3", "9.9.9", reporter, storage.memento);
-					await waitFor(() => mocks.executed.some((call) => call[0] === "vscode.open"), "the issues list to open");
+					await waitFor(
+						() => mocks.executeCommand.mock.calls.some((call) => call.arguments[0] === "vscode.open"),
+						"the issues list to open"
+					);
 					await new Promise((resolve) => setTimeout(resolve, 10));
 				} finally {
 					mocks.restore();
 				}
-				const opened = mocks.executed.filter((call) => call[0] === "vscode.open");
+				const opened = mocks.executeCommand.mock.calls.filter((call) => call.arguments[0] === "vscode.open");
 				assert.strictEqual(opened.length, 1);
-				const url = String(expectDefined(opened[0])[1]);
+				const url = String(expectDefined(opened[0]).arguments[1]);
 				assert.ok(url.startsWith(`${GITHUB_REPO_URL}/issues?`), url);
 				assert.ok(url.includes(encodeURIComponent("is:issue is:open label:bug")), url);
 				assert.strictEqual(openedIssueUrls.length, 1, "the issues-list action must not open a new issue");
@@ -1648,46 +1640,41 @@ suite("extension/ui/commands", () => {
 	// throw.
 	suite("open groups file command", () => {
 		test("resolves chatLanguageModels.json two levels above global storage and shows it", async () => {
-			const opened: vscode.Uri[] = [];
-			let shown = 0;
-			const openTextDocument = mock.method(vscode.workspace, "openTextDocument", async (uri: vscode.Uri) => {
-				opened.push(uri);
-				return {} as vscode.TextDocument;
-			});
-			const showTextDocument = mock.method(vscode.window, "showTextDocument", async () => {
-				shown += 1;
-				return {} as vscode.TextEditor;
-			});
+			const openTextDocument = mock.method(
+				vscode.workspace,
+				"openTextDocument",
+				async (_uri: vscode.Uri) => ({}) as vscode.TextDocument
+			);
+			const showTextDocument = mock.method(vscode.window, "showTextDocument", async () => ({}) as vscode.TextEditor);
 			try {
 				await vscode.commands.executeCommand("litellm.openGroupsFile");
 			} finally {
 				openTextDocument.mock.restore();
 				showTextDocument.mock.restore();
 			}
+			const opened = openTextDocument.mock.calls.map((call) => call.arguments[0]);
 			assert.strictEqual(opened.length, 1);
 			const uri = expectDefined(opened[0]);
+			assert.ok(uri instanceof vscode.Uri, "the command hands openTextDocument a Uri");
 			assert.ok(uri.path.endsWith("/chatLanguageModels.json"), uri.path);
 			// globalStorage/<extension-id> sits under the profile's User directory;
 			// a path still inside globalStorage means ".." was not applied.
 			assert.ok(!uri.path.includes("globalStorage"), uri.path);
-			assert.strictEqual(shown, 1, "the document must be shown in an editor tab");
+			assert.strictEqual(showTextDocument.mock.callCount(), 1, "the document must be shown in an editor tab");
 		});
 
 		test("a failing open reports the friendly groups-file error instead of throwing", async () => {
-			const errors: string[] = [];
 			const openTextDocument = mock.method(vscode.workspace, "openTextDocument", async () => {
 				throw new Error("cannot open the resource");
 			});
-			const showErrorMessage = mock.method(vscode.window, "showErrorMessage", async (message: string) => {
-				errors.push(message);
-				return undefined;
-			});
+			const showErrorMessage = mock.method(vscode.window, "showErrorMessage", async (_message: string) => undefined);
 			try {
 				await vscode.commands.executeCommand("litellm.openGroupsFile");
 			} finally {
 				openTextDocument.mock.restore();
 				showErrorMessage.mock.restore();
 			}
+			const errors = showErrorMessage.mock.calls.map((call) => call.arguments[0]);
 			assert.strictEqual(errors.length, 1);
 			assert.ok(expectDefined(errors[0]).includes("chatLanguageModels.json"), expectDefined(errors[0]));
 		});
