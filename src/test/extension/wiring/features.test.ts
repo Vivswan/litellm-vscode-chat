@@ -1,6 +1,7 @@
 import * as assert from "node:assert";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { mock } from "node:test";
 import * as vscode from "vscode";
 import { wireFeatures } from "../../../extension/wiring/features";
 import { Logger } from "../../../shared/logger";
@@ -41,20 +42,25 @@ function quietLogger(): Logger {
  * a real registration of the same ids would collide across tests.
  */
 async function withCommandSpy<T>(fn: () => T | Promise<T>): Promise<Awaited<T>> {
-	const originalRegisterCommand = vscode.commands.registerCommand;
-	const originalOnDidChangeConfiguration = vscode.workspace.onDidChangeConfiguration;
-	const originalRegisterMcpProvider = vscode.lm.registerMcpServerDefinitionProvider;
-	(vscode.commands as Record<string, unknown>).registerCommand = () => new vscode.Disposable(() => {});
-	(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = () => new vscode.Disposable(() => {});
+	const registerCommand = mock.method(vscode.commands, "registerCommand", () => new vscode.Disposable(() => {}));
+	const onDidChangeConfiguration = mock.method(
+		vscode.workspace,
+		"onDidChangeConfiguration",
+		() => new vscode.Disposable(() => {})
+	);
 	// The MCP provider registers unconditionally, so a real registration here would linger in the shared host for every
 	// later suite.
-	(vscode.lm as Record<string, unknown>).registerMcpServerDefinitionProvider = () => new vscode.Disposable(() => {});
+	const registerMcpProvider = mock.method(
+		vscode.lm,
+		"registerMcpServerDefinitionProvider",
+		() => new vscode.Disposable(() => {})
+	);
 	try {
 		return await fn();
 	} finally {
-		(vscode.commands as Record<string, unknown>).registerCommand = originalRegisterCommand;
-		(vscode.workspace as Record<string, unknown>).onDidChangeConfiguration = originalOnDidChangeConfiguration;
-		(vscode.lm as Record<string, unknown>).registerMcpServerDefinitionProvider = originalRegisterMcpProvider;
+		registerCommand.mock.restore();
+		onDidChangeConfiguration.mock.restore();
+		registerMcpProvider.mock.restore();
 	}
 }
 

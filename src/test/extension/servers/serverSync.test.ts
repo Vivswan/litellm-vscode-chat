@@ -3,6 +3,7 @@
  * the secret palette and prefill parity.
  */
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import * as vscode from "vscode";
 import { readInlineSecretValues } from "../../../extension/dashboard/intents";
 import { buildGroupArgs, ServerSyncEngine } from "../../../extension/servers/serverSync/engine";
@@ -859,14 +860,15 @@ suite("extension/servers/serverSync", () => {
 			// registers.
 			const password = "pick-pass-Q7-marker";
 			await vscode.commands.executeCommand("litellm._test.setServerSecret", "Picker Probe", "apiKey", password);
-			const original = vscode.window.showQuickPick;
 			const shown: { label: string; description?: string }[][] = [];
-			(vscode.window as Record<string, unknown>).showQuickPick = async (
-				items: { label: string; description?: string }[]
-			) => {
-				shown.push(items);
-				return undefined;
-			};
+			const showQuickPick = mock.method(
+				vscode.window,
+				"showQuickPick",
+				async (items: { label: string; description?: string }[]) => {
+					shown.push(items);
+					return undefined;
+				}
+			);
 			try {
 				await withConfig(
 					{ servers: [{ label: "Picker Probe", baseUrl: `http://user:${password}@pick.test` }] },
@@ -875,7 +877,7 @@ suite("extension/servers/serverSync", () => {
 					}
 				);
 			} finally {
-				(vscode.window as Record<string, unknown>).showQuickPick = original;
+				showQuickPick.mock.restore();
 				await vscode.commands.executeCommand("litellm._test.setServerSecret", "Picker Probe", "apiKey", undefined);
 			}
 			assert.deepStrictEqual(
@@ -885,19 +887,14 @@ suite("extension/servers/serverSync", () => {
 		});
 
 		test("warns that the stored secret stays dormant when the entry holds an inline value", async () => {
-			const original = {
-				showQuickPick: vscode.window.showQuickPick,
-				showInputBox: vscode.window.showInputBox,
-				showWarningMessage: vscode.window.showWarningMessage,
-			};
 			const warnings: string[] = [];
 			let storedValue = "sk-freshly-stored";
-			(vscode.window as Record<string, unknown>).showQuickPick = async (items: { label: string }[]) => items[0];
-			(vscode.window as Record<string, unknown>).showInputBox = async () => storedValue;
-			(vscode.window as Record<string, unknown>).showWarningMessage = async (message: string) => {
+			const showQuickPick = mock.method(vscode.window, "showQuickPick", async (items: { label: string }[]) => items[0]);
+			const showInputBox = mock.method(vscode.window, "showInputBox", async () => storedValue);
+			const showWarningMessage = mock.method(vscode.window, "showWarningMessage", async (message: string) => {
 				warnings.push(message);
 				return undefined;
-			};
+			});
 			try {
 				// The registered command re-reads the setting through getConfiguration, so withConfig serves it the
 				// fixture entry whose apiKey (the first quick-pick field) sits inline.
@@ -918,33 +915,28 @@ suite("extension/servers/serverSync", () => {
 					}
 				);
 			} finally {
-				(vscode.window as Record<string, unknown>).showQuickPick = original.showQuickPick;
-				(vscode.window as Record<string, unknown>).showInputBox = original.showInputBox;
-				(vscode.window as Record<string, unknown>).showWarningMessage = original.showWarningMessage;
+				showQuickPick.mock.restore();
+				showInputBox.mock.restore();
+				showWarningMessage.mock.restore();
 			}
 		});
 
 		test("refuses to store when the entry changed while the prompts were open", async () => {
-			const original = {
-				showQuickPick: vscode.window.showQuickPick,
-				showInputBox: vscode.window.showInputBox,
-				showWarningMessage: vscode.window.showWarningMessage,
-			};
 			const warnings: string[] = [];
 			// Mutated inside the input stub: the prompts stay open indefinitely, and this models a hand edit of
 			// settings.json re-pointing the label at another host while the user types the secret.
 			const sectionValues: Record<string, unknown> = {
 				servers: [{ label: "Drift Probe", baseUrl: "http://old.test" }],
 			};
-			(vscode.window as Record<string, unknown>).showQuickPick = async (items: { label: string }[]) => items[0];
-			(vscode.window as Record<string, unknown>).showInputBox = async () => {
+			const showQuickPick = mock.method(vscode.window, "showQuickPick", async (items: { label: string }[]) => items[0]);
+			const showInputBox = mock.method(vscode.window, "showInputBox", async () => {
 				sectionValues.servers = [{ label: "Drift Probe", baseUrl: "http://re-pointed.test" }];
 				return "sk-typed-for-old";
-			};
-			(vscode.window as Record<string, unknown>).showWarningMessage = async (message: string) => {
+			});
+			const showWarningMessage = mock.method(vscode.window, "showWarningMessage", async (message: string) => {
 				warnings.push(message);
 				return undefined;
-			};
+			});
 			const linesBefore = (
 				(await vscode.commands.executeCommand("litellm._test.getSessionLogs", 0)) as { lines: string[] }
 			).lines.length;
@@ -953,9 +945,9 @@ suite("extension/servers/serverSync", () => {
 					await vscode.commands.executeCommand(CMD.setServerSecret);
 				});
 			} finally {
-				(vscode.window as Record<string, unknown>).showQuickPick = original.showQuickPick;
-				(vscode.window as Record<string, unknown>).showInputBox = original.showInputBox;
-				(vscode.window as Record<string, unknown>).showWarningMessage = original.showWarningMessage;
+				showQuickPick.mock.restore();
+				showInputBox.mock.restore();
+				showWarningMessage.mock.restore();
 			}
 			assert.strictEqual(warnings.length, 1, "the drift must warn exactly once");
 			assert.ok(/changed while the prompts were open/.test(warnings[0] ?? ""), warnings[0] ?? "no warning shown");

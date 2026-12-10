@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import { HttpResponse, http } from "msw/http";
 import * as vscode from "vscode";
 import type { GenerateCommitDeps } from "../../../../extension/features/commitGen/generateCommitCommand";
@@ -83,26 +84,24 @@ suite("extension/features/commitGen generateCommitCommand", () => {
 	// Toast promises stay pending until dismissed in a live host, which would hang any await on showActionableMessage;
 	// the stubs record and resolve.
 	const shownMessages: string[] = [];
-	let origInfo: unknown;
-	let origWarn: unknown;
-	let origError: unknown;
+	let restoreToasts: () => void;
 	setup(() => {
 		shownMessages.length = 0;
 		const record = (message: string) => {
 			shownMessages.push(message);
 			return Promise.resolve(undefined);
 		};
-		origInfo = vscode.window.showInformationMessage;
-		origWarn = vscode.window.showWarningMessage;
-		origError = vscode.window.showErrorMessage;
-		(vscode.window as Record<string, unknown>).showInformationMessage = record;
-		(vscode.window as Record<string, unknown>).showWarningMessage = record;
-		(vscode.window as Record<string, unknown>).showErrorMessage = record;
+		const info = mock.method(vscode.window, "showInformationMessage", record);
+		const warning = mock.method(vscode.window, "showWarningMessage", record);
+		const error = mock.method(vscode.window, "showErrorMessage", record);
+		restoreToasts = () => {
+			info.mock.restore();
+			warning.mock.restore();
+			error.mock.restore();
+		};
 	});
 	teardown(() => {
-		(vscode.window as Record<string, unknown>).showInformationMessage = origInfo;
-		(vscode.window as Record<string, unknown>).showWarningMessage = origWarn;
-		(vscode.window as Record<string, unknown>).showErrorMessage = origError;
+		restoreToasts();
 	});
 
 	test("the staged diff drives the request and the reply lands in the commit input box", async () => {

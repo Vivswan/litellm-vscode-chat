@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import * as vscode from "vscode";
 import {
 	InlineLanguageStatusRow,
@@ -24,11 +25,8 @@ interface StatusSpies {
 async function withStatusSpies<T>(fn: (spies: StatusSpies) => T | Promise<T>): Promise<Awaited<T>> {
 	const items: FakeStatusItem[] = [];
 	let activeLanguage: string | undefined = "typescript";
-	const originalCreate = vscode.languages.createLanguageStatusItem;
-	const originalOnDidChange = vscode.window.onDidChangeActiveTextEditor;
-	const originalActiveEditor = Object.getOwnPropertyDescriptor(vscode.window, "activeTextEditor");
 
-	(vscode.languages as Record<string, unknown>).createLanguageStatusItem = () => {
+	const createLanguageStatusItem = mock.method(vscode.languages, "createLanguageStatusItem", () => {
 		const item: FakeStatusItem = { text: "", severity: undefined, command: undefined, disposed: false };
 		items.push(item);
 		return {
@@ -55,15 +53,17 @@ async function withStatusSpies<T>(fn: (spies: StatusSpies) => T | Promise<T>): P
 				item.disposed = true;
 			},
 		} as unknown as vscode.LanguageStatusItem;
-	};
-	(vscode.window as Record<string, unknown>).onDidChangeActiveTextEditor = () => new vscode.Disposable(() => {});
-	Object.defineProperty(vscode.window, "activeTextEditor", {
-		configurable: true,
-		get: () =>
-			activeLanguage === undefined
-				? undefined
-				: ({ document: { languageId: activeLanguage } } as unknown as vscode.TextEditor),
 	});
+	const onDidChangeActiveTextEditor = mock.method(
+		vscode.window,
+		"onDidChangeActiveTextEditor",
+		() => new vscode.Disposable(() => {})
+	);
+	const activeTextEditor = mock.getter(vscode.window, "activeTextEditor", () =>
+		activeLanguage === undefined
+			? undefined
+			: ({ document: { languageId: activeLanguage } } as unknown as vscode.TextEditor)
+	);
 
 	try {
 		return await fn({
@@ -73,11 +73,9 @@ async function withStatusSpies<T>(fn: (spies: StatusSpies) => T | Promise<T>): P
 			},
 		});
 	} finally {
-		(vscode.languages as Record<string, unknown>).createLanguageStatusItem = originalCreate;
-		(vscode.window as Record<string, unknown>).onDidChangeActiveTextEditor = originalOnDidChange;
-		if (originalActiveEditor !== undefined) {
-			Object.defineProperty(vscode.window, "activeTextEditor", originalActiveEditor);
-		}
+		createLanguageStatusItem.mock.restore();
+		onDidChangeActiveTextEditor.mock.restore();
+		activeTextEditor.mock.restore();
 	}
 }
 
@@ -225,27 +223,31 @@ suite("extension/features/inline languageStatus", () => {
 		): Promise<RecordedWrite[]> {
 			const writes: RecordedWrite[] = [];
 			const original = vscode.workspace.getConfiguration;
-			vscode.workspace.getConfiguration = ((section?: string, scope?: vscode.ConfigurationScope | null) => {
-				if (section !== "litellm-vscode-chat") {
-					return original(section, scope);
+			const getConfiguration = mock.method(
+				vscode.workspace,
+				"getConfiguration",
+				(section?: string, scope?: vscode.ConfigurationScope | null) => {
+					if (section !== "litellm-vscode-chat") {
+						return original(section, scope);
+					}
+					return {
+						get: (key: string, defaultValue?: unknown) => (Object.hasOwn(values, key) ? values[key] : defaultValue),
+						inspect: (key: string) => (workspaceHeld.includes(key) ? { key, workspaceValue: values[key] } : { key }),
+						update: async (key: string, value: unknown, target: vscode.ConfigurationTarget) => {
+							writes.push({ key, value, target });
+						},
+					} as unknown as vscode.WorkspaceConfiguration;
 				}
-				return {
-					get: (key: string, defaultValue?: unknown) => (Object.hasOwn(values, key) ? values[key] : defaultValue),
-					inspect: (key: string) => (workspaceHeld.includes(key) ? { key, workspaceValue: values[key] } : { key }),
-					update: async (key: string, value: unknown, target: vscode.ConfigurationTarget) => {
-						writes.push({ key, value, target });
-					},
-				} as unknown as vscode.WorkspaceConfiguration;
-			}) as typeof vscode.workspace.getConfiguration;
+			);
 			let handler: ((languageId: unknown) => Promise<void>) | undefined;
-			const originalRegister = vscode.commands.registerCommand;
-			(vscode.commands as Record<string, unknown>).registerCommand = (
-				_id: string,
-				callback: (languageId: unknown) => Promise<void>
-			) => {
-				handler = callback;
-				return new vscode.Disposable(() => {});
-			};
+			const registerCommand = mock.method(
+				vscode.commands,
+				"registerCommand",
+				(_id: string, callback: (languageId: unknown) => Promise<void>) => {
+					handler = callback;
+					return new vscode.Disposable(() => {});
+				}
+			);
 			try {
 				registerToggleInlineLanguageCommand(
 					{ subscriptions: [] as vscode.Disposable[] } as unknown as vscode.ExtensionContext,
@@ -255,8 +257,8 @@ suite("extension/features/inline languageStatus", () => {
 				await handler(languageId);
 				return writes;
 			} finally {
-				vscode.workspace.getConfiguration = original;
-				(vscode.commands as Record<string, unknown>).registerCommand = originalRegister;
+				getConfiguration.mock.restore();
+				registerCommand.mock.restore();
 			}
 		}
 

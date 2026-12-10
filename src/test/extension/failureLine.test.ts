@@ -4,6 +4,7 @@
  * keeps the public rendering, and the marker reaches none of them.
  */
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import { HttpResponse, http } from "msw/http";
 import * as vscode from "vscode";
 import { runGenerateCommitMessage } from "../../extension/features/commitGen/generateCommitCommand";
@@ -167,13 +168,13 @@ suite("extension failure lines", () => {
 	useMsw();
 
 	// A toast promise stays pending until dismissed in a live host, which would hang the command boundary's await.
-	let originalShowErrorMessage: typeof vscode.window.showErrorMessage;
+	let restoreShowErrorMessage: () => void;
 	setup(() => {
-		originalShowErrorMessage = vscode.window.showErrorMessage;
-		(vscode.window as Record<string, unknown>).showErrorMessage = () => Promise.resolve(undefined);
+		const showErrorMessage = mock.method(vscode.window, "showErrorMessage", () => Promise.resolve(undefined));
+		restoreShowErrorMessage = () => showErrorMessage.mock.restore();
 	});
 	teardown(() => {
-		(vscode.window as Record<string, unknown>).showErrorMessage = originalShowErrorMessage;
+		restoreShowErrorMessage();
 	});
 
 	// One row per boundary; the chat boundary adds the two shapes with one reading absent: a 401 has a kind and no

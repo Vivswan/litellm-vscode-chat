@@ -5,6 +5,7 @@
  */
 
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import * as vscode from "vscode";
 import type { DeclaredServerView } from "../../../extension/servers/serverSync/engine";
 import { wireStatusFanout } from "../../../extension/wiring/ui";
@@ -36,11 +37,10 @@ suite("extension/wiring statusFanout", () => {
 		let statusCallback: ((status: AggregatedStatus) => void) | undefined;
 		let syncListener: (() => void) | undefined;
 		const toasts: string[] = [];
-		const origError = vscode.window.showErrorMessage;
-		(vscode.window as Record<string, unknown>).showErrorMessage = async (message: string) => {
+		const showErrorMessage = mock.method(vscode.window, "showErrorMessage", async (message: string) => {
 			toasts.push(message);
 			return undefined;
-		};
+		});
 		try {
 			wireStatusFanout(harness.context, new Logger({ info() {}, error() {} }), {
 				provider: {
@@ -87,7 +87,7 @@ suite("extension/wiring statusFanout", () => {
 			assert.strictEqual(item.views.length, renders, "an unchanged overlay must not re-render");
 			assert.strictEqual(harness.manager.connectingAttention, false);
 		} finally {
-			(vscode.window as Record<string, unknown>).showErrorMessage = origError;
+			showErrorMessage.mock.restore();
 			for (const disposable of harness.context.subscriptions) {
 				disposable.dispose();
 			}

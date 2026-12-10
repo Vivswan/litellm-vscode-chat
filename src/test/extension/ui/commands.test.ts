@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import { APIConnectionError, APIError, AuthenticationError } from "openai";
 import * as vscode from "vscode";
 import {
@@ -47,43 +48,48 @@ suite("extension/ui/commands", () => {
 	}
 
 	function mockHelpFeedback(pickLabel: string | undefined, onOpen: (uri: string) => void): { restore: () => void } {
-		const origPick = vscode.window.showQuickPick;
-		const origOpen = vscode.env.openExternal;
 		const origExecute = vscode.commands.executeCommand;
 
-		(vscode.window as Record<string, unknown>).showQuickPick = async (items: QuickPickItem[]) => {
+		const showQuickPick = mock.method(vscode.window, "showQuickPick", async (items: QuickPickItem[]) => {
 			return pickLabel === undefined ? undefined : items.find((i) => i.label === pickLabel);
-		};
-		(vscode.env as Record<string, unknown>).openExternal = async (uri: vscode.Uri) => {
+		});
+		const openExternal = mock.method(vscode.env, "openExternal", async (uri: vscode.Uri) => {
 			// The browser href VS Code derives from a Uri handed to env.openExternal (openerService).
 			onOpen(encodeURI(uri.toString(true)));
 			return true;
-		};
-		(vscode.commands as Record<string, unknown>).executeCommand = async (command: string, ...args: unknown[]) => {
-			if (command === "vscode.open" && typeof args[0] === "string") {
-				onOpen(args[0]);
-				return;
+		});
+		const executeCommand = mock.method(
+			vscode.commands,
+			"executeCommand",
+			async (command: string, ...args: unknown[]) => {
+				if (command === "vscode.open" && typeof args[0] === "string") {
+					onOpen(args[0]);
+					return;
+				}
+				return origExecute(command, ...args);
 			}
-			return origExecute(command, ...args);
-		};
+		);
 
 		return {
 			restore() {
-				(vscode.window as Record<string, unknown>).showQuickPick = origPick;
-				(vscode.env as Record<string, unknown>).openExternal = origOpen;
-				(vscode.commands as Record<string, unknown>).executeCommand = origExecute;
+				showQuickPick.mock.restore();
+				openExternal.mock.restore();
+				executeCommand.mock.restore();
 			},
 		};
 	}
 
 	test("helpAndFeedback delegates to reportIssue when Report Bug selected", async () => {
 		let openedUri: string | undefined;
-		const mock = mockHelpFeedback("$(bug) Report Bug", (uri) => (openedUri = uri));
+		const helpFeedback = mockHelpFeedback("$(bug) Report Bug", (uri) => (openedUri = uri));
 		// The unit host's status is not-configured, so reportIssue hits the setup gate; answering Report Anyway keeps
 		// this test about the delegation.
-		const origWarn = vscode.window.showWarningMessage;
-		(vscode.window as Record<string, unknown>).showWarningMessage = async (_message: string, ...buttons: string[]) =>
-			buttons.includes("Report Anyway") ? "Report Anyway" : undefined;
+		const showWarningMessage = mock.method(
+			vscode.window,
+			"showWarningMessage",
+			async (_message: string, ...buttons: string[]) =>
+				buttons.includes("Report Anyway") ? "Report Anyway" : undefined
+		);
 		try {
 			await vscode.commands.executeCommand("litellm.helpAndFeedback");
 			await waitFor(() => openedUri !== undefined, "the issue URL to open");
@@ -92,44 +98,44 @@ suite("extension/ui/commands", () => {
 			assert.ok(uri.includes("bug"), "Should include bug label");
 			assert.ok(!uri.includes("%2523"), uri);
 		} finally {
-			(vscode.window as Record<string, unknown>).showWarningMessage = origWarn;
-			mock.restore();
+			showWarningMessage.mock.restore();
+			helpFeedback.restore();
 		}
 	});
 
 	test("helpAndFeedback opens feature request URL when Request Feature selected", async () => {
 		let openedUri: string | undefined;
-		const mock = mockHelpFeedback("$(lightbulb) Request Feature", (uri) => (openedUri = uri));
+		const helpFeedback = mockHelpFeedback("$(lightbulb) Request Feature", (uri) => (openedUri = uri));
 		try {
 			await vscode.commands.executeCommand("litellm.helpAndFeedback");
 			const uri = expectDefined(openedUri, "Should open a URL");
 			assert.ok(uri.includes("issues/new"), "Should open new issue page");
 			assert.ok(uri.includes("enhancement"), "Should include enhancement label");
 		} finally {
-			mock.restore();
+			helpFeedback.restore();
 		}
 	});
 
 	test("helpAndFeedback opens docs URL when Documentation selected", async () => {
 		let openedUri: string | undefined;
-		const mock = mockHelpFeedback("$(book) Documentation", (uri) => (openedUri = uri));
+		const helpFeedback = mockHelpFeedback("$(book) Documentation", (uri) => (openedUri = uri));
 		try {
 			await vscode.commands.executeCommand("litellm.helpAndFeedback");
 			assert.ok(openedUri, "Should open a URL");
 			assert.strictEqual(openedUri, DOCS_GETTING_STARTED_URL);
 		} finally {
-			mock.restore();
+			helpFeedback.restore();
 		}
 	});
 
 	test("helpAndFeedback does nothing when user cancels", async () => {
 		let openedUri: string | undefined;
-		const mock = mockHelpFeedback(undefined, (uri) => (openedUri = uri));
+		const helpFeedback = mockHelpFeedback(undefined, (uri) => (openedUri = uri));
 		try {
 			await vscode.commands.executeCommand("litellm.helpAndFeedback");
 			assert.equal(openedUri, undefined, "Should not open any URL when cancelled");
 		} finally {
-			mock.restore();
+			helpFeedback.restore();
 		}
 	});
 
@@ -157,24 +163,21 @@ suite("extension/ui/commands", () => {
 
 	async function withToasts(fn: () => Promise<void>): Promise<Toast[]> {
 		const toasts: Toast[] = [];
-		const origInfo = vscode.window.showInformationMessage;
-		const origWarn = vscode.window.showWarningMessage;
-		const origError = vscode.window.showErrorMessage;
 		const record =
 			(kind: Toast["kind"]) =>
 			async (message: string, ...buttons: string[]) => {
 				toasts.push({ kind, message, buttons });
 				return undefined;
 			};
-		(vscode.window as Record<string, unknown>).showInformationMessage = record("info");
-		(vscode.window as Record<string, unknown>).showWarningMessage = record("warning");
-		(vscode.window as Record<string, unknown>).showErrorMessage = record("error");
+		const info = mock.method(vscode.window, "showInformationMessage", record("info"));
+		const warning = mock.method(vscode.window, "showWarningMessage", record("warning"));
+		const error = mock.method(vscode.window, "showErrorMessage", record("error"));
 		try {
 			await fn();
 		} finally {
-			(vscode.window as Record<string, unknown>).showInformationMessage = origInfo;
-			(vscode.window as Record<string, unknown>).showWarningMessage = origWarn;
-			(vscode.window as Record<string, unknown>).showErrorMessage = origError;
+			info.mock.restore();
+			warning.mock.restore();
+			error.mock.restore();
 		}
 		return toasts;
 	}
@@ -553,16 +556,19 @@ suite("extension/ui/commands", () => {
 				);
 				const statusBar = makeStatusBar({ state: "not-configured" });
 				const opened: string[] = [];
-				const origError = vscode.window.showErrorMessage;
 				const origExecute = vscode.commands.executeCommand;
-				(vscode.window as Record<string, unknown>).showErrorMessage = async () => "Troubleshooting Docs";
-				(vscode.commands as Record<string, unknown>).executeCommand = async (command: string, ...args: unknown[]) => {
-					if (command === "vscode.open" && typeof args[0] === "string") {
-						opened.push(args[0]);
-						return;
+				const showErrorMessage = mock.method(vscode.window, "showErrorMessage", async () => "Troubleshooting Docs");
+				const executeCommand = mock.method(
+					vscode.commands,
+					"executeCommand",
+					async (command: string, ...args: unknown[]) => {
+						if (command === "vscode.open" && typeof args[0] === "string") {
+							opened.push(args[0]);
+							return;
+						}
+						return origExecute(command, ...args);
 					}
-					return origExecute(command, ...args);
-				};
+				);
 				try {
 					await runConnectionTest(
 						providerLeavingError(statusBar, mapped),
@@ -575,8 +581,8 @@ suite("extension/ui/commands", () => {
 					// run (showActionableMessage -> openUrl) a turn to land.
 					await new Promise((resolve) => setTimeout(resolve, 0));
 				} finally {
-					(vscode.window as Record<string, unknown>).showErrorMessage = origError;
-					(vscode.commands as Record<string, unknown>).executeCommand = origExecute;
+					showErrorMessage.mock.restore();
+					executeCommand.mock.restore();
 				}
 				assert.deepStrictEqual(opened, [SETUP_HINT_DOCS_URLS["check-base-url"]]);
 			});
@@ -1021,21 +1027,27 @@ suite("extension/ui/commands", () => {
 		function mockGate(answer: string | undefined): GateMocks {
 			const warnings: GateMocks["warnings"] = [];
 			const executed: unknown[][] = [];
-			const origWarn = vscode.window.showWarningMessage;
-			const origExecute = vscode.commands.executeCommand;
-			(vscode.window as Record<string, unknown>).showWarningMessage = async (message: string, ...buttons: string[]) => {
-				warnings.push({ message, buttons });
-				return answer;
-			};
-			(vscode.commands as Record<string, unknown>).executeCommand = async (command: string, ...args: unknown[]) => {
-				executed.push([command, ...args]);
-			};
+			const showWarningMessage = mock.method(
+				vscode.window,
+				"showWarningMessage",
+				async (message: string, ...buttons: string[]) => {
+					warnings.push({ message, buttons });
+					return answer;
+				}
+			);
+			const executeCommand = mock.method(
+				vscode.commands,
+				"executeCommand",
+				async (command: string, ...args: unknown[]) => {
+					executed.push([command, ...args]);
+				}
+			);
 			return {
 				warnings,
 				executed,
 				restore() {
-					(vscode.window as Record<string, unknown>).showWarningMessage = origWarn;
-					(vscode.commands as Record<string, unknown>).executeCommand = origExecute;
+					showWarningMessage.mock.restore();
+					executeCommand.mock.restore();
 				},
 			};
 		}
@@ -1248,11 +1260,14 @@ suite("extension/ui/commands", () => {
 		test("the command settles while the gate is unanswered, and Report Anyway reports the snapshot built up front", async () => {
 			const openedIssueUrls: string[] = [];
 			let answer: ((choice: string | undefined) => void) | undefined;
-			const origWarn = vscode.window.showWarningMessage;
-			(vscode.window as Record<string, unknown>).showWarningMessage = (_message: string, ..._buttons: string[]) =>
-				new Promise((resolve) => {
-					answer = resolve;
-				});
+			const showWarningMessage = mock.method(
+				vscode.window,
+				"showWarningMessage",
+				(_message: string, ..._buttons: string[]) =>
+					new Promise((resolve) => {
+						answer = resolve;
+					})
+			);
 			try {
 				let status: ConnectionStatus = { state: "not-configured" };
 				// Pins the non-blocking contract: the dashboard's executeCommand intent awaits this promise inside its
@@ -1273,7 +1288,7 @@ suite("extension/ui/commands", () => {
 				expectDefined(answer)("Report Anyway");
 				await waitFor(() => openedIssueUrls.length > 0, "Report Anyway to open the issue");
 			} finally {
-				(vscode.window as Record<string, unknown>).showWarningMessage = origWarn;
+				showWarningMessage.mock.restore();
 			}
 			assert.ok(
 				issueBody(expectDefined(openedIssueUrls[0])).includes("Connection state: not-configured"),
@@ -1297,27 +1312,29 @@ suite("extension/ui/commands", () => {
 			function mockHint(answer: string | undefined): HintMocks {
 				const dialogs: HintMocks["dialogs"] = [];
 				const executed: unknown[][] = [];
-				const origInfo = vscode.window.showInformationMessage;
-				const origExecute = vscode.commands.executeCommand;
-				(vscode.window as Record<string, unknown>).showInformationMessage = async (
-					message: string,
-					options: unknown,
-					...buttons: string[]
-				) => {
-					const modal =
-						typeof options === "object" && options !== null && (options as { modal?: boolean }).modal === true;
-					dialogs.push({ message, modal, buttons: modal ? buttons : [] });
-					return answer;
-				};
-				(vscode.commands as Record<string, unknown>).executeCommand = async (command: string, ...args: unknown[]) => {
-					executed.push([command, ...args]);
-				};
+				const showInformationMessage = mock.method(
+					vscode.window,
+					"showInformationMessage",
+					async (message: string, options: unknown, ...buttons: string[]) => {
+						const modal =
+							typeof options === "object" && options !== null && (options as { modal?: boolean }).modal === true;
+						dialogs.push({ message, modal, buttons: modal ? buttons : [] });
+						return answer;
+					}
+				);
+				const executeCommand = mock.method(
+					vscode.commands,
+					"executeCommand",
+					async (command: string, ...args: unknown[]) => {
+						executed.push([command, ...args]);
+					}
+				);
 				return {
 					dialogs,
 					executed,
 					restore() {
-						(vscode.window as Record<string, unknown>).showInformationMessage = origInfo;
-						(vscode.commands as Record<string, unknown>).executeCommand = origExecute;
+						showInformationMessage.mock.restore();
+						executeCommand.mock.restore();
 					},
 				};
 			}
@@ -1408,11 +1425,10 @@ suite("extension/ui/commands", () => {
 					() => []
 				);
 				const errorToasts: string[] = [];
-				const origError = vscode.window.showErrorMessage;
-				(vscode.window as Record<string, unknown>).showErrorMessage = async (message: string) => {
+				const showErrorMessage = mock.method(vscode.window, "showErrorMessage", async (message: string) => {
 					errorToasts.push(message);
 					return undefined;
-				};
+				});
 				try {
 					const first = mockHint(undefined);
 					try {
@@ -1428,9 +1444,10 @@ suite("extension/ui/commands", () => {
 						anyway.restore();
 					}
 					const existing = mockHint("Open Existing Issues");
-					(vscode.commands as Record<string, unknown>).executeCommand = async () => {
+					// Stacked over the hint's executeCommand; existing.restore() puts the original back.
+					mock.method(vscode.commands, "executeCommand", async () => {
 						throw new Error(`no opener for ${key}`);
-					};
+					});
 					try {
 						await runReportIssue(() => healthy, NO_DECLARED, "1.2.3", "9.9.9", reporter, storage.memento);
 						await waitFor(() => errorToasts.length === 2, "the failing issues list to toast");
@@ -1438,7 +1455,7 @@ suite("extension/ui/commands", () => {
 						existing.restore();
 					}
 				} finally {
-					(vscode.window as Record<string, unknown>).showErrorMessage = origError;
+					showErrorMessage.mock.restore();
 				}
 				assert.deepStrictEqual(errorToasts, [
 					"LiteLLM: Could not open the issue report - opener down for sk-liv... at http://bob:[redacted]@hub.test",
@@ -1578,15 +1595,14 @@ suite("extension/ui/commands", () => {
 					first.restore();
 				}
 				let answer: ((choice: string | undefined) => void) | undefined;
-				const origInfo = vscode.window.showInformationMessage;
-				(vscode.window as Record<string, unknown>).showInformationMessage = (
-					_message: string,
-					_options: unknown,
-					..._buttons: string[]
-				) =>
-					new Promise((resolve) => {
-						answer = resolve;
-					});
+				const showInformationMessage = mock.method(
+					vscode.window,
+					"showInformationMessage",
+					(_message: string, _options: unknown, ..._buttons: string[]) =>
+						new Promise((resolve) => {
+							answer = resolve;
+						})
+				);
 				try {
 					// Pins the non-blocking contract, like the setup-gate twin above: the dashboard awaits this command
 					// in its serialized message chain, so it must settle while the modal is still pending.
@@ -1596,7 +1612,7 @@ suite("extension/ui/commands", () => {
 					expectDefined(answer)("Report Anyway");
 					await waitFor(() => openedIssueUrls.length === 2, "Report Anyway to open the issue");
 				} finally {
-					(vscode.window as Record<string, unknown>).showInformationMessage = origInfo;
+					showInformationMessage.mock.restore();
 				}
 			});
 
@@ -1634,21 +1650,19 @@ suite("extension/ui/commands", () => {
 		test("resolves chatLanguageModels.json two levels above global storage and shows it", async () => {
 			const opened: vscode.Uri[] = [];
 			let shown = 0;
-			const origOpen = vscode.workspace.openTextDocument;
-			const origShow = vscode.window.showTextDocument;
-			(vscode.workspace as Record<string, unknown>).openTextDocument = async (uri: vscode.Uri) => {
+			const openTextDocument = mock.method(vscode.workspace, "openTextDocument", async (uri: vscode.Uri) => {
 				opened.push(uri);
 				return {} as vscode.TextDocument;
-			};
-			(vscode.window as Record<string, unknown>).showTextDocument = async () => {
+			});
+			const showTextDocument = mock.method(vscode.window, "showTextDocument", async () => {
 				shown += 1;
 				return {} as vscode.TextEditor;
-			};
+			});
 			try {
 				await vscode.commands.executeCommand("litellm.openGroupsFile");
 			} finally {
-				(vscode.workspace as Record<string, unknown>).openTextDocument = origOpen;
-				(vscode.window as Record<string, unknown>).showTextDocument = origShow;
+				openTextDocument.mock.restore();
+				showTextDocument.mock.restore();
 			}
 			assert.strictEqual(opened.length, 1);
 			const uri = expectDefined(opened[0]);
@@ -1661,20 +1675,18 @@ suite("extension/ui/commands", () => {
 
 		test("a failing open reports the friendly groups-file error instead of throwing", async () => {
 			const errors: string[] = [];
-			const origOpen = vscode.workspace.openTextDocument;
-			const origError = vscode.window.showErrorMessage;
-			(vscode.workspace as Record<string, unknown>).openTextDocument = async () => {
+			const openTextDocument = mock.method(vscode.workspace, "openTextDocument", async () => {
 				throw new Error("cannot open the resource");
-			};
-			(vscode.window as Record<string, unknown>).showErrorMessage = async (message: string) => {
+			});
+			const showErrorMessage = mock.method(vscode.window, "showErrorMessage", async (message: string) => {
 				errors.push(message);
 				return undefined;
-			};
+			});
 			try {
 				await vscode.commands.executeCommand("litellm.openGroupsFile");
 			} finally {
-				(vscode.workspace as Record<string, unknown>).openTextDocument = origOpen;
-				(vscode.window as Record<string, unknown>).showErrorMessage = origError;
+				openTextDocument.mock.restore();
+				showErrorMessage.mock.restore();
 			}
 			assert.strictEqual(errors.length, 1);
 			assert.ok(expectDefined(errors[0]).includes("chatLanguageModels.json"), expectDefined(errors[0]));

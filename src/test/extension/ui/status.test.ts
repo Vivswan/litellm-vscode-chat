@@ -1,6 +1,7 @@
 import * as assert from "node:assert";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
+import { mock } from "node:test";
 import * as l10n from "@vscode/l10n";
 import * as vscode from "vscode";
 import { classifyOverall } from "../../../dashboard/presenters";
@@ -60,17 +61,20 @@ suite("extension/ui/status", () => {
 	// in the shared test host.
 	const realCreateStatusBarItem = vscode.window.createStatusBarItem;
 	let realItemCreations = 0;
+	let restoreCreateStatusBarItem: () => void;
 	suiteSetup(() => {
-		(vscode.window as { createStatusBarItem: typeof vscode.window.createStatusBarItem }).createStatusBarItem = ((
-			...args: Parameters<typeof vscode.window.createStatusBarItem>
-		) => {
-			realItemCreations += 1;
-			return realCreateStatusBarItem(...args);
-		}) as typeof vscode.window.createStatusBarItem;
+		const createStatusBarItem = mock.method(
+			vscode.window,
+			"createStatusBarItem",
+			(...args: Parameters<typeof vscode.window.createStatusBarItem>) => {
+				realItemCreations += 1;
+				return realCreateStatusBarItem(...args);
+			}
+		);
+		restoreCreateStatusBarItem = () => createStatusBarItem.mock.restore();
 	});
 	suiteTeardown(() => {
-		(vscode.window as { createStatusBarItem: typeof vscode.window.createStatusBarItem }).createStatusBarItem =
-			realCreateStatusBarItem;
+		restoreCreateStatusBarItem();
 	});
 	teardown(() => {
 		for (const context of createdContexts.splice(0)) {

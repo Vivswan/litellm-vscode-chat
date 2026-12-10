@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import * as vscode from "vscode";
 import { EXTENSION_SETTINGS_FILTER, registerManageCommand } from "../../../extension/servers/serverManagement";
 import { expectDefined } from "../../pureHelpers";
@@ -9,15 +10,18 @@ suite("extension/servers/serverManagement", () => {
 	// stubbed registerCommand and invokes it.
 	function captureManageServersHandler(): () => Promise<void> {
 		const handlers = new Map<string, () => Promise<void>>();
-		const origRegister = vscode.commands.registerCommand;
-		(vscode.commands as Record<string, unknown>).registerCommand = (id: string, callback: () => Promise<void>) => {
-			handlers.set(id, callback);
-			return { dispose() {} };
-		};
+		const registerCommand = mock.method(
+			vscode.commands,
+			"registerCommand",
+			(id: string, callback: () => Promise<void>) => {
+				handlers.set(id, callback);
+				return { dispose() {} };
+			}
+		);
 		try {
 			registerManageCommand({ subscriptions: [] } as unknown as vscode.ExtensionContext);
 		} finally {
-			(vscode.commands as Record<string, unknown>).registerCommand = origRegister;
+			registerCommand.mock.restore();
 		}
 		return expectDefined(
 			handlers.get("litellm.manageServers"),
@@ -34,20 +38,22 @@ suite("extension/servers/serverManagement", () => {
 		async function runManageServers(): Promise<RouteRun> {
 			const handler = captureManageServersHandler();
 			const run: RouteRun = { executed: [], quickPicksShown: 0 };
-			const origExecute = vscode.commands.executeCommand;
-			const origQuickPick = vscode.window.showQuickPick;
-			(vscode.commands as Record<string, unknown>).executeCommand = async (command: string, ...args: unknown[]) => {
-				run.executed.push({ command, args });
-			};
-			(vscode.window as Record<string, unknown>).showQuickPick = async () => {
+			const executeCommand = mock.method(
+				vscode.commands,
+				"executeCommand",
+				async (command: string, ...args: unknown[]) => {
+					run.executed.push({ command, args });
+				}
+			);
+			const showQuickPick = mock.method(vscode.window, "showQuickPick", async () => {
 				run.quickPicksShown += 1;
 				return undefined;
-			};
+			});
 			try {
 				await handler();
 			} finally {
-				(vscode.commands as Record<string, unknown>).executeCommand = origExecute;
-				(vscode.window as Record<string, unknown>).showQuickPick = origQuickPick;
+				executeCommand.mock.restore();
+				showQuickPick.mock.restore();
 			}
 			return run;
 		}
