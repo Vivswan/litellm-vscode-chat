@@ -1,7 +1,7 @@
 /**
  * The registration decision is its own unit (createGhprRegistrar), driven here directly rather than through the host's
- * extension-change event, which is getter-only and cannot be stubbed - the wiring binds that event to exactly this
- * `apply`, so driving it is driving the deferred path.
+ * extension-change event: that event is a getter (mock.getter could replace it, this suite leaves it real), and the
+ * wiring binds it to exactly this `apply`, so driving `apply` is driving the deferred path.
  */
 import * as assert from "node:assert";
 import { mock } from "node:test";
@@ -310,8 +310,8 @@ suite("extension/features/prGen activation-failure logging", () => {
 				return new vscode.Disposable(() => {});
 			}
 		);
-		// vscode.extensions.onDidChange is getter-only and cannot be stubbed; the real one never fires here, so the
-		// wiring's subscription is harmless.
+		// vscode.extensions.onDidChange is a getter this suite leaves real (mock.getter could replace it); it never fires
+		// here, so the wiring's subscription is harmless.
 		const getExtension = mock.method(vscode.extensions, "getExtension", (id: string) =>
 			id === "GitHub.vscode-pull-request-github"
 				? { isActive: false, exports: undefined, activate: () => Promise.reject(new Error("broken install")) }

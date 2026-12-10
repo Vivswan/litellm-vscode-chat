@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import * as vscode from "vscode";
 import { detectSetupProblem, showSetupProblemGate } from "../../../extension/ui/setupGate";
 import type { ConnectionStatus } from "../../../extension/ui/status";
@@ -138,15 +139,16 @@ suite("extension/ui/setupGate", () => {
 	test("a failing Report Anyway surfaces an error toast instead of dying unheard", async () => {
 		// The command voids the gate promise, so a rejection here would otherwise vanish as an unhandled rejection with
 		// no user feedback.
-		const origWarn = vscode.window.showWarningMessage;
-		const origError = vscode.window.showErrorMessage;
 		const errorToasts: string[] = [];
-		(vscode.window as { showWarningMessage: unknown }).showWarningMessage = (_message: string, ...labels: string[]) =>
-			Promise.resolve(labels.find((label) => label === "Report Anyway"));
-		(vscode.window as { showErrorMessage: unknown }).showErrorMessage = (message: string) => {
+		const showWarningMessage = mock.method(
+			vscode.window,
+			"showWarningMessage",
+			(_message: string, ...labels: string[]) => Promise.resolve(labels.find((label) => label === "Report Anyway"))
+		);
+		const showErrorMessage = mock.method(vscode.window, "showErrorMessage", (message: string) => {
 			errorToasts.push(message);
 			return Promise.resolve(undefined);
-		};
+		});
 		try {
 			const key = `sk-live-${"A".repeat(32)}`;
 			Logger.registerSecrets([key, "url-pass-Q7"]);
@@ -158,8 +160,8 @@ suite("extension/ui/setupGate", () => {
 				"LiteLLM: Could not open the issue report - clipboard unavailable for sk-liv... at http://bob:[redacted]@hub.test",
 			]);
 		} finally {
-			(vscode.window as { showWarningMessage: unknown }).showWarningMessage = origWarn;
-			(vscode.window as { showErrorMessage: unknown }).showErrorMessage = origError;
+			showWarningMessage.mock.restore();
+			showErrorMessage.mock.restore();
 		}
 	});
 });

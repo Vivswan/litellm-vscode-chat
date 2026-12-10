@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import * as vscode from "vscode";
 import type { SecretStore } from "../../../extension/servers/serverSync/secrets";
 import { updateServerSecret } from "../../../extension/servers/serverSync/secrets";
@@ -33,17 +34,17 @@ suite("extension/wiring knownSecrets", () => {
 		// The blob reads are asynchronous; a line quoting the new key between the setting change and their return
 		// would otherwise reach the channel and the issue report with the key in it. A value this window writes is
 		// published from the write itself: SecretStorage's change event carries no value. The door keeps the union.
-		const origGet = vscode.workspace.getConfiguration;
-		const origOn = vscode.workspace.onDidChangeConfiguration;
 		let raw: unknown = [{ label: "Fast", baseUrl: "http://fast.test", auth: { apiKey: "old-key-Q7" } }];
 		let listener: ((event: vscode.ConfigurationChangeEvent) => void) | undefined;
-		(vscode.workspace as { getConfiguration: unknown }).getConfiguration = () => ({ get: () => raw });
-		(vscode.workspace as { onDidChangeConfiguration: unknown }).onDidChangeConfiguration = (
-			handler: (event: vscode.ConfigurationChangeEvent) => void
-		) => {
-			listener = handler;
-			return new vscode.Disposable(() => {});
-		};
+		const getConfiguration = mock.method(vscode.workspace, "getConfiguration", () => ({ get: () => raw }));
+		const onDidChangeConfiguration = mock.method(
+			vscode.workspace,
+			"onDidChangeConfiguration",
+			(handler: (event: vscode.ConfigurationChangeEvent) => void) => {
+				listener = handler;
+				return new vscode.Disposable(() => {});
+			}
+		);
 		const gated = gatedSecrets(JSON.stringify({ apiKey: "stored-Q7" }));
 		const context = { subscriptions: [], secrets: gated.secrets } as unknown as vscode.ExtensionContext;
 		const published: (readonly string[])[] = [];
@@ -89,8 +90,8 @@ suite("extension/wiring knownSecrets", () => {
 				}
 			);
 		} finally {
-			(vscode.workspace as { getConfiguration: unknown }).getConfiguration = origGet;
-			(vscode.workspace as { onDidChangeConfiguration: unknown }).onDidChangeConfiguration = origOn;
+			getConfiguration.mock.restore();
+			onDidChangeConfiguration.mock.restore();
 		}
 	});
 });

@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import { mock } from "node:test";
 import * as vscode from "vscode";
 import type { SettingsInspection, SettingsSnapshotReader } from "../../extension/settingsAccess";
 import { createSettingsAccess, resolveConfiguredScope, resolveUpdateScope } from "../../extension/settingsAccess";
@@ -37,23 +38,27 @@ async function withRecordedConfig<T>(
 		}
 		return inspection?.defaultValue;
 	};
-	vscode.workspace.getConfiguration = ((section?: string, scope?: vscode.ConfigurationScope | null) => {
-		if (section !== CONFIG_SECTION) {
-			return original(section, scope);
+	const getConfiguration = mock.method(
+		vscode.workspace,
+		"getConfiguration",
+		(section?: string, scope?: vscode.ConfigurationScope | null) => {
+			if (section !== CONFIG_SECTION) {
+				return original(section, scope);
+			}
+			fetchCount += 1;
+			return {
+				get: (key: string) => merged(key),
+				inspect: (key: string) => inspections[key],
+				update: async (key: string, value: unknown, target: vscode.ConfigurationTarget) => {
+					updates.push({ key, value, target });
+				},
+			} as unknown as vscode.WorkspaceConfiguration;
 		}
-		fetchCount += 1;
-		return {
-			get: (key: string) => merged(key),
-			inspect: (key: string) => inspections[key],
-			update: async (key: string, value: unknown, target: vscode.ConfigurationTarget) => {
-				updates.push({ key, value, target });
-			},
-		} as unknown as vscode.WorkspaceConfiguration;
-	}) as typeof vscode.workspace.getConfiguration;
+	);
 	try {
 		return await fn({ updates, fetches: () => fetchCount });
 	} finally {
-		vscode.workspace.getConfiguration = original;
+		getConfiguration.mock.restore();
 	}
 }
 
