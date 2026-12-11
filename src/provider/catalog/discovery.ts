@@ -25,7 +25,14 @@ import type { MapErrorContext } from "../transport/transportErrors";
 import { RequestError, timeoutRequestError } from "../transport/transportErrors";
 import type { DiscoveryLog } from "./discoveryLog";
 import { discoveryLineWriter, failureKindOf, parseWire } from "./discoveryLog";
-import { collapseTokenLimits, deriveTokenConstraints, endpointAcross, reportedReasoningLevels } from "./modelCatalog";
+import {
+	collapseTokenLimits,
+	declaredOutputLimit,
+	deriveListingRowConstraints,
+	deriveTokenConstraints,
+	endpointAcross,
+	reportedReasoningLevels,
+} from "./modelCatalog";
 import { orderedReasoningLevels, resolveSupportedReasoningEfforts } from "./modelConfiguration";
 import type {
 	LiteLLMArchitecture,
@@ -36,6 +43,7 @@ import type {
 	PerTokenCosts,
 	RawModelItem,
 	TokenConstraints,
+	TokenLimitFields,
 } from "./schemas";
 import {
 	dataEnvelopeSchema,
@@ -186,20 +194,28 @@ function listingMode(raw: RawModelItem): string | undefined {
 	return raw.model_info?.mode ?? raw.mode;
 }
 
-/** The entry-level input and output limits a route stating no limit of its own takes. */
-interface EntryLimits {
-	readonly maxInputTokens: number | undefined;
-	readonly maxOutputTokens: number | undefined;
-}
+/** The entry-level limits a route stating none of its own takes; a provider-less entry's own. */
+type EntryLimits = Pick<TokenLimitFields, "max_input_tokens" | "max_output_tokens">;
 
-type RouteLimits = Pick<LiteLLMProvider, "context_length" | "max_tokens" | "max_input_tokens" | "max_output_tokens">;
+/**
+ * A listing entry's own limits, read where listingMode reads the mode: a nested model_info first, as the rich listing
+ * reads one, else LiteLLM's own top-level fields.
+ */
+function entryLimitsOf(raw: RawModelItem): EntryLimits {
+	const nested = raw.model_info;
+	return {
+		max_input_tokens:
+			normalizePositiveNumber(nested?.max_input_tokens) ?? normalizePositiveNumber(raw.max_input_tokens),
+		max_output_tokens: declaredOutputLimit(nested) ?? normalizePositiveNumber(raw.max_output_tokens),
+	};
+}
 
 /**
  * A route that states any token limit describes itself and keeps its own four fields; only a route stating none takes
  * the entry's input and output limits, so an entry-level number never meets a route-level window it could exceed.
  */
-function routeLimits(entry: LiteLLMProvider, entryLimits: EntryLimits): RouteLimits {
-	const own: RouteLimits = {
+function routeLimits(entry: LiteLLMProvider, entryLimits: EntryLimits): TokenLimitFields {
+	const own: TokenLimitFields = {
 		context_length: normalizePositiveNumber(entry.context_length),
 		max_tokens: normalizePositiveNumber(entry.max_tokens),
 		max_input_tokens: normalizePositiveNumber(entry.max_input_tokens),
@@ -208,19 +224,12 @@ function routeLimits(entry: LiteLLMProvider, entryLimits: EntryLimits): RouteLim
 	if (Object.values(own).some((limit) => limit !== undefined)) {
 		return own;
 	}
-	return { ...own, max_input_tokens: entryLimits.maxInputTokens, max_output_tokens: entryLimits.maxOutputTokens };
+	return { ...own, ...entryLimits };
 }
 
 /** Exported so tests can drive the same /v1/models normalization path production uses. */
 export function normalizeModelItem(raw: RawModelItem, log: DiscoveryLog): LiteLLMModelItem {
-	const modelInfo = raw.model_info;
-	// The entry's own limits, read where listingMode reads the mode.
-	const entryLimits: EntryLimits = {
-		maxInputTokens:
-			normalizePositiveNumber(modelInfo?.max_input_tokens) ?? normalizePositiveNumber(raw.max_input_tokens),
-		maxOutputTokens:
-			normalizePositiveNumber(modelInfo?.max_output_tokens) ?? normalizePositiveNumber(raw.max_output_tokens),
-	};
+	const entryLimits = entryLimitsOf(raw);
 	const providers: LiteLLMProvider[] = [];
 	for (const [index, wire] of (raw.providers ?? []).entries()) {
 		const provider = parseWire(providerEntrySchema, wire);
@@ -251,11 +260,15 @@ export function normalizeModelItem(raw: RawModelItem, log: DiscoveryLog): LiteLL
 	const [first, ...rest] = providers;
 	return {
 		id: raw.id,
-		shape: first === undefined ? { kind: "bare" } : { kind: "group", providers: [first, ...rest] },
+		// A provider-less entry is LiteLLM's alias row: its limits ride the shape as a deployment's do; a route's ride the route.
+		shape:
+			first === undefined
+				? { kind: "bare", limits: deriveListingRowConstraints(entryLimits) }
+				: { kind: "group", providers: [first, ...rest] },
 		// The architecture field is read on the same trust basis as the rest of the entry: shape-checked only where
 		// registration actually consumes it.
 		architecture: raw.architecture as LiteLLMArchitecture | undefined,
-		endpoint: endpointOf(listingMode(raw), modelInfo?.supported_endpoints),
+		endpoint: endpointOf(listingMode(raw), raw.model_info?.supported_endpoints),
 	};
 }
 
@@ -275,8 +288,7 @@ export function mapModelInfoEntry(item: LiteLLMModelInfoItem): MappedModelInfo {
 	const toolSupport = item.model_info?.supports_function_calling ?? item.model_info?.supports_tool_choice ?? true;
 	const providerName = item.model_info?.litellm_provider ?? "litellm";
 	const maxInputTokens = normalizePositiveNumber(item.model_info?.max_input_tokens);
-	const maxOutputTokens =
-		normalizePositiveNumber(item.model_info?.max_output_tokens) ?? normalizePositiveNumber(item.model_info?.max_tokens);
+	const maxOutputTokens = declaredOutputLimit(item.model_info);
 	const maxTokens =
 		normalizePositiveNumber(item.model_info?.max_tokens) ?? normalizePositiveNumber(item.model_info?.max_output_tokens);
 

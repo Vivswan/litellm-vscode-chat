@@ -6,9 +6,15 @@ import {
 	guessedMaxTokensDefault,
 } from "../../shared/config/capabilityResolution";
 import type { Endpoint } from "../../shared/config/endpoints";
-import { normalizeCostPerToken } from "../../shared/util/numbers";
+import { normalizeCostPerToken, normalizePositiveNumber } from "../../shared/util/numbers";
 import { intersectSupportedReasoningEfforts } from "./modelConfiguration";
-import type { DeclaredPerTokenCosts, LiteLLMProvider, PerTokenCosts, TokenConstraints } from "./schemas";
+import type {
+	DeclaredPerTokenCosts,
+	LiteLLMProvider,
+	PerTokenCosts,
+	TokenConstraints,
+	TokenLimitFields,
+} from "./schemas";
 
 export function buildExposedModelId(rawModelId: string, serverId: string, serverCount: number): string {
 	if (serverCount <= 1) {
@@ -18,48 +24,77 @@ export function buildExposedModelId(rawModelId: string, serverId: string, server
 }
 
 /**
+ * The output limit a set of limit fields states, on the wire or narrowed. LiteLLM's max_tokens is max_output_tokens
+ * when that exists, else a mirror of max_input_tokens (utils.py, get_model_info), so it speaks for the output only
+ * when it stands alone, as the legacy cost maps wrote it.
+ */
+export function declaredOutputLimit(
+	limits:
+		| { readonly max_output_tokens?: unknown; readonly max_tokens?: unknown; readonly max_input_tokens?: unknown }
+		| undefined
+): number | undefined {
+	const declared = normalizePositiveNumber(limits?.max_output_tokens);
+	if (declared !== undefined || normalizePositiveNumber(limits?.max_input_tokens) !== undefined) {
+		return declared;
+	}
+	return normalizePositiveNumber(limits?.max_tokens);
+}
+
+/**
  * The single home of the fallback rules: an unreported limit falls back to the built-in floor (the same FLOOR_*
  * literals the capability walk floors to), a missing input limit derives from context minus output, and the request
  * default is decided here, at the floor fill, so no later layer needs to know which number was a guess. The limit
- * fields are read as-is: discovery narrowed them to positive numbers or undefined at the mapping sites.
+ * fields are read as-is: discovery narrowed them to positive numbers or undefined at the mapping sites. The input
+ * figure comes in two: the advertised budget, and the grounded figure the server level carries, which a floor-derived
+ * budget never is.
  */
-export function deriveTokenConstraints(provider: LiteLLMProvider | undefined): TokenConstraints {
-	const declaredOutputTokens = provider?.max_output_tokens ?? provider?.max_tokens;
+export function deriveTokenConstraints(limits: TokenLimitFields | undefined): TokenConstraints {
+	const declaredOutputTokens = declaredOutputLimit(limits);
 	const maxOutputTokens = declaredOutputTokens ?? FLOOR_MAX_OUTPUT_TOKENS;
 	const defaultMaxTokens = declaredOutputTokens ?? guessedMaxTokensDefault(FLOOR_MAX_OUTPUT_TOKENS);
-	const contextLength = provider?.context_length ?? FLOOR_CONTEXT_LENGTH;
-	const maxInputTokens = provider?.max_input_tokens ?? Math.max(1, contextLength - maxOutputTokens);
-	const reported = {
-		context: provider?.context_length !== undefined,
-		input: provider?.max_input_tokens !== undefined,
-		output: declaredOutputTokens !== undefined,
-	};
+	const contextLength = limits?.context_length ?? FLOOR_CONTEXT_LENGTH;
+	const inputFromWindow =
+		limits?.context_length === undefined ? undefined : Math.max(1, contextLength - maxOutputTokens);
+	const groundedMaxInputTokens = limits?.max_input_tokens ?? inputFromWindow;
 	return {
 		maxOutputTokens,
 		defaultMaxTokens,
 		contextLength,
-		maxInputTokens,
-		reported: { ...reported, any: reported.context || reported.input || reported.output },
+		maxInputTokens: groundedMaxInputTokens ?? Math.max(1, contextLength - maxOutputTokens),
+		groundedMaxInputTokens,
+		reported: { context: limits?.context_length !== undefined, output: declaredOutputTokens !== undefined },
 	};
+}
+
+/**
+ * A provider-less /v1/models row's own limits. LiteLLM lists the widest output limit any deployment behind the listed
+ * name declares (proxy/utils.py, _group_token_limit), so the figure is advertised whole and the request default stays
+ * under the cap, as for any other guessed limit.
+ */
+export function deriveListingRowConstraints(limits: TokenLimitFields): TokenConstraints {
+	const constraints = deriveTokenConstraints(limits);
+	return { ...constraints, defaultMaxTokens: guessedMaxTokensDefault(constraints.maxOutputTokens) };
 }
 
 /**
  * The one home of the min-collapse rule: deployment merging and registration's cheapest/fastest aggregates both
  * advertise through it, so neither can advertise more input than the strictest contributor accepts. The request
- * default collapses the same way, which is how one floor-filled contributor keeps the whole set under the cap.
+ * default collapses the same way, which is how one floor-filled contributor keeps the whole set under the cap. The
+ * grounded input figure collapses over the contributors that have one, so the server level never carries a guess and
+ * never exceeds a limit a route stated.
  */
 export function collapseTokenLimits(limits: readonly [TokenConstraints, ...TokenConstraints[]]): TokenConstraints {
-	const reported = {
-		context: limits.some((c) => c.reported.context),
-		input: limits.some((c) => c.reported.input),
-		output: limits.some((c) => c.reported.output),
-	};
+	const grounded = limits.map((c) => c.groundedMaxInputTokens).filter((value): value is number => value !== undefined);
 	return {
 		maxOutputTokens: Math.min(...limits.map((c) => c.maxOutputTokens)),
 		defaultMaxTokens: Math.min(...limits.map((c) => c.defaultMaxTokens)),
 		contextLength: Math.min(...limits.map((c) => c.contextLength)),
 		maxInputTokens: Math.min(...limits.map((c) => c.maxInputTokens)),
-		reported: { ...reported, any: reported.context || reported.input || reported.output },
+		groundedMaxInputTokens: grounded.length > 0 ? Math.min(...grounded) : undefined,
+		reported: {
+			context: limits.some((c) => c.reported.context),
+			output: limits.some((c) => c.reported.output),
+		},
 	};
 }
 
@@ -176,7 +211,8 @@ export interface DiscoveredBaselineInput {
 /**
  * VALUES are registration's aggregates exactly as advertised, so a lower-precedence catalog guess never
  * displaces a server minimum, while a field no contributor reported stays absent for the catalog to fill.
- * max_input_tokens counts as reported whenever ANY limit was, since re-deriving it from the collapse can overstate it.
+ * max_input_tokens is the strictest figure the server grounds (reported, or derived from a reported window): a
+ * floor-derived budget is the walk's own guess, which a user fallback window must be free to replace.
  */
 export function discoveredCapabilityBaseline(input: DiscoveredBaselineInput): ServerDeclaredCapabilities {
 	const { providers, limits, modalities, toolCalling, reasoning } = input;
@@ -198,7 +234,7 @@ export function discoveredCapabilityBaseline(input: DiscoveredBaselineInput): Se
 				: [...input.reasoningEfforts];
 	const values: Partial<ServerCapabilityValues> = {
 		...(reported.context ? { context_length: limits.contextLength } : {}),
-		...(reported.any ? { max_input_tokens: limits.maxInputTokens } : {}),
+		...(limits.groundedMaxInputTokens !== undefined ? { max_input_tokens: limits.groundedMaxInputTokens } : {}),
 		...(reported.output ? { max_output_tokens: limits.maxOutputTokens } : {}),
 		...(toolsReported ? { supports_function_calling: toolCalling } : {}),
 		...(reasoningReported ? { supports_reasoning: reasoning } : {}),

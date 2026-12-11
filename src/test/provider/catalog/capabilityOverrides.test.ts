@@ -8,14 +8,14 @@
 import * as assert from "node:assert";
 import type { CapabilityOverrideOptions } from "../../../provider/catalog/capabilityOverrides";
 import { applyCapabilityOverrides, synthesizeDeclaredModels } from "../../../provider/catalog/capabilityOverrides";
-import { mapModelInfoEntry, parseModelInfoItem } from "../../../provider/catalog/discovery";
+import { mapModelInfoEntry, normalizeModelItem, parseModelInfoItem } from "../../../provider/catalog/discovery";
 import { DEFAULT_REASONING_EFFORT_LEVELS, reasoningEffortSchema } from "../../../provider/catalog/modelConfiguration";
 import { buildModelInfos, pricingFromCosts } from "../../../provider/catalog/registration";
 import type { LiteLLMModelItem } from "../../../provider/catalog/schemas";
 import { EMPTY_CATALOG_LOOKUP } from "../../../shared/config/capabilityResolution";
 import { ModelResolutionTable } from "../../../shared/config/resolutionTable";
 import { fixedHeaderValue } from "../../../shared/util/headers";
-import { deploymentShape, makeModelInfo } from "../../pureHelpers";
+import { bareShape, deploymentShape, makeModelInfo } from "../../pureHelpers";
 
 /** The menu the built-in default level list produces; fixtures here carry no per-level server flags. */
 const REASONING_EFFORT_SCHEMA = reasoningEffortSchema(DEFAULT_REASONING_EFFORT_LEVELS);
@@ -97,6 +97,63 @@ suite("provider/catalog/capabilityOverrides", () => {
 			);
 			assert.strictEqual(out[0]?.maxOutputTokens, 23456);
 			assert.strictEqual(out[0]?.litellm.defaultMaxTokens, 23456, "a fallback value is sent whole");
+		});
+
+		test("a route whose only limit is the listing's output limit advertises no server-level input figure, so a _fallback window derives it", () => {
+			// Discovery's input figure for such a route is the floor minus the output, a number the server never
+			// stated; stored as server-reported it would outrank the user's window and advertise more input than fits.
+			const listed = normalizeModelItem(
+				{ id: "entry-window", providers: [{ provider: "mistral" }], max_output_tokens: 8192 },
+				() => {}
+			);
+			const { infos } = buildModelInfos([listed], SERVER, 1, () => {});
+			const route = infos.find((info) => info.litellm.rawModelId === "entry-window:mistral");
+			assert.ok(route !== undefined && route.litellm.serverDeclared.kind === "discovered");
+			assert.deepStrictEqual(route.litellm.serverDeclared.values, { max_output_tokens: 8192 });
+			const out = applyCapabilityOverrides(
+				infos,
+				SERVER,
+				options({ globalCapabilities: { "entry-window*": { _fallback: true, context_length: 16384 } } })
+			);
+			const resolved = out.find((info) => info.litellm.rawModelId === "entry-window:mistral");
+			assert.ok(resolved !== undefined);
+			assert.strictEqual(resolved.maxInputTokens, 8192, "the window minus the output, never the floor minus it");
+			assert.strictEqual(resolved.maxOutputTokens, 8192);
+			assert.ok(resolved.litellm.defaultMaxTokens <= 16384, "the request default stays inside the window");
+		});
+
+		test("an aggregate's server-level input limit is the strictest a route reported; a floor-derived budget stays off the server level even as the collapse's minimum", () => {
+			// Registration advertises the strictest budget, a floor guess here; the server level carries the strictest
+			// figure the server stated, so the serve pass never advertises more input than that route accepts.
+			const listed = normalizeModelItem(
+				{
+					id: "mixed",
+					providers: [
+						{ provider: "openai", max_input_tokens: 100000, max_output_tokens: 8192 },
+						{ provider: "mistral" },
+					],
+					max_output_tokens: 32768,
+				},
+				() => {}
+			);
+			const { infos } = buildModelInfos([listed], SERVER, 1, () => {});
+			const cheapest = infos.find((info) => info.litellm.rawModelId === "mixed:cheapest");
+			assert.ok(cheapest !== undefined && cheapest.litellm.serverDeclared.kind === "discovered");
+			assert.strictEqual(
+				cheapest.maxInputTokens,
+				95232,
+				"the floor minus the mistral route's output, the strictest budget"
+			);
+			assert.deepStrictEqual(cheapest.litellm.serverDeclared.values, {
+				max_input_tokens: 100000,
+				max_output_tokens: 8192,
+			});
+			const served = applyCapabilityOverrides(infos, SERVER, options());
+			assert.strictEqual(
+				served.find((info) => info.litellm.rawModelId === "mixed:cheapest")?.maxInputTokens,
+				100000,
+				"never above the openai route's own limit"
+			);
 		});
 
 		test("a foreign prefix and a foreign scope both leave the model untouched", () => {
@@ -256,7 +313,11 @@ suite("provider/catalog/capabilityOverrides", () => {
 		test("a bare listing keeps the proxy's resolution for the control a record promotes", () => {
 			// A /v1/models entry with no provider data cannot advertise the control itself; once a record's
 			// supports_reasoning promotes it, the menu is still the server's resolved set, not the built-in list.
-			const bare: LiteLLMModelItem = { id: "gpt-test", shape: { kind: "bare" }, reasoningEfforts: ["low", "high"] };
+			const bare: LiteLLMModelItem = {
+				id: "gpt-test",
+				shape: bareShape(),
+				reasoningEfforts: ["low", "high"],
+			};
 			const promoted = applyCapabilityOverrides(
 				[registered(bare)],
 				SERVER,
@@ -338,7 +399,10 @@ suite("provider/catalog/capabilityOverrides", () => {
 			// A stale window copy rebuilt under an earlier configuration can carry
 			// price fields the current walk no longer justifies: the rebuild strips
 			// and re-derives, and a further pass changes nothing.
-			const bare: LiteLLMModelItem = { id: "gpt-test", shape: { kind: "bare" } };
+			const bare: LiteLLMModelItem = {
+				id: "gpt-test",
+				shape: bareShape(),
+			};
 			const info = registered(bare);
 			const stale = {
 				...info,

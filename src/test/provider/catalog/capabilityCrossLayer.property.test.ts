@@ -52,7 +52,7 @@ import { ModelResolutionTable } from "../../../shared/config/resolutionTable";
 import { getCurrencySymbol } from "../../../shared/config/settings";
 import { fixedHeaderValue } from "../../../shared/util/headers";
 import { resolveFuzzSeed } from "../../fuzzStream";
-import { deploymentShape } from "../../pureHelpers";
+import { bareShape, deploymentShape } from "../../pureHelpers";
 
 const NUM_RUNS = Number(process.env.FUZZ_RUNS) || 200;
 const SEED = resolveFuzzSeed();
@@ -468,7 +468,7 @@ const architectureArb = fc.option(fc.record({ input_modalities: fc.subarray(["te
 });
 
 const modelShapeArb = fc.oneof(
-	fc.constant<{ kind: "bare" }>({ kind: "bare" }),
+	fc.constant(bareShape()),
 	providerArb.map((provider) => deploymentShape(provider)),
 	fc.array(providerArb, { minLength: 1, maxLength: 3 }).map((providers) => ({
 		kind: "group" as const,

@@ -395,7 +395,7 @@ Anything on the server entry already named `x-litellm-session-id` wins: a creden
 The one field the extension fills in on its own is `max_tokens`. When neither runtime options nor any parameters record sets it, the request carries the model's resolved max output tokens:
 
 - **as-is** when the number is declared: reported by the server (for a [pooled model](#load-balanced-pools), only when every deployment declared one), or set by you in `models.capabilities` - an override or a `_fallback` value;
-- **capped at 4096** when it is a guess: a catalog value (explicit `_openrouter_model` directive or implicit match) or the built-in default.
+- **capped at 4096** when it is a guess: a catalog value (explicit `_openrouter_model` directive or implicit match), the built-in default, or a provider-less `/v1/models` row's limit (LiteLLM lists the widest behind the name).
 
 Set `max_tokens` anywhere in the [precedence chain](#parameter-precedence) and the exception never engages: the value goes out exactly as written - the extension never edits or clamps a user-set parameter, even when it exceeds the model's resolved `max_output_tokens` (the capability keeps governing registration and the input budget, not the request). Setting `max_output_tokens` in [capabilities](#capability-fields) instead does not bypass the exception - it feeds it: the fallback fires with your number, which counts as declared, so the 4096 cap never applies.
 

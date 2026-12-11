@@ -273,7 +273,7 @@ export function buildModelInfos(
 			}
 
 			case "bare": {
-				const constraints = deriveTokenConstraints(undefined);
+				const constraints = shape.limits;
 				const exposedId = buildExposedModelId(m.id, server.id, serverCount);
 				const serverDeclared = baselineFor([], constraints, true, false);
 				return [

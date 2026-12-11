@@ -83,39 +83,55 @@ export interface LiteLLMProvider extends PerTokenCosts {
 	reasoning_effort_levels?: string[] | null | undefined;
 }
 
+/** The four token-limit fields as discovery narrows them, on a route entry or a listing entry alike. */
+export type TokenLimitFields = Pick<
+	LiteLLMProvider,
+	"context_length" | "max_tokens" | "max_input_tokens" | "max_output_tokens"
+>;
+
 export interface LiteLLMArchitecture {
 	input_modalities?: string[];
 	output_modalities?: string[];
 }
 
-/** Which limits some contributor reported; the capability baseline stores a limit only when its flag is on. */
+/** Which limits the server grounds; the capability baseline stores a limit only when its flag is on. */
 interface ReportedLimits {
 	readonly context: boolean;
-	readonly input: boolean;
 	readonly output: boolean;
-	/** Any of the three: the input limit is server-grounded whenever anything numeric was reported. */
-	readonly any: boolean;
 }
 
 export interface TokenConstraints {
 	readonly maxOutputTokens: number;
+
 	/**
 	 * The request's max_tokens when nothing configures one. A declared limit is sent whole; a floor fill is a guess, so
-	 * requests stay under DEFAULT_MAX_TOKENS_CAP while the advertised limit keeps the floor.
+	 * requests stay under DEFAULT_MAX_TOKENS_CAP while the advertised limit keeps the floor, and so is a provider-less
+	 * listing row's limit, the widest behind the name.
 	 */
 	readonly defaultMaxTokens: number;
+
 	readonly contextLength: number;
+
+	/** The strictest input budget, a floor-derived guess included: what registration advertises before the walk. */
 	readonly maxInputTokens: number;
+
+	/**
+	 * The strictest input limit the server grounds (reported, or derived from a reported window): the server level's
+	 * figure. Undefined when every contributor's budget is a floor-derived guess the walk re-derives.
+	 */
+	readonly groundedMaxInputTokens: number | undefined;
+
 	readonly reported: ReportedLimits;
 }
 
 /**
  * A merged deployment set's provider is the deployments' flag and cost merge; its limits are the collapse of every
- * deployment's own, which that merged record cannot express, so they ride beside it.
+ * deployment's own, which that merged record cannot express, so they ride beside it. A bare entry has no provider at
+ * all, so its own limits ride the shape the same way.
  */
 export type ModelShape =
 	| { readonly kind: "deployment"; readonly provider: LiteLLMProvider; readonly limits: TokenConstraints }
-	| { readonly kind: "bare" }
+	| { readonly kind: "bare"; readonly limits: TokenConstraints }
 	| { readonly kind: "group"; readonly providers: readonly [LiteLLMProvider, ...LiteLLMProvider[]] };
 
 export interface LiteLLMModelItem {

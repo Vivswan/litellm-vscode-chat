@@ -347,6 +347,41 @@ suite("provider/catalog/discovery", () => {
 			);
 		});
 
+		test("a provider-less /v1/models entry carries its top-level limits into registration: the output limit (LiteLLM's widest deployment) advertised whole, the request default under the cap; an entry without limits keeps the floor fallbacks", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{ id: "plain" },
+							{ id: "sized", max_input_tokens: 32768, max_output_tokens: 2048 },
+							{ id: "wide", max_output_tokens: 32768 },
+						],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			assert.deepStrictEqual(
+				infos.map((info) => [info.id, info.maxInputTokens, info.maxOutputTokens, info.litellm.defaultMaxTokens]),
+				[
+					["plain", 112000, 16000, 4096],
+					["sized", 32768, 2048, 2048],
+					["wide", 95232, 32768, 4096],
+				],
+				"LiteLLM lists the widest output limit behind an alias (_group_token_limit), so the default stays under the cap"
+			);
+			assert.deepStrictEqual(
+				infos.map((info) =>
+					info.litellm.serverDeclared.kind === "discovered" ? info.litellm.serverDeclared.values : {}
+				),
+				[{}, { max_input_tokens: 32768, max_output_tokens: 2048 }, { max_output_tokens: 32768 }],
+				"the server level carries the limits the entry stated; a floor-derived input figure stays the walk's to derive"
+			);
+		});
+
 		test("observedModelInfoKeys is absent on the /v1/models fallback and capped against hostile payloads", async () => {
 			mswServer.use(
 				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
@@ -560,7 +595,7 @@ suite("provider/catalog/discovery", () => {
 			assert.strictEqual(models.length, 1);
 			const model = expectDefined(models[0]);
 			assert.strictEqual(model.id, "bare-model");
-			assert.deepStrictEqual(model.shape, { kind: "bare" });
+			assert.strictEqual(model.shape.kind, "bare");
 			assert.deepStrictEqual(
 				logged.entries.filter((l) => l.message === "Skipping malformed models entry"),
 				[
