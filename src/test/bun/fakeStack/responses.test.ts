@@ -43,8 +43,9 @@ function isNamed(fields: Record<string, unknown>): fields is { name: string } {
 }
 
 // Hand-authored shapes the built-in library lacks: parallel calls whose argument deltas interleave across chunks (chat
-// allows it), a reasoning-only stream that aborts, a usage trailer in OpenAI's cache-write spelling, and a finish
-// reason that names an inherited object property.
+// allows it), one call's argument deltas interleaved with text, a call the output limit cuts off before its arguments,
+// a reasoning-only stream that aborts, a usage trailer in OpenAI's cache-write spelling, and a finish reason that
+// names an inherited object property.
 scenarios.set("interleaved-calls", {
 	type: "sse",
 	chunks: [
@@ -52,6 +53,25 @@ scenarios.set("interleaved-calls", {
 		chunk({ tool_calls: [call(1, { id: "call_b", name: "get_weather" }, '{"x":')] }),
 		chunk({ tool_calls: [call(0, {}, "1}"), call(1, {}, "2}")] }),
 		chunk({}, "tool_calls"),
+	],
+});
+scenarios.set("call-around-text", {
+	type: "sse",
+	chunks: [
+		chunk({
+			role: "assistant",
+			content: "text start",
+			tool_calls: [call(0, { id: "call_x", name: "get_weather" }, '{"x":')],
+		}),
+		chunk({ content: " text end", tool_calls: [call(0, {}, "1}")] }),
+		chunk({}, "tool_calls"),
+	],
+});
+scenarios.set("call-cut-by-length", {
+	type: "sse",
+	chunks: [
+		chunk({ role: "assistant", tool_calls: [call(0, { id: "call_cut", name: "get_weather" }, "")] }),
+		chunk({}, "length"),
 	],
 });
 scenarios.set("reasoning-then-drop", {
@@ -235,6 +255,49 @@ describe("fakeStack responses: the event grammar per scenario kind", () => {
 		]);
 	});
 
+	test("one call's argument deltas interleaved with text stay one item under its chat index, whole arguments and all", () => {
+		// The chat fold reads this as one call with {"x":1}; a renderer that closed the call when the text resumed would
+		// hand the decoder two broken calls, {"x": and 1}, and the request would fail on a reply chat completes.
+		const { response, parsed } = play(responsesBody(`${COMMAND_SIGIL}play:call-around-text`));
+		const output = response.output as Array<Record<string, unknown>>;
+		assert.deepStrictEqual(
+			output.map((item) => [item.type, item.id, item.call_id ?? null, item.arguments ?? null]),
+			[
+				["message", "msg_0", null, null],
+				["function_call", "fc_1", "call_x", '{"x":1}'],
+				["message", "msg_2", null, null],
+			]
+		);
+		const deltas = parsed.flatMap((event) =>
+			event?.type === "response.function_call_arguments.delta" ? [[event.item_id, event.delta]] : []
+		);
+		assert.deepStrictEqual(deltas, [
+			["fc_1", '{"x":'],
+			["fc_1", "1}"],
+		]);
+		assert.strictEqual(deltasOf(parsed, "response.output_text.delta"), "text start text end");
+	});
+
+	test("a call the output limit cut off closes as incomplete, the status the decoder drops instead of running it with {}", () => {
+		// processor.ts completeCall: an incomplete function_call item is counted for the output-limit error, never emitted;
+		// a completed one with empty arguments runs as a no-argument call. The fake must say which one it rendered.
+		const cut = play(responsesBody(`${COMMAND_SIGIL}play:call-cut-by-length`));
+		const cutDone = cut.parsed.find((event) => event?.type === "response.output_item.done");
+		assert.ok(cutDone?.type === "response.output_item.done" && cutDone.item.type === "function_call");
+		assert.deepStrictEqual(
+			{ status: cutDone.item.status, arguments: cutDone.item.arguments },
+			{ status: "incomplete", arguments: "" }
+		);
+		const incomplete = cut.parsed[cut.parsed.length - 1];
+		assert.ok(incomplete?.type === "response.incomplete");
+		assert.deepStrictEqual(incomplete.response.incomplete_details, { reason: "max_output_tokens" });
+
+		const completed = play(responsesBody(`${COMMAND_SIGIL}play:tool-call-empty-args`));
+		const completedDone = completed.parsed.find((event) => event?.type === "response.output_item.done");
+		assert.ok(completedDone?.type === "response.output_item.done" && completedDone.item.type === "function_call");
+		assert.strictEqual(completedDone.item.status, "completed");
+	});
+
 	test("the second tool turn arrives as function_call and function_call_output items and still summarizes", () => {
 		const command = `${COMMAND_SIGIL}tool:get_weather {"location":"Paris"}`;
 		const { parsed } = play(
@@ -305,12 +368,15 @@ describe("fakeStack responses: the event grammar per scenario kind", () => {
 		assert.strictEqual(completed.response.usage, undefined);
 	});
 
-	test("finish_reason length ends in response.incomplete naming max_output_tokens; an unknown reason completes", () => {
+	test("finish_reason length closes the open message incomplete and ends in response.incomplete naming max_output_tokens; an unknown reason completes", () => {
 		const { events, parsed } = play(responsesBody(`${COMMAND_SIGIL}play:finish-length`));
 		assert.strictEqual(lastEvent(events).type, "response.incomplete");
 		const incomplete = parsed[parsed.length - 1];
 		assert.ok(incomplete?.type === "response.incomplete");
 		assert.deepStrictEqual(incomplete.response.incomplete_details, { reason: "max_output_tokens" });
+		const messageDone = events.find((event) => event.type === "response.output_item.done");
+		assert.ok(messageDone?.type === "response.output_item.done" && messageDone.item.type === "message");
+		assert.strictEqual(messageDone.item.status, "incomplete");
 
 		const inherited = play(responsesBody(`${COMMAND_SIGIL}play:finish-tostring`));
 		assert.strictEqual(lastEvent(inherited.events).type, "response.completed");

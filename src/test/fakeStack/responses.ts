@@ -7,10 +7,12 @@
  *   input messages, function calls, call outputs  -> user, assistant, and tool chat messages; flat tools -> chat tools
  *   content deltas                                -> one message item, streamed as response.output_text.delta
  *   reasoning_content, reasoning, thinking text   -> one reasoning item, streamed as response.reasoning_summary_text.delta
- *   tool_calls, one item per index                -> function_call items, streamed as function_call_arguments.delta
+ *   tool_calls, one item per chat index           -> function_call items, open until the stream ends, streamed as
+ *                                                    function_call_arguments.delta
  *   refusal deltas                                -> a refusal part of the message item
  *   a usage chunk                                 -> response.completed's usage; none means no usage at all
- *   finish_reason length or content_filter        -> response.incomplete naming the reason
+ *   finish_reason length or content_filter        -> the items still open close as incomplete, then
+ *                                                    response.incomplete names the reason
  *   media, citations, redacted thinking           -> dropped: no Responses event carries them
  *   annotations                                   -> dropped: not rendered here; the decoder's annotation branch keeps
  *                                                    its hand-authored unit fixtures
@@ -41,6 +43,9 @@ const RESPONSE_ID = "resp_fake";
 const CREATED_AT = 1740000000;
 
 type IncompleteReason = "max_output_tokens" | "content_filter";
+
+/** How an item closes: completed when its deltas ran out, incomplete when the finish reason cut the response. */
+type ItemStatus = "completed" | "incomplete";
 
 /** Chat finish reasons that end a response as incomplete, under the Responses reason names. */
 const INCOMPLETE_REASONS: ReadonlyMap<string, IncompleteReason> = new Map([
@@ -116,6 +121,9 @@ type OpenItem =
 	  };
 
 type OpenCall = Extract<OpenItem, { kind: "function_call" }>;
+
+/** The message or reasoning item streaming its text; at most one is open at a time. */
+type OpenText = Exclude<OpenItem, OpenCall>;
 
 export function createResponsesState(): ResponsesState {
 	return {
@@ -298,7 +306,7 @@ function outputTextOf(output: ResponseOutputItem[]): string {
 
 function responseOf(
 	request: ResponsesRequest,
-	status: "in_progress" | "completed" | "incomplete",
+	status: "in_progress" | ItemStatus,
 	output: ResponseOutputItem[],
 	usage: ResponseUsage | undefined,
 	incompleteReason: IncompleteReason | undefined
@@ -332,9 +340,9 @@ function callFields(item: OpenCall): { call_id: string; name: string } {
 
 /**
  * One response's events, emitted as the chat chunks arrive, each landing in the group of the chunk that caused it.
- * A message or reasoning item opens on its first delta and closes when anything else starts; a tool call stays open
- * under its chat index until a message or reasoning item starts or the stream ends, since chat may interleave the
- * argument deltas of parallel calls across chunks.
+ * A message or reasoning item opens on its first delta and closes when any other item starts; a tool call stays open
+ * under its chat index until the stream ends, since chat may interleave its argument deltas with other calls' and
+ * with text across chunks. What is still open when a finish reason cuts the response closes as incomplete.
  */
 class EventStream {
 	readonly events: ResponseStreamEvent[] = [];
@@ -342,7 +350,10 @@ class EventStream {
 	readonly closing: ResponseStreamEvent[] = [];
 	/** Indexed by output_index; dense once every open item has closed. */
 	private readonly output: ResponseOutputItem[] = [];
-	private readonly openItems: OpenItem[] = [];
+	/** The message or reasoning item streaming its text, if one is; any other item's start closes it. */
+	private openText: OpenText | undefined;
+	/** The open tool calls by chat tool-call index; they close only when the stream ends. */
+	private readonly openCalls = new Map<number, OpenCall>();
 	private sink: ResponseStreamEvent[];
 	private usage: ResponseUsage | undefined;
 	private finishReason: string | undefined;
@@ -406,10 +417,10 @@ class EventStream {
 	/** Closes what is open, then the response itself; the tail lands in `closing`, outside every chunk group. */
 	finish(): ResponsesRendering {
 		this.sink = this.closing;
-		this.closeAll();
-
 		const reason = this.finishReason === undefined ? undefined : INCOMPLETE_REASONS.get(this.finishReason);
-		const status = reason === undefined ? "completed" : "incomplete";
+		const status: ItemStatus = reason === undefined ? "completed" : "incomplete";
+		this.closeAll(status);
+
 		const response = responseOf(this.request, status, this.output, this.usage, reason);
 		this.emit({ type: reason === undefined ? "response.completed" : "response.incomplete", response });
 		return { response, events: this.events, streamed: this.streamed, closing: this.closing };
@@ -470,16 +481,15 @@ class EventStream {
 		}
 	}
 
-	/** The one open item when it is a message, else a new one after everything open has closed. */
+	/** The open text item when it is a message, else a new one once the open reasoning item, if any, has closed. */
 	private openMessage(): Extract<OpenItem, { kind: "message" }> {
-		const [only] = this.openItems;
-		if (only?.kind === "message") {
-			return only;
+		if (this.openText?.kind === "message") {
+			return this.openText;
 		}
-		this.closeAll();
+		this.closeText();
 		const index = this.output.length;
 		const item: OpenItem = { kind: "message", id: `${ITEM_ID_PREFIXES.message}_${index}`, index, parts: [] };
-		this.openItems.push(item);
+		this.openText = item;
 		const opened: ResponseOutputItem = {
 			id: item.id,
 			type: "message",
@@ -493,14 +503,13 @@ class EventStream {
 	}
 
 	private openReasoning(): Extract<OpenItem, { kind: "reasoning" }> {
-		const [only] = this.openItems;
-		if (only?.kind === "reasoning") {
-			return only;
+		if (this.openText?.kind === "reasoning") {
+			return this.openText;
 		}
-		this.closeAll();
+		this.closeText();
 		const index = this.output.length;
 		const item: OpenItem = { kind: "reasoning", id: `${ITEM_ID_PREFIXES.reasoning}_${index}`, index, text: "" };
-		this.openItems.push(item);
+		this.openText = item;
 		const opened: ResponseOutputItem = { id: item.id, type: "reasoning", status: "in_progress", summary: [] };
 		this.output.push(opened);
 		this.emit({ type: "response.output_item.added", output_index: index, item: opened });
@@ -514,17 +523,13 @@ class EventStream {
 		return item;
 	}
 
-	/** The open call under this chat index, else a new one once any message or reasoning item has closed. */
+	/** The open call under this chat index, else a new one once the open text item, if any, has closed. */
 	private openCall(chatIndex: number, callId: string | undefined, name: string | undefined): OpenCall {
-		const existing = this.openItems.find(
-			(item): item is OpenCall => item.kind === "function_call" && item.chatIndex === chatIndex
-		);
+		const existing = this.openCalls.get(chatIndex);
 		if (existing !== undefined) {
 			return existing;
 		}
-		if (this.openItems.some((item) => item.kind !== "function_call")) {
-			this.closeAll();
-		}
+		this.closeText();
 		const index = this.output.length;
 		const item: OpenCall = {
 			kind: "function_call",
@@ -535,7 +540,7 @@ class EventStream {
 			name,
 			args: "",
 		};
-		this.openItems.push(item);
+		this.openCalls.set(chatIndex, item);
 		const opened: ResponseOutputItem = {
 			id: item.id,
 			type: "function_call",
@@ -563,17 +568,36 @@ class EventStream {
 		this.emit({ type: "response.content_part.done", ...at, part: { type: "refusal", refusal: part.text } });
 	}
 
-	/** Closes the open items in the order they opened; each one's done item replaces its in-progress placeholder. */
-	private closeAll(): void {
-		for (const item of this.openItems.splice(0)) {
-			const done = this.closeItem(item);
-			this.output[item.index] = done;
-			this.emit({ type: "response.output_item.done", output_index: item.index, item: done });
+	/** Closes the open message or reasoning item, if any: another item's start ends it. */
+	private closeText(): void {
+		if (this.openText !== undefined) {
+			this.close(this.openText, "completed");
+			this.openText = undefined;
 		}
 	}
 
+	/** Closes every open item in output order: the stream's end, so a cut response closes them incomplete. */
+	private closeAll(status: ItemStatus): void {
+		const open: OpenItem[] = [...this.openCalls.values()];
+		if (this.openText !== undefined) {
+			open.push(this.openText);
+		}
+		for (const item of open.sort((a, b) => a.index - b.index)) {
+			this.close(item, status);
+		}
+		this.openCalls.clear();
+		this.openText = undefined;
+	}
+
+	/** The item's done form replaces its in-progress placeholder and goes out as output_item.done. */
+	private close(item: OpenItem, status: ItemStatus): void {
+		const done = this.closeItem(item, status);
+		this.output[item.index] = done;
+		this.emit({ type: "response.output_item.done", output_index: item.index, item: done });
+	}
+
 	/** The item's own closing events, then the item as output_item.done and the final response carry it. */
-	private closeItem(item: OpenItem): ResponseOutputItem {
+	private closeItem(item: OpenItem, status: ItemStatus): ResponseOutputItem {
 		switch (item.kind) {
 			case "message": {
 				const last = item.parts[item.parts.length - 1];
@@ -585,7 +609,7 @@ class EventStream {
 						? { type: part.type, text: part.text, annotations: [] }
 						: { type: part.type, refusal: part.text }
 				);
-				return { id: item.id, type: "message", role: "assistant", status: "completed", content };
+				return { id: item.id, type: "message", role: "assistant", status, content };
 			}
 			case "reasoning": {
 				const at = { item_id: item.id, output_index: item.index, summary_index: 0 };
@@ -595,7 +619,7 @@ class EventStream {
 					...at,
 					part: { type: "summary_text", text: item.text },
 				});
-				return this.reasoningItem(item);
+				return this.reasoningItem(item, status);
 			}
 			case "function_call":
 				this.emit({
@@ -604,15 +628,15 @@ class EventStream {
 					output_index: item.index,
 					arguments: item.args,
 				});
-				return { id: item.id, type: "function_call", status: "completed", ...callFields(item), arguments: item.args };
+				return { id: item.id, type: "function_call", status, ...callFields(item), arguments: item.args };
 		}
 	}
 
-	private reasoningItem(item: Extract<OpenItem, { kind: "reasoning" }>): ResponseReasoningItem {
+	private reasoningItem(item: Extract<OpenItem, { kind: "reasoning" }>, status: ItemStatus): ResponseReasoningItem {
 		const done: ResponseReasoningItem = {
 			id: item.id,
 			type: "reasoning",
-			status: "completed",
+			status,
 			summary: [{ type: "summary_text", text: item.text }],
 		};
 		return this.request.encryptedReasoning ? { ...done, encrypted_content: encryptedContentOf(item.text) } : done;
