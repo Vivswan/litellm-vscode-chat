@@ -188,13 +188,14 @@ const lenientLimit = lenient(z.union([z.number(), z.string()]).nullable());
  * are read dynamically from the loose pass-through, so they carry no declarations here.
  */
 const lenientCost = lenient(z.number().nullable());
-/** A string list with per-element leniency: a non-string member drops alone instead of degrading the list to unknown. */
-const lenientStringList = lenient(
-	z
-		.array(z.unknown())
-		.transform((items) => items.filter((item): item is string => typeof item === "string"))
-		.nullable()
-);
+/** The members of a wire string list, with per-element leniency: a non-string member drops alone instead of degrading the list to unknown. */
+const stringMembers = z
+	.array(z.unknown())
+	.transform((items) => items.filter((item): item is string => typeof item === "string"));
+/** A string list, or null meaning unknown. */
+const lenientStringList = lenient(stringMembers.nullable());
+/** LiteLLM's eligibility reader wraps a bare string into a one-element list (endpoint_eligibility.py), so one path reads as a list of one. */
+const lenientPathList = lenient(z.union([z.string().transform((path) => [path]), stringMembers]).nullable());
 
 const modelInfoFieldsSchema = z.looseObject({
 	id: lenient(z.string()),
@@ -221,7 +222,7 @@ const modelInfoFieldsSchema = z.looseObject({
 	supports_audio_output: lenientFlag,
 	supported_openai_params: lenientStringList,
 	/** The endpoints a deployment advertises, e.g. ["/v1/responses"], a bridged route included; the endpoint capability reads it. */
-	supported_endpoints: lenientStringList,
+	supported_endpoints: lenientPathList,
 	...recordFromKeys(WIRE_COST_FIELDS, () => lenientCost),
 });
 

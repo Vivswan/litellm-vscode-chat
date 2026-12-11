@@ -259,6 +259,8 @@ describe("the endpoint a deployment's model info selects", () => {
 		expect(serverValues(deployment({ mode: "responses" })).endpoint).toBe("responses");
 		expect(serverValues(deployment({ supported_endpoints: ["/v1/responses"] })).endpoint).toBe("responses");
 		expect(serverValues(deployment({ supported_endpoints: ["/responses"] })).endpoint).toBe("responses");
+		// LiteLLM's eligibility reader wraps a bare string into a one-element list (endpoint_eligibility.py).
+		expect(serverValues(deployment({ supported_endpoints: "/v1/responses" })).endpoint).toBe("responses");
 		// LiteLLM's registry lists a bridged chat route beside /v1/responses on some Responses-native models; the mode decides.
 		expect(
 			serverValues(deployment({ mode: "responses", supported_endpoints: ["/v1/chat/completions", "/v1/responses"] }))
