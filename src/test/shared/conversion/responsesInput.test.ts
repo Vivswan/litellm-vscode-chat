@@ -252,7 +252,7 @@ suite("shared/conversion/responsesInput", () => {
 		assert.ok(!JSON.stringify(logged).includes("private-user-marker"), "no subtype reaches the log");
 	});
 
-	test("a PDF on a user turn becomes input_file with a data URL and no filename, whatever the gates say", () => {
+	test("a PDF on a user turn becomes input_file with a data URL and a filename", () => {
 		const bytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
 		const pdf = new vscode.LanguageModelDataPart(bytes, "application/pdf");
 		assert.deepStrictEqual(convertResponsesInput([userMessage(text("Analyze:"), pdf)]), [
@@ -260,7 +260,11 @@ suite("shared/conversion/responsesInput", () => {
 				role: "user",
 				content: [
 					{ type: "input_text", text: "Analyze:" },
-					{ type: "input_file", file_data: `data:application/pdf;base64,${Buffer.from(bytes).toString("base64")}` },
+					{
+						type: "input_file",
+						file_data: `data:application/pdf;base64,${Buffer.from(bytes).toString("base64")}`,
+						filename: "attachment.pdf",
+					},
 				],
 			},
 		]);

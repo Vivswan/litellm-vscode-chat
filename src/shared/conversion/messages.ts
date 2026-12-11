@@ -1,5 +1,10 @@
 import * as vscode from "vscode";
-import { type DataPartWireForm, type DataPartWireGates, dataPartWireForm } from "./dataPartForm";
+import {
+	type DataPartWireForm,
+	type DataPartWireGates,
+	dataPartWireForm,
+	PDF_ATTACHMENT_FILENAME,
+} from "./dataPartForm";
 import { isImageMimeType, isTextMimeType, loggedMimeFamily } from "./mime";
 import { encryptedReasoningStampSchema, thinkingPartCtor } from "./thinkingPart";
 import { isToolResultPart, pairToolCallIds, wireIdKey } from "./toolCallIds";
@@ -61,7 +66,7 @@ function convertDataPartToContentBlock(
 		case "image":
 			return imageUrlBlock(dataPartDataUrl(part));
 		case "pdf":
-			return { type: "file", file: { file_data: dataPartDataUrl(part) } };
+			return { type: "file", file: { file_data: dataPartDataUrl(part), filename: PDF_ATTACHMENT_FILENAME } };
 		case "audio":
 			return {
 				type: "input_audio",

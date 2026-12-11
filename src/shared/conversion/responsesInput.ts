@@ -7,7 +7,12 @@ import type {
 	ResponseReasoningItem,
 } from "openai/resources/responses/responses";
 import * as vscode from "vscode";
-import { type DataPartWireForm, type DataPartWireGates, dataPartWireForm } from "./dataPartForm";
+import {
+	type DataPartWireForm,
+	type DataPartWireGates,
+	dataPartWireForm,
+	PDF_ATTACHMENT_FILENAME,
+} from "./dataPartForm";
 import {
 	type ConvertMessagesOptions,
 	collectToolResultContent,
@@ -38,7 +43,7 @@ function inputContentBlock(part: vscode.LanguageModelDataPart, wire: DataPartWir
 		case "image":
 			return inputImage(dataPartDataUrl(part));
 		case "pdf":
-			return { type: "input_file", file_data: dataPartDataUrl(part) };
+			return { type: "input_file", file_data: dataPartDataUrl(part), filename: PDF_ATTACHMENT_FILENAME };
 		case "audio":
 		case "text":
 		case "none":

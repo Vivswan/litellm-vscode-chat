@@ -259,7 +259,7 @@ suite("shared/conversion/messages", () => {
 		assert.ok((first.content as string).includes('{"key":"value"}'));
 	});
 
-	test("converts PDF LanguageModelDataPart to file content block", () => {
+	test("a PDF LanguageModelDataPart becomes a file block with a data URL and a filename", () => {
 		const pdfData = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
 		const pdfPart = new vscode.LanguageModelDataPart(pdfData, "application/pdf");
 		const messages: vscode.LanguageModelChatMessage[] = [
@@ -269,14 +269,15 @@ suite("shared/conversion/messages", () => {
 				name: undefined,
 			},
 		];
-		const out = convertMessages(messages);
-		const content = expectDefined(out[0]).content as Array<{ type: string }>;
-		assert.ok(Array.isArray(content));
-		assert.equal(content.length, 2);
-		assert.equal(expectDefined(content[0]).type, "text");
-		assert.equal(expectDefined(content[1]).type, "file");
-		const fileBlock = expectDefined(content[1]) as { type: string; file: { file_data: string } };
-		assert.ok(fileBlock.file.file_data.startsWith("data:application/pdf;base64,"));
+		assert.deepStrictEqual(convertMessages(messages), [
+			{
+				role: "user",
+				content: [
+					{ type: "text", text: "Analyze this:" },
+					{ type: "file", file: { file_data: "data:application/pdf;base64,JVBERg==", filename: "attachment.pdf" } },
+				],
+			},
+		]);
 	});
 
 	test("skips unsupported binary LanguageModelDataPart without crash", () => {
