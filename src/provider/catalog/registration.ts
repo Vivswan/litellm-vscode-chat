@@ -31,7 +31,7 @@ function familyFromProvider(provider: LiteLLMProvider): string {
 	return provider.provider.length > 0 ? provider.provider : "litellm";
 }
 
-/** The pre-override stamp: the server's report when it made one, else what the request path reads an absent value as. */
+/** The pre-override stamp: the endpoint the server level holds, else the default an absent value reads as on the request path. */
 function serverEndpoint(baseline: ServerDeclaredCapabilities): Endpoint {
 	return baseline.kind === "discovered" ? (baseline.values.endpoint ?? DEFAULT_ENDPOINT) : DEFAULT_ENDPOINT;
 }
