@@ -267,11 +267,7 @@ function formatValue(name: string, value: CapabilityJsonValue, currencySymbol: s
 		// A user-written empty list (no levels) falls through to its JSON form rather than a blank cell.
 		return value.join(", ");
 	}
-	const bare = bareCapabilityText(name, value);
-	if (bare !== undefined) {
-		return bare;
-	}
-	return JSON.stringify(value) ?? "";
+	return bareCapabilityText(name, value) ?? formatJsonValue(value);
 }
 
 /** <del> alone carries the semantics unevenly across screen readers, so the row opens with a clipped word. */
