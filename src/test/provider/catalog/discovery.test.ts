@@ -462,7 +462,7 @@ suite("provider/catalog/discovery", () => {
 			}
 		});
 
-		test("a pool's aggregates serve the reported output limit bounded by every window a route declared: a 16384-window route caps a 32768 report at 16384, the server's tightest figure, and the request default stays capped", async () => {
+		test("a pool's aggregates serve the reported output limit bounded by the window of every route that reported no output: a 16384-window route caps a 32768 report at 16384, the server's tightest figure, and the request default stays capped", async () => {
 			mswServer.use(
 				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
 				http.get(MODELS_URL, () =>
@@ -545,6 +545,52 @@ suite("provider/catalog/discovery", () => {
 					[attached.maxInputTokens, attached.maxOutputTokens, entry.maxInputTokens, entry.maxOutputTokens, entry.wire],
 					[half, half, half, half, wire],
 					`: half the window each way at attach and at serve; the request default stays a guess under the cap`
+				);
+			}
+		});
+
+		test("a reported output limit above the input budget or the declared window is served and sent as reported: the server is right about its own pair, and a window bounds the fill alone", async () => {
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			mswServer.use(
+				...discoveryHandlers({
+					data: [{ model_name: "tight", model_info: { max_input_tokens: 2048, max_output_tokens: 8192 } }],
+				})
+			);
+			const deployments = buildModelInfos((await fetchModels(request())).models, server, 1, () => {}).infos;
+			const tight = expectDefined(deployments.find((info) => info.id === "tight"));
+			const declared = tight.litellm.serverDeclared;
+			assert.ok(declared.kind === "discovered");
+			assert.deepStrictEqual(
+				[declared.values.max_input_tokens, declared.values.max_output_tokens],
+				[2048, 8192],
+				"the server level carries the pair as reported"
+			);
+			const servedTight = expectDefined(servedLimits(deployments, server).find((entry) => entry.id === "tight"));
+			assert.deepStrictEqual(
+				[tight.maxOutputTokens, servedTight.maxOutputTokens, servedTight.wire],
+				[8192, 8192, 8192]
+			);
+
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{ id: "paired", providers: [{ provider: "mistral", context_length: 4096, max_output_tokens: 8192 }] },
+						],
+					})
+				)
+			);
+			const routes = buildModelInfos((await fetchModels(request())).models, server, 1, () => {}).infos;
+			const servedRoutes = servedLimits(routes, server);
+			for (const id of ["paired:mistral", "paired:cheapest"]) {
+				const attached = expectDefined(routes.find((info) => info.id === id));
+				const entry = expectDefined(servedRoutes.find((candidate) => candidate.id === id));
+				assert.deepStrictEqual(
+					[attached.maxOutputTokens, entry.maxOutputTokens, entry.wire],
+					[8192, 8192, 8192],
+					`${id}: the route's own output stands above its window`
 				);
 			}
 		});

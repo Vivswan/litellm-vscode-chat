@@ -48,12 +48,13 @@ const providerArb: fc.Arbitrary<LiteLLMProvider> = fc
 	.map((fields) => ({ provider: "some-provider", status: "active", ...fields }));
 
 /**
- * The output a collapse advertises: the strictest reported figure bounded by every declared window, else the strictest
- * fill. A fill is a guess, not a contributor, once any contributor reported.
+ * The output a collapse advertises: the strictest reported figure bounded by the windows of the contributors that
+ * reported none, else the strictest fill. A fill is a guess, not a contributor, once any contributor reported.
  */
 function strictestOutput(standalones: readonly TokenConstraints[]): number {
 	const reported = standalones.flatMap((c) => (c.output.source === "reported" ? [c.output.value] : []));
-	const windows = standalones.flatMap((c) => (c.declaredWindow === undefined ? [] : [c.declaredWindow]));
+	const unreported = standalones.filter((c) => c.output.source !== "reported");
+	const windows = unreported.flatMap((c) => (c.declaredWindow === undefined ? [] : [c.declaredWindow]));
 	return reported.length > 0 ? Math.min(...reported, ...windows) : Math.min(...standalones.map((c) => c.output.value));
 }
 

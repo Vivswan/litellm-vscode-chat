@@ -101,7 +101,7 @@ interface ReportedLimits {
 
 /**
  * What an output figure rests on; the server level carries a reported one alone.
- *   reported -> the server's limit, in a pool bounded by the windows its routes declared
+ *   reported -> the server's limit as reported, in a pool bounded by the windows of the routes that reported none
  *   ceiling  -> a declared window halves the fill (an input budget standing in bounds it whole); no server report, so a
  *               user fallback fills
  *   guess    -> the built-in floor
@@ -135,7 +135,7 @@ export interface TokenConstraints {
 	 */
 	readonly groundedMaxInputTokens: number | undefined;
 
-	/** The window the record declared (context_length, else max_input_tokens); a pool's output never passes one. */
+	/** The window the record declared (context_length, else max_input_tokens); it bounds a fill, never a report. */
 	readonly declaredWindow: number | undefined;
 
 	readonly reported: ReportedLimits;

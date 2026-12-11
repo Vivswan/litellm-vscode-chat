@@ -518,6 +518,20 @@ describe("the endpoint a deployment's model info selects", () => {
 		}
 	);
 
+	test(
+		"a pool of two deployments that both reported an output keeps the strictest report, 8192 beside a 2048 input " +
+			"budget: a reporting contributor's own window never bounds the pool's output (the server is right about its " +
+			"own pair, and a model_info window is the input budget mapModelInfoEntry synthesized)",
+		() => {
+			const bothReported = mergeModelDeployments([
+				deployment({ max_input_tokens: 2048, max_output_tokens: 8192 }),
+				deployment({ max_input_tokens: 65536, max_output_tokens: 32768 }),
+			]);
+			expect([bothReported.limits.output.value, serverValues(bothReported).max_output_tokens]).toEqual([8192, 8192]);
+			expect(bothReported.limits.defaultMaxTokens).toBe(8192);
+		}
+	);
+
 	test("the mode filter judges a /v1/models-shaped entry by LiteLLM's top-level mode as it judges a /v1/model/info entry by model_info.mode: embedding entries of either shape drop and count, a responses one registers with its endpoint", async () => {
 		const result = await fetchModels(
 			request(

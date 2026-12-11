@@ -64,17 +64,13 @@ function fillBoundOf(limits: TokenLimitFields | undefined): number | undefined {
 }
 
 /**
- * The output fact a record carries, kept apart by what it rests on: the reported limit, bounded by the window the same
- * record declared; else the fill bound when the floor fill would pass it; else the floor. The walk sees the first alone,
- * so a fallback output a user declares outranks the other two.
+ * The output fact a record carries, kept apart by what it rests on: the reported limit as reported (the server is right
+ * about its own pair, an output above the input budget included); else the fill bound when the floor fill would pass
+ * it; else the floor. The walk sees the first alone, so a fallback output a user declares outranks the other two.
  */
-function outputLimitOf(
-	reported: number | undefined,
-	declaredWindow: number | undefined,
-	fillBound: number | undefined
-): OutputLimit {
+function outputLimitOf(reported: number | undefined, fillBound: number | undefined): OutputLimit {
 	if (reported !== undefined) {
-		return { value: Math.min(reported, declaredWindow ?? reported), source: "reported" };
+		return { value: reported, source: "reported" };
 	}
 	if (fillBound !== undefined && fillBound < FLOOR_MAX_OUTPUT_TOKENS) {
 		return { value: fillBound, source: "ceiling" };
@@ -84,7 +80,7 @@ function outputLimitOf(
 
 /**
  * The single home of the fallback rules: an unreported output limit falls back to the built-in floor (the same FLOOR_*
- * literal the capability walk floors to) inside the window the record declares, a missing input limit derives from
+ * literal the capability walk floors to) under the window the record declares, a missing input limit derives from
  * context minus output, and the request default is decided here, at the fill, so no later layer needs to know which
  * number was a guess. The limit fields are read as-is: discovery narrowed them to positive numbers or undefined at the
  * mapping sites. The input figure comes in two: the advertised budget, and the grounded one the server level carries,
@@ -94,7 +90,7 @@ export function deriveTokenConstraints(limits: TokenLimitFields | undefined): To
 	// A record's max_tokens is its output limit: the providers-array shape is not model_info, so no input mirror hides
 	// in it, and the deployment mapping resolved model_info's reading before authoring the record.
 	const declaredWindow = limits?.context_length ?? limits?.max_input_tokens;
-	const output = outputLimitOf(limits?.max_output_tokens ?? limits?.max_tokens, declaredWindow, fillBoundOf(limits));
+	const output = outputLimitOf(limits?.max_output_tokens ?? limits?.max_tokens, fillBoundOf(limits));
 	const defaultMaxTokens = output.source === "reported" ? output.value : guessedMaxTokensDefault(output.value);
 	const contextLength = limits?.context_length ?? FLOOR_CONTEXT_LENGTH;
 	const inputFromWindow = limits?.context_length === undefined ? undefined : Math.max(1, contextLength - output.value);
@@ -126,37 +122,38 @@ function strictestGrounded(figures: readonly (number | undefined)[]): number | u
 }
 
 /**
- * A reported figure stands for the pool, bounded by every window a contributor declared; with none reported the
- * strictest fill stands, source and all, so a ceiling-bounded fill counts before a plain guess.
+ * A reported figure stands for the pool, bounded by the window of every contributor that reported no output (one that
+ * reported stated its own pair); with none reported the strictest fill stands, source and all, so a ceiling-bounded
+ * fill counts before a plain guess.
  */
-function strictestOutput(outputs: readonly OutputLimit[], windows: readonly number[]): OutputLimit {
+function strictestOutput(limits: readonly TokenConstraints[]): OutputLimit {
+	const outputs = limits.map((c) => c.output);
 	const reported = strictestGrounded(outputs.map((o) => (o.source === "reported" ? o.value : undefined)));
-	if (reported !== undefined) {
-		return { value: Math.min(reported, ...windows), source: "reported" };
+	if (reported === undefined) {
+		return outputs.reduce((strictest, output) => (output.value < strictest.value ? output : strictest));
 	}
-	return outputs.reduce((strictest, output) => (output.value < strictest.value ? output : strictest));
+	const unreportedWindows = limits.flatMap((c) =>
+		c.output.source === "reported" || c.declaredWindow === undefined ? [] : [c.declaredWindow]
+	);
+	return { value: Math.min(reported, ...unreportedWindows), source: "reported" };
 }
 
 /**
  * The one home of the min-collapse rule: deployment merging and registration's cheapest/fastest aggregates both
  * advertise through it. Input, context, and the request default collapse to the strictest contributor, floor fills
  * included: one floor-filled contributor keeps the whole set under the cap. The output collapses to the strictest
- * reported figure, bounded by every declared window, and falls back to the strictest fill only when none reported. A
- * fill is a guess, not a contributor, so attach and serve advertise the same figure and the server level never carries
- * a guess.
+ * reported figure, bounded by the windows of the contributors that reported none, and falls back to the strictest fill
+ * only when none reported. A fill is a guess, not a contributor, so attach and serve advertise the same figure and the
+ * server level never carries a guess.
  */
 export function collapseTokenLimits(limits: readonly [TokenConstraints, ...TokenConstraints[]]): TokenConstraints {
-	const windows = limits.flatMap((c) => (c.declaredWindow === undefined ? [] : [c.declaredWindow]));
 	return {
-		output: strictestOutput(
-			limits.map((c) => c.output),
-			windows
-		),
-		defaultMaxTokens: Math.min(...limits.map((c) => c.defaultMaxTokens), ...windows),
+		output: strictestOutput(limits),
+		defaultMaxTokens: Math.min(...limits.map((c) => c.defaultMaxTokens)),
 		contextLength: Math.min(...limits.map((c) => c.contextLength)),
 		maxInputTokens: Math.min(...limits.map((c) => c.maxInputTokens)),
 		groundedMaxInputTokens: strictestGrounded(limits.map((c) => c.groundedMaxInputTokens)),
-		declaredWindow: strictestGrounded(windows),
+		declaredWindow: strictestGrounded(limits.map((c) => c.declaredWindow)),
 		reported: { context: limits.some((c) => c.reported.context) },
 	};
 }
@@ -276,8 +273,8 @@ export interface DiscoveredBaselineInput {
  * displaces a server minimum, while a field no contributor reported stays absent for the catalog to fill.
  * max_input_tokens is the strictest figure the server grounds (reported, or derived from a reported window): a
  * floor-derived budget is the walk's own guess, which a user fallback window must be free to replace.
- * max_output_tokens is the reported figure alone, in a pool bounded by the windows its routes declared; a ceiling or a
- * floor fill never reaches the server level, so a user fallback output fills under either.
+ * max_output_tokens is the reported figure alone, in a pool bounded by the windows of the routes that reported none; a
+ * ceiling or a floor fill never reaches the server level, so a user fallback output fills under either.
  */
 export function discoveredCapabilityBaseline(input: DiscoveredBaselineInput): ServerDeclaredCapabilities {
 	const { providers, limits, modalities, toolCalling, reasoning } = input;
