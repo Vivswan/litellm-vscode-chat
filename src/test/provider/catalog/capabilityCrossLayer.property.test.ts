@@ -689,10 +689,18 @@ suite("provider/catalog capability cross-layer properties", () => {
 					value: Math.min(CAPABILITY_FLOOR.max_output_tokens, Math.floor((contextLength.value as number) / 2)),
 				});
 				assert.ok(maxOutputTokens !== undefined);
-				const maxInputTokens = settle("max_input_tokens", {
-					level: "derived",
-					value: Math.max(1, (contextLength.value as number) - (maxOutputTokens.value as number)),
-				});
+				const windowBudget = Math.max(1, (contextLength.value as number) - (maxOutputTokens.value as number));
+				const inputCap = settle("max_input_tokens", { level: "derived", value: windowBudget });
+				// A server cap under a server window distinct from it is served as the smaller of the cap and the window
+				// budget.
+				const serverWindow = serverValues.context_length;
+				const maxInputTokens =
+					inputCap !== undefined &&
+					inputCap.level === "server" &&
+					typeof serverWindow === "number" &&
+					serverWindow !== inputCap.value
+						? { ...inputCap, value: Math.min(inputCap.value as number, windowBudget) }
+						: inputCap;
 				const naiveFields: Record<string, EffectiveCapabilityField> = {
 					context_length: contextLength,
 					max_output_tokens: maxOutputTokens,

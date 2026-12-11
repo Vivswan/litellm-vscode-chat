@@ -524,6 +524,79 @@ describe("shared/config capabilityResolution resolveModelCapabilities walk", () 
 		);
 	});
 
+	test("a declared window apart from the server's cap bounds the served input at window minus the resolved output: 6000 beside a 10000 cap serves 3000, 1500 under a 4500 fallback; an equal pair and a user cap stand as written", () => {
+		const windowed = { context_length: 6000, max_input_tokens: 10000 };
+		const rows: [
+			name: string,
+			input: Partial<ResolveModelCapabilitiesInput>,
+			served: number,
+			level: CapabilityLevel,
+		][] = [
+			[
+				"the floor fill resolves the output",
+				{ serverDeclared: { kind: "discovered", values: windowed, defaultMaxTokens: 4096 } },
+				3000,
+				"server",
+			],
+			[
+				"a fallback output resolves it",
+				{
+					globalCapabilities: { "*": { [FALLBACK_DIRECTIVE]: true, max_output_tokens: 4500 } },
+					serverDeclared: { kind: "discovered", values: windowed, defaultMaxTokens: 4096 },
+				},
+				1500,
+				"server",
+			],
+			[
+				"a reported output resolves it",
+				{
+					serverDeclared: {
+						kind: "discovered",
+						values: { context_length: 20000, max_input_tokens: 10000, max_output_tokens: 15000 },
+						defaultMaxTokens: 15000,
+					},
+				},
+				5000,
+				"server",
+			],
+			[
+				"a window synthesized from the cap bounds nothing",
+				{
+					serverDeclared: {
+						kind: "discovered",
+						values: { context_length: 128000, max_input_tokens: 128000, max_output_tokens: 16384 },
+						defaultMaxTokens: 16384,
+					},
+				},
+				128000,
+				"server",
+			],
+			[
+				"no window, the cap alone",
+				{ serverDeclared: { kind: "discovered", values: { max_input_tokens: 3000 }, defaultMaxTokens: 4096 } },
+				3000,
+				"server",
+			],
+			[
+				"a user cap is the user's",
+				{
+					globalCapabilities: { "gpt-4": { max_input_tokens: 9000 } },
+					serverDeclared: { kind: "discovered", values: windowed, defaultMaxTokens: 4096 },
+				},
+				9000,
+				"global",
+			],
+		];
+		for (const [name, input, served, level] of rows) {
+			const effective = resolve(input);
+			assert.deepStrictEqual(
+				[effective.fields.max_input_tokens.value, effective.fields.max_input_tokens.level],
+				[served, level],
+				name
+			);
+		}
+	});
+
 	test("shadowed values stack highest first across the whole walk", () => {
 		const catalog = makeCatalog({ "imp/gpt-4": { context_length: 55555 } });
 		const effective = resolve({

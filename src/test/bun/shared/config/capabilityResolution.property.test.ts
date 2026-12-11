@@ -477,10 +477,15 @@ function frozenResolve(input: ResolveModelCapabilitiesInput): {
 		level: "floor",
 		value: Math.min(CAPABILITY_FLOOR.max_output_tokens, Math.floor((contextLength.value as number) / 2)),
 	});
-	const maxInputTokens = settle("max_input_tokens", {
-		level: "derived",
-		value: Math.max(1, (contextLength.value as number) - (maxOutputTokens.value as number)),
-	});
+	const windowBudget = Math.max(1, (contextLength.value as number) - (maxOutputTokens.value as number));
+	const inputCap = settle("max_input_tokens", { level: "derived", value: windowBudget });
+	// A server cap under a server window distinct from it is served as the smaller of the cap and the window budget.
+	const serverWindow =
+		input.serverDeclared.kind === "discovered" ? input.serverDeclared.values.context_length : undefined;
+	const maxInputTokens =
+		inputCap.level === "server" && typeof serverWindow === "number" && serverWindow !== inputCap.value
+			? { ...inputCap, value: Math.min(inputCap.value as number, windowBudget) }
+			: inputCap;
 	const fields: Record<string, EffectiveCapabilityField> = {
 		context_length: contextLength,
 		max_input_tokens: maxInputTokens,

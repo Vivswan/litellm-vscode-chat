@@ -655,6 +655,25 @@ export function isUserSetLevel(level: CapabilityLevel): boolean {
 	return LEVEL_IS_USER_SET[level];
 }
 
+/**
+ * A context_length distinct from the input cap is a route's own statement of a shared window (the OpenAI and Anthropic
+ * shape), the bound on input plus output, so the server's cap is served as the smaller of the cap and the window minus
+ * the resolved output, known only here, after overrides and fallbacks. LiteLLM's model_info shape publishes no whole
+ * window: discovery synthesizes context_length from the cap, so the pair is equal and the cap stands as reported,
+ * whichever way the provider counts. A cap the user wrote stands as written.
+ */
+function boundedByDeclaredWindow(
+	input: EffectiveCapabilityField<number>,
+	serverValues: Readonly<Record<string, CapabilityJsonValue | undefined>>,
+	windowBudget: number
+): EffectiveCapabilityField<number> {
+	const window = capabilityField(serverValues, "context_length");
+	if (input.level !== "server" || typeof window !== "number" || window === input.value) {
+		return input;
+	}
+	return { ...input, value: Math.min(input.value, windowBudget) };
+}
+
 export function resolveModelCapabilities(input: ResolveModelCapabilitiesInput): EffectiveCapabilities {
 	const overrides = resolveCapabilityOverrides(input);
 	const serverValues: Readonly<Record<string, CapabilityJsonValue | undefined>> =
@@ -694,10 +713,12 @@ export function resolveModelCapabilities(input: ResolveModelCapabilitiesInput): 
 		level: "floor",
 		value: guessedOutputLimit(contextLength.value),
 	});
-	const maxInputTokens = coreField("max_input_tokens", {
-		level: "derived",
-		value: derivedInputBudget(contextLength.value, maxOutputTokens.value),
-	});
+	const windowBudget = derivedInputBudget(contextLength.value, maxOutputTokens.value);
+	const maxInputTokens = boundedByDeclaredWindow(
+		coreField("max_input_tokens", { level: "derived", value: windowBudget }),
+		serverValues,
+		windowBudget
+	);
 	const booleanField = (name: BooleanCapabilityField): EffectiveCapabilityField<boolean> =>
 		coreField(name, { level: "floor", value: CAPABILITY_FLOOR[name] });
 

@@ -315,7 +315,7 @@ What a model costs comes from exactly two places - LiteLLM's `/model/info` repor
 Three numbers bound every request, resolved through the precedence above:
 
 - `context_length` is the model's whole window.
-- `max_input_tokens` is the input budget Copilot packs prompts against; when nothing sets it, it derives as context length minus max output tokens.
+- `max_input_tokens` is the input budget Copilot packs prompts against; when nothing sets it, it derives as context length minus max output tokens. A server cap under a window the server declared apart from it is served as the smaller of the cap and the window minus the resolved output.
 - `max_output_tokens` bounds the reply, and doubles as the wire `max_tokens` when no parameter sets one ([the exception](#the-max_tokens-exception)).
 
 For a [load-balanced pool](#load-balanced-pools), the registered limits are the pool's (the strictest reported figures; a deployment that reported no input budget derives one as its window minus the merged output) - and your own override still beats the merge: a `max_output_tokens` you set counts as declared even when the deployments disagree, whereas the merged server value counts as declared only when every deployment declared one.

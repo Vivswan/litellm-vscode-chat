@@ -702,6 +702,55 @@ suite("provider/catalog/discovery", () => {
 			}
 		});
 
+		test("a declared window apart from a route's cap bounds the served input at window minus the resolved output: 6000 pooled with a 20000/10000 route serves 3000 and 3000, 1500 under a 4500 fallback; alone with 15000 out, 5000", async () => {
+			const mixedRoutes = [
+				{ provider: "narrow", context_length: 6000 },
+				{ provider: "wide", context_length: 20000, max_input_tokens: 10000 },
+			];
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{ id: "mixed", providers: mixedRoutes },
+							{ id: "bare", providers: mixedRoutes },
+							{
+								id: "capped",
+								providers: [
+									{ provider: "mistral", context_length: 20000, max_input_tokens: 10000, max_output_tokens: 15000 },
+								],
+							},
+						],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			const bare = expectDefined(infos.find((info) => info.id === "bare:cheapest"));
+			assert.ok(bare.litellm.serverDeclared.kind === "discovered");
+			assert.deepStrictEqual(
+				bare.litellm.serverDeclared.values,
+				{ context_length: 6000, max_input_tokens: 10000 },
+				"the server level carries the narrow window and the wide route's cap; the bound is the walk's"
+			);
+			const served = servedLimits(infos, server, { "mixed*": { _fallback: true, max_output_tokens: 4500 } });
+			const rows: [id: string, input: number, output: number, wire: number][] = [
+				["bare:cheapest", 3000, 3000, 3000],
+				["mixed:cheapest", 1500, 4500, 4500],
+				["capped:mistral", 5000, 15000, 15000],
+			];
+			for (const [id, input, output, wire] of rows) {
+				const entry = expectDefined(served.find((candidate) => candidate.id === id));
+				assert.deepStrictEqual(
+					[entry.maxInputTokens, entry.maxOutputTokens, entry.wire],
+					[input, output, wire],
+					`${id}: the input and the output fit the declared window together`
+				);
+			}
+		});
+
 		test("observedModelInfoKeys is absent on the /v1/models fallback and capped against hostile payloads", async () => {
 			mswServer.use(
 				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),

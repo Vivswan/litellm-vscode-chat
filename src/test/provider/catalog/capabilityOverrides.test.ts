@@ -48,7 +48,8 @@ const DEPLOYMENT_PROVIDER = {
 	supports_tools: true,
 	context_length: 200000,
 	max_output_tokens: 32000,
-	max_input_tokens: 180000,
+	// The cap fits the window beside the output: a wider cap would be served as window minus output, not as advertised.
+	max_input_tokens: 168000,
 	input_cost_per_token: 0.000003,
 	output_cost_per_token: 0.000015,
 } as const;
