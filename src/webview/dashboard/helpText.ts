@@ -413,7 +413,7 @@ const SETTING_ROW_HELP: Readonly<Record<SettingRowHelpId, () => string>> = {
 		}),
 	"chat.promptCaching": () =>
 		l10n.t(
-			"Applies only on models that advertise support, currently Anthropic Claude models (supports_prompt_caching); the reused prefix bills at the cache rate instead of full price."
+			"Applies only on chat-completions models that advertise support, currently Anthropic Claude models (supports_prompt_caching); a model on the Responses endpoint sends no breakpoints. The reused prefix bills at the cache rate instead of full price."
 		),
 	// The filter reads THIS tip and the live status, never the row's displaced static description; the two keys
 	// translate independently, so never rely on identity.
