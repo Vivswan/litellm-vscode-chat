@@ -55,20 +55,21 @@ Then add a server in the extension with base URL `http://localhost:4000` and API
 
 The proxy is backed by a Postgres container (on tmpfs - every recreate starts from an empty database), which turns on LiteLLM's spend and budget endpoints. Stack startup seeds one budgeted virtual key for exercising the [usage feature](usage.md): `sk-usage-seed-1234` with a $25 `max_budget` (identity in `src/test/fakeStack/usage.ts`). Add a second server with that key to watch spend accrue against a budget.
 
-The fake defines eight realistic models (seven served, one blocked) and takes its instructions from the chat input itself: a `%` command on the last line of your message picks the response shape, so one model can play every stream shape the extension handles. (The sigil is `%` because the obvious choices are both intercepted before they reach the model: Copilot Chat claims `/`-prefixed input for its own slash commands, and agent CLIs like Claude Code run a leading `!` as a shell command, while no chat input surface claims `%`.)
+The fake defines nine realistic models (eight served, one blocked) and takes its instructions from the chat input itself: a `%` command on the last line of your message picks the response shape, so one model can play every stream shape the extension handles. (The sigil is `%` because the obvious choices are both intercepted before they reach the model: Copilot Chat claims `/`-prefixed input for its own slash commands, and agent CLIs like Claude Code run a leading `!` as a shell command, while no chat input surface claims `%`.)
 
 The model list is deliberately small and shaped like a real deployment (`src/test/fakeStack/models.ts`):
 
-| Model             | What it plays                                                                                                                                                                |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `claude-opus-4-5` | Everything on: reasoning, caching, tiered pricing, 1M context                                                                                                                |
-| `gpt-5.2`         | A load-balanced pair                                                                                                                                                         |
-| `gpt-5.2-mini`    | The everyday target                                                                                                                                                          |
-| `gpt-5.2-omni`    | Audio flags                                                                                                                                                                  |
-| `deepseek-r2`     | Reasoning without tools                                                                                                                                                      |
-| `llama-4-scout`   | No limits or pricing declared, tools explicitly off                                                                                                                          |
-| `codestral-fim`   | Declared a text-completion model (`mode: completion`); the inline-completions (FIM) target on /v1/completions, kept out of the chat picker unless an entry includes the mode |
-| `gpt-4-turbo`     | Blocked in the config; must never appear in the picker - that absence is itself under test                                                                                   |
+| Model                 | What it plays                                                                                                                                                                |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `claude-opus-4-5`     | Everything on: reasoning, caching, tiered pricing, 1M context                                                                                                                |
+| `gpt-5.2`             | A load-balanced pair                                                                                                                                                         |
+| `gpt-5.2-mini`        | The everyday target                                                                                                                                                          |
+| `gpt-5.2-mini-native` | The everyday target again, the one deployment LiteLLM forwards to the fake's own `/v1/responses` instead of bridging it onto chat completions                                |
+| `gpt-5.2-omni`        | Audio flags                                                                                                                                                                  |
+| `deepseek-r2`         | Reasoning without tools                                                                                                                                                      |
+| `llama-4-scout`       | No limits or pricing declared, tools explicitly off                                                                                                                          |
+| `codestral-fim`       | Declared a text-completion model (`mode: completion`); the inline-completions (FIM) target on /v1/completions, kept out of the chat picker unless an entry includes the mode |
+| `gpt-4-turbo`         | Blocked in the config; must never appear in the picker - that absence is itself under test                                                                                   |
 
 Pick any of them in the Copilot model picker and type a command as your message. `%help` lists everything; the ones you will reach for first:
 
@@ -88,6 +89,8 @@ Pick any of them in the Copilot model picker and type a command as your message.
 ```
 
 A message without a command gets a fixed reply pointing at `%help`. Everything is deterministic: the same conversation produces the same bytes.
+
+The same command library answers the fake's `/v1/responses` in OpenAI's own streaming event grammar, and the `docker-responses-native` suite runs the conversation flows over `gpt-5.2-mini-native` there, so the extension's decoding of the native grammar, encrypted-reasoning replay included, is proven against a real proxy rather than LiteLLM's bridge alone.
 
 ### Real provider routes
 

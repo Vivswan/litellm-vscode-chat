@@ -11,6 +11,7 @@
 //   bun run test:docker --skip-resolution   skip the catalog/record resolution suite
 //   bun run test:docker --skip-fuzz         skip the stream fuzzer
 //   bun run test:docker --skip-conversation skip the multi-turn conversation suite
+//   bun run test:docker --skip-responses-native  skip the native Responses conversation suite
 //   bun run test:docker --skip-group-path   skip the provider-group chat path suite
 //   bun run test:docker --skip-monkey       skip the interaction (monkey) fuzzer
 //   bun run test:docker --only docker,docker-monkey  run only the listed labels, in the canonical order above
@@ -214,6 +215,7 @@ async function main(): Promise<void> {
 			"docker-resolution": { banner: "Running the catalog/record resolution suite...", env: suiteEnv },
 			"docker-fuzz": { banner: "Running the stream fuzzer...", env: suiteEnv },
 			"docker-conversation": { banner: "Running the multi-turn conversation suite...", env: suiteEnv },
+			"docker-responses-native": { banner: "Running the native Responses conversation suite...", env: suiteEnv },
 			"docker-group-path": { banner: "Running the provider-group chat path suite...", env: suiteEnv },
 			"host-fidelity": {
 				banner: "Running the host-fidelity live suite against the stack...",
