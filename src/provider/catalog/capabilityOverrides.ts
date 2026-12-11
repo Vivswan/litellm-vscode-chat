@@ -22,6 +22,7 @@ import { type Endpoint, endpointOrDefault } from "../../shared/config/endpoints"
 import type { ModelResolutionTable } from "../../shared/config/resolutionTable";
 import { getCurrencySymbol } from "../../shared/config/settings";
 import type { ServerConfig } from "../../shared/servers";
+import { logApiTypeProbeOnce } from "./apiType";
 import type { PreAttachModelInfo } from "./groupModels";
 import { buildExposedModelId } from "./modelCatalog";
 import { effectiveReasoningLevels, reasoningEffortSchema } from "./modelConfiguration";
@@ -162,6 +163,8 @@ export function applyCapabilityOverrides(
 	const logDiagnostics = diagnosticLogger(opts);
 	// Read once per pass, so every rebuilt pricing label carries the same symbol.
 	const currencySymbol = getCurrencySymbol();
+	// The first serve pass of the session records the host fact beside the models it serves.
+	logApiTypeProbeOnce(opts.log);
 	return infos.map((info) => {
 		const rawModelId = info.litellm.rawModelId;
 		const effective = opts.resolution.resolveCapabilities(server.id, rawModelId, {
