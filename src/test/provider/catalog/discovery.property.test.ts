@@ -58,8 +58,14 @@ function strictestOutput(standalones: readonly TokenConstraints[]): number {
 	return reported.length > 0 ? Math.min(...reported, ...windows) : Math.min(...standalones.map((c) => c.output.value));
 }
 
+/** The input a collapse advertises: a reported figure as reported, else the window minus the pool's output. */
+function strictestInput(standalones: readonly TokenConstraints[]): number {
+	const output = strictestOutput(standalones);
+	return Math.min(...standalones.map((c) => c.reportedMaxInputTokens ?? Math.max(1, c.contextLength - output)));
+}
+
 suite("provider/discovery deployment merge properties", () => {
-	test("merged token constraints never exceed any deployment's standalone constraints; the output follows the reporting deployments alone", () => {
+	test("merged token constraints: the output is the reporters' strictest figure under the other windows, the input budget derives under the merged output, the context and the request default never exceed a deployment's own", () => {
 		fc.assert(
 			fc.property(fc.array(modelInfoArb, { minLength: 1, maxLength: 5 }), (infos) => {
 				const deployments = infos.map((modelInfo) =>
@@ -75,9 +81,13 @@ suite("provider/discovery deployment merge properties", () => {
 					`maxOutputTokens is not the reporting deployments' minimum ${detail}`
 				);
 
+				assert.strictEqual(
+					mergedConstraints.maxInputTokens,
+					strictestInput(deployments.map((d) => d.limits)),
+					`maxInputTokens is not the window-minus-output minimum under the pool's output ${detail}`
+				);
 				for (const deployment of deployments) {
 					const standalone = deployment.limits;
-					assert.ok(mergedConstraints.maxInputTokens <= standalone.maxInputTokens, `maxInputTokens exceeds ${detail}`);
 					assert.ok(
 						mergedConstraints.defaultMaxTokens <= standalone.defaultMaxTokens,
 						`defaultMaxTokens exceeds ${detail}`
@@ -89,7 +99,7 @@ suite("provider/discovery deployment merge properties", () => {
 		);
 	});
 
-	test("group entries never advertise more than the relevant providers' standalone constraints; the output follows the reporting routes alone", () => {
+	test("group entries' output is the reporting routes' strictest figure under the other windows, and their input budget derives under the merged output", () => {
 		// Registration aggregates and the untooled base entry collapse through the same collapseTokenLimits home as
 		// deployment merging, so an inline formula (the shipped context-minus-output bug) fails here.
 		fc.assert(
@@ -113,9 +123,11 @@ suite("provider/discovery deployment merge properties", () => {
 					`maxOutputTokens is not the reporting routes' minimum ${detail}`
 				);
 
-				for (const standalone of standalones) {
-					assert.ok(entry.maxInputTokens <= standalone.maxInputTokens, `maxInputTokens exceeds ${detail}`);
-				}
+				assert.strictEqual(
+					entry.maxInputTokens,
+					strictestInput(standalones),
+					`maxInputTokens is not the window-minus-output minimum under the pool's output ${detail}`
+				);
 			}),
 			{ numRuns: NUM_RUNS, seed: SEED }
 		);

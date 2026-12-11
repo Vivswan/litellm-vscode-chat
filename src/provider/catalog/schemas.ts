@@ -126,7 +126,13 @@ export interface TokenConstraints {
 
 	readonly contextLength: number;
 
-	/** The strictest input budget, a floor-derived guess included: what registration advertises before the walk. */
+	/** The input limit the server reported, the strictest in a pool; undefined when none did. */
+	readonly reportedMaxInputTokens: number | undefined;
+
+	/**
+	 * The strictest input budget, a floor-derived guess included: what registration advertises before the walk. In a
+	 * pool an unreported budget derives again as the contributor's window minus the merged output.
+	 */
 	readonly maxInputTokens: number;
 
 	/**

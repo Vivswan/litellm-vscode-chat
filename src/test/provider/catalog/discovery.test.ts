@@ -595,6 +595,72 @@ suite("provider/catalog/discovery", () => {
 			}
 		});
 
+		test("a pool's aggregates serve an input budget that fits the merged output inside the tightest window: 32768 minus the 32000 the other route reported, not minus the first route's own 16000 guess", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{
+								id: "pool",
+								providers: [
+									{ provider: "narrow", context_length: 32768 },
+									{ provider: "wide", context_length: 65536, max_output_tokens: 32000 },
+								],
+							},
+						],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			const served = servedLimits(infos, server);
+			for (const id of ["pool:cheapest", "pool:fastest"]) {
+				const attached = expectDefined(infos.find((info) => info.id === id));
+				const entry = expectDefined(served.find((candidate) => candidate.id === id));
+				assert.deepStrictEqual(
+					[attached.maxInputTokens, attached.maxOutputTokens, entry.maxInputTokens, entry.maxOutputTokens, entry.wire],
+					[768, 32000, 768, 32000, 4096],
+					`${id}: input and output fit the 32768 window together at attach and at serve; the default stays capped`
+				);
+			}
+		});
+
+		test("a pool of a window-only route beside an input-only route serves half the window as the output and the input the other route reported: 3000 and 3000 inside the 6000 window at attach and at serve, 3000 on the wire", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{
+								id: "split",
+								providers: [
+									{ provider: "windowed", context_length: 6000 },
+									{ provider: "budgeted", max_input_tokens: 3000 },
+								],
+							},
+						],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			const served = servedLimits(infos, server);
+			for (const id of ["split:cheapest", "split:fastest"]) {
+				const attached = expectDefined(infos.find((info) => info.id === id));
+				const entry = expectDefined(served.find((candidate) => candidate.id === id));
+				assert.deepStrictEqual(
+					[attached.maxInputTokens, attached.maxOutputTokens, entry.maxInputTokens, entry.maxOutputTokens, entry.wire],
+					[3000, 3000, 3000, 3000, 3000],
+					`: the prompt and the fill together never pass the 6000 window`
+				);
+			}
+		});
+
 		test("observedModelInfoKeys is absent on the /v1/models fallback and capped against hostile payloads", async () => {
 			mswServer.use(
 				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),

@@ -1,6 +1,7 @@
 import type { ServerCapabilityValues, ServerDeclaredCapabilities } from "../../shared/config/capabilityResolution";
 import {
 	consumedFieldsOfKind,
+	derivedInputBudget,
 	FLOOR_CONTEXT_LENGTH,
 	FLOOR_MAX_OUTPUT_TOKENS,
 	guessedMaxTokensDefault,
@@ -93,14 +94,16 @@ export function deriveTokenConstraints(limits: TokenLimitFields | undefined): To
 	const output = outputLimitOf(limits?.max_output_tokens ?? limits?.max_tokens, fillBoundOf(limits));
 	const defaultMaxTokens = output.source === "reported" ? output.value : guessedMaxTokensDefault(output.value);
 	const contextLength = limits?.context_length ?? FLOOR_CONTEXT_LENGTH;
-	const inputFromWindow = limits?.context_length === undefined ? undefined : Math.max(1, contextLength - output.value);
-	const groundedMaxInputTokens = limits?.max_input_tokens ?? inputFromWindow;
+	const reportedMaxInputTokens = limits?.max_input_tokens;
+	const derivedMaxInputTokens = derivedInputBudget(contextLength, output.value);
+	const inputFromWindow = limits?.context_length === undefined ? undefined : derivedMaxInputTokens;
 	return {
 		output,
 		defaultMaxTokens,
 		contextLength,
-		maxInputTokens: groundedMaxInputTokens ?? Math.max(1, contextLength - output.value),
-		groundedMaxInputTokens,
+		reportedMaxInputTokens,
+		maxInputTokens: reportedMaxInputTokens ?? derivedMaxInputTokens,
+		groundedMaxInputTokens: reportedMaxInputTokens ?? inputFromWindow,
 		declaredWindow,
 		reported: { context: limits?.context_length !== undefined },
 	};
@@ -139,20 +142,37 @@ function strictestOutput(limits: readonly TokenConstraints[]): OutputLimit {
 }
 
 /**
+ * A contributor's input budget under the pool's output: reported as reported, else derived again as its window minus
+ * that output, the one derivation every record uses, so the pool's input and output fit the window together.
+ */
+function poolInput(contributor: TokenConstraints, output: OutputLimit): { value: number; grounded: boolean } {
+	if (contributor.reportedMaxInputTokens !== undefined) {
+		return { value: contributor.reportedMaxInputTokens, grounded: true };
+	}
+	return { value: derivedInputBudget(contributor.contextLength, output.value), grounded: contributor.reported.context };
+}
+
+/**
  * The one home of the min-collapse rule: deployment merging and registration's cheapest/fastest aggregates both
- * advertise through it. Input, context, and the request default collapse to the strictest contributor, floor fills
- * included: one floor-filled contributor keeps the whole set under the cap. The output collapses to the strictest
- * reported figure, bounded by the windows of the contributors that reported none, and falls back to the strictest fill
- * only when none reported. A fill is a guess, not a contributor, so attach and serve advertise the same figure and the
- * server level never carries a guess.
+ * advertise through it. Context and the request default collapse to the strictest contributor, floor fills included:
+ * one floor-filled contributor keeps the whole set under the cap. The output collapses to the strictest reported
+ * figure, bounded by the windows of the contributors that reported none, and falls back to the strictest fill only when
+ * none reported; the input follows that output. A fill is a guess, not a contributor, so attach and serve agree on the
+ * output (an input budget standing in for a window bounds attach alone) and the server level never carries a guess. The
+ * input alone splits: registration advertises the strictest
+ * budget, a floor-derived one included, while the server level carries the strictest grounded one, so the walk can
+ * serve more input than attach advertised (a 200000 window beside a route stating nothing: 112000, then 184000). Contributors are leaves, never a collapsed result: the collapse is not associative.
  */
 export function collapseTokenLimits(limits: readonly [TokenConstraints, ...TokenConstraints[]]): TokenConstraints {
+	const output = strictestOutput(limits);
+	const inputs = limits.map((c) => poolInput(c, output));
 	return {
-		output: strictestOutput(limits),
+		output,
 		defaultMaxTokens: Math.min(...limits.map((c) => c.defaultMaxTokens)),
 		contextLength: Math.min(...limits.map((c) => c.contextLength)),
-		maxInputTokens: Math.min(...limits.map((c) => c.maxInputTokens)),
-		groundedMaxInputTokens: strictestGrounded(limits.map((c) => c.groundedMaxInputTokens)),
+		reportedMaxInputTokens: strictestGrounded(limits.map((c) => c.reportedMaxInputTokens)),
+		maxInputTokens: Math.min(...inputs.map((input) => input.value)),
+		groundedMaxInputTokens: strictestGrounded(inputs.map((input) => (input.grounded ? input.value : undefined))),
 		declaredWindow: strictestGrounded(limits.map((c) => c.declaredWindow)),
 		reported: { context: limits.some((c) => c.reported.context) },
 	};

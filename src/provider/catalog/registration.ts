@@ -310,8 +310,8 @@ export function buildModelInfos(
 
 				if (firstTool !== undefined) {
 					// The aggregates stand for whichever tool-capable provider the proxy routes to, so they advertise
-					// the conservative collapse (the same rule deployment merging applies): never more than the
-					// strictest provider's standalone constraints.
+					// the pool's collapse (the same rule deployment merging applies): the strictest reported figures, an
+					// unreported input budget derived under the merged output.
 					const constraints = collapseTokenLimits([
 						deriveTokenConstraints(firstTool),
 						...restTools.map(deriveTokenConstraints),

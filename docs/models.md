@@ -44,7 +44,7 @@ A `mode` of `responses` is not an exclusion: the model registers, and the [endpo
 
 ### Load-balanced pools
 
-When one model name is served by several deployments (a load-balanced pool), it registers once, with the strictest contributor's token limits, so a request can never exceed whichever deployment serves it. This merging matters for the [`max_tokens` exception](#the-max_tokens-exception): the merged output limit counts as declared only when every deployment declared one.
+When several deployments serve one model name (a load-balanced pool), it registers once with the pool's limits: reported figures collapse to the strictest, a reported output never passes the window of a deployment that reported none, and a deployment that reported no input budget derives one as its window minus the merged output. For the [`max_tokens` exception](#the-max_tokens-exception), the merged output counts as declared only when every deployment declared one.
 
 The same conservative merge applies beyond token limits: the pool advertises a capability only when every deployment does - one deployment declaring tool calling off removes it from the pool, a modality (vision, audio) survives only when every deployment has it, and the Thinking Effort control appears only when every deployment advertises reasoning (its server-declared level menu narrowing to the levels every deployment flags).
 
@@ -56,7 +56,7 @@ A model reported with a `providers` array of routes behind it registers differen
 
 - When at least one route supports tools (a single route is enough), each tool-capable route registers its own picker entry (named `via <provider>`), plus `(cheapest)` and `(fastest)` aggregates that let LiteLLM pick the route per request; no unsuffixed base entry registers in that case.
 - When no route supports tools, a single base entry registers instead, without the aggregates.
-- The aggregates advertise the strictest tool-capable route's token limits.
+- The aggregates advertise the tool-capable routes' pooled token limits: the strictest reported figures, a reported output bounded by the window of a route that reported none, and a route's unreported input budget derived as its window minus the merged output.
 
 These entries register under their own IDs - `<id>:cheapest`, `<id>:fastest`, and `<id>:<provider>` - and that suffixed ID is what [matcher keys](#model-matching) match, not the base ID the server reports: an exact key like `gpt-4` reaches none of them, while a glob (`gpt-4*`) covers the whole family. The [dashboard's models list](dashboard.md#models) copy action gives the exact suffixed ID.
 
@@ -318,7 +318,7 @@ Three numbers bound every request, resolved through the precedence above:
 - `max_input_tokens` is the input budget Copilot packs prompts against; when nothing sets it, it derives as context length minus max output tokens.
 - `max_output_tokens` bounds the reply, and doubles as the wire `max_tokens` when no parameter sets one ([the exception](#the-max_tokens-exception)).
 
-For a [load-balanced pool](#load-balanced-pools), the registered limits are the strictest contributor's - and your own override still beats the merge: a `max_output_tokens` you set counts as declared even when the deployments disagree, whereas the merged server value counts as declared only when every deployment declared one.
+For a [load-balanced pool](#load-balanced-pools), the registered limits are the pool's (the strictest reported figures; a deployment that reported no input budget derives one as its window minus the merged output) - and your own override still beats the merge: a `max_output_tokens` you set counts as declared even when the deployments disagree, whereas the merged server value counts as declared only when every deployment declared one.
 
 #### Migrated from the removed default settings
 

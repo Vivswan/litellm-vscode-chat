@@ -548,6 +548,11 @@ export function guessedOutputLimit(contextLength: number): number {
 	return Math.min(FLOOR_MAX_OUTPUT_TOKENS, Math.floor(contextLength / 2));
 }
 
+/** The input budget a window leaves beside an output limit: the one derivation the walk, a record, and a pool share. */
+export function derivedInputBudget(contextLength: number, maxOutputTokens: number): number {
+	return Math.max(1, contextLength - maxOutputTokens);
+}
+
 /**
  * max_input_tokens has no floor - the context-minus-output derivation is its backstop, and it is total because both
  * inputs are. Only the core fields have floors; every other field resolves open (absent when no level carries it). The
@@ -691,7 +696,7 @@ export function resolveModelCapabilities(input: ResolveModelCapabilitiesInput): 
 	});
 	const maxInputTokens = coreField("max_input_tokens", {
 		level: "derived",
-		value: Math.max(1, contextLength.value - maxOutputTokens.value),
+		value: derivedInputBudget(contextLength.value, maxOutputTokens.value),
 	});
 	const booleanField = (name: BooleanCapabilityField): EffectiveCapabilityField<boolean> =>
 		coreField(name, { level: "floor", value: CAPABILITY_FLOOR[name] });

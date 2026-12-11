@@ -9,6 +9,7 @@ import {
 } from "../../../../provider/catalog/discovery";
 import type { DiscoveryLog } from "../../../../provider/catalog/discoveryLog";
 import {
+	collapseTokenLimits,
 	deriveTokenConstraints,
 	discoveredCapabilityBaseline,
 	replaysReasoningContent,
@@ -529,6 +530,29 @@ describe("the endpoint a deployment's model info selects", () => {
 			]);
 			expect([bothReported.limits.output.value, serverValues(bothReported).max_output_tokens]).toEqual([8192, 8192]);
 			expect(bothReported.limits.defaultMaxTokens).toBe(8192);
+		}
+	);
+
+	test(
+		"a pool's unreported input budget is its window minus the merged output, fills included: a 6000 window beside a " +
+			"3000-input route fits 3000 and 3000, and a reported input cap stays as reported",
+		() => {
+			const split = collapseTokenLimits([
+				deriveTokenConstraints({ context_length: 6000 }),
+				deriveTokenConstraints({ max_input_tokens: 3000 }),
+			]);
+			expect([split.output, split.maxInputTokens, split.groundedMaxInputTokens, split.defaultMaxTokens]).toEqual([
+				{ value: 3000, source: "ceiling" },
+				3000,
+				3000,
+				3000,
+			]);
+			const capped = mergeModelDeployments([
+				deployment({ max_input_tokens: 100000, max_output_tokens: 4000 }),
+				deployment({ max_input_tokens: 120000, max_output_tokens: 32000 }),
+			]);
+			expect([capped.limits.output.value, capped.limits.maxInputTokens]).toEqual([4000, 100000]);
+			expect(serverValues(capped)).toMatchObject({ max_input_tokens: 100000, max_output_tokens: 4000 });
 		}
 	);
 

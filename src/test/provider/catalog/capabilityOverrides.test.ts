@@ -122,9 +122,9 @@ suite("provider/catalog/capabilityOverrides", () => {
 			assert.ok(resolved.litellm.defaultMaxTokens <= 16384, "the request default stays inside the window");
 		});
 
-		test("an aggregate's server-level input limit is the strictest a route reported; a floor-derived budget stays off the server level even as the collapse's minimum", () => {
-			// Registration advertises the strictest budget, a floor guess here; the server level carries the strictest
-			// figure the server stated, so the serve pass never advertises more input than that route accepts.
+		test("an aggregate's server-level input limit is the strictest a route reported; a floor-derived budget, derived again under the pool's output, stays off the server level", () => {
+			// The mistral route's budget is the floor minus the pool's 8192 output, 119808, so the openai route's own 100000 is
+			// the strictest budget at attach and at serve; the server level carries the figures the server stated.
 			const listed = normalizeModelItem(
 				{
 					id: "mixed",
@@ -141,8 +141,8 @@ suite("provider/catalog/capabilityOverrides", () => {
 			assert.ok(cheapest !== undefined && cheapest.litellm.serverDeclared.kind === "discovered");
 			assert.strictEqual(
 				cheapest.maxInputTokens,
-				95232,
-				"the floor minus the mistral route's output, the strictest budget"
+				100000,
+				"the openai route's reported budget, the strictest under the pool's output"
 			);
 			assert.deepStrictEqual(cheapest.litellm.serverDeclared.values, {
 				max_input_tokens: 100000,
