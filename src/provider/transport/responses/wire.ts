@@ -93,7 +93,10 @@ export type ResponsesEvent =
 	| (Tagged<ResponseCompletedEvent> & Within<ResponseCompletedEvent, "response", ResponseFacts>)
 	| (Tagged<ResponseIncompleteEvent> & Within<ResponseIncompleteEvent, "response", ResponseFacts>)
 	| (Tagged<ResponseFailedEvent> & Within<ResponseFailedEvent, "response", FailedResponse>)
-	| (Tagged<ResponseErrorEvent> & Read<ResponseErrorEvent, "code" | "message" | "param">);
+	| (Tagged<ResponseErrorEvent> & Read<ResponseErrorEvent, "code" | "message" | "param">)
+	// LiteLLM's in-band envelope, the chat endpoint's typeless `{"error": {...}}` payload, which the proxy streams here
+	// too when the upstream fails after the 200. The tag is this file's: the wire carries none.
+	| { type: "error_envelope"; error: Record<string, unknown> };
 
 function stringField(raw: Record<string, unknown>, key: string): string | undefined {
 	const value = raw[key];
@@ -186,7 +189,8 @@ function narrowFailedResponse(raw: unknown): FailedResponse {
 /**
  * The handled event behind one SSE payload, or undefined for a payload the decoder does not act on: a lifecycle event,
  * an output item of another kind (on the added event, any kind but a function call), an annotation that is no URL
- * citation, or a delta with no text.
+ * citation, or a delta with no text. A typeless payload is LiteLLM's error envelope when its `error` is a record, the
+ * rule chat/wire.ts applies to the same field.
  *   its leniency rules are the contract -> hand-rolled rather than schema-driven
  */
 export function parseResponsesEvent(raw: unknown): ResponsesEvent | undefined {
@@ -194,6 +198,9 @@ export function parseResponsesEvent(raw: unknown): ResponsesEvent | undefined {
 		return undefined;
 	}
 	const type = raw.type;
+	if (type === undefined && isRecord(raw.error)) {
+		return { type: "error_envelope", error: raw.error };
+	}
 	switch (type) {
 		case "response.output_item.added": {
 			const item = narrowItem(raw.item);

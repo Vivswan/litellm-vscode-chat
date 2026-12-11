@@ -207,8 +207,9 @@ function chatUsageOf(usage: ResponsesUsage): Record<string, unknown> {
 	return record;
 }
 
+/** The events a [DONE] frame retires: each would otherwise fail a reply the user has already watched complete. */
 function isErrorEvent(event: ResponsesEvent): boolean {
-	return event.type === "error" || event.type === "response.failed";
+	return event.type === "error" || event.type === "response.failed" || event.type === "error_envelope";
 }
 
 /**
@@ -294,7 +295,7 @@ export class ResponsesStreamProcessor {
 	}
 
 	/**
-	 * Returns whether the event put a part of its own out; the tool-call spacer and the trailers are not counted. The two
+	 * Returns whether the event put a part of its own out; the tool-call spacer and the trailers are not counted. The
 	 * error events throw the classified transport error instead of returning, so a stream that dies after the 200 never
 	 * ends as a silent truncation.
 	 */
@@ -346,6 +347,8 @@ export class ResponsesStreamProcessor {
 				throw streamErrorFrame({ ...event.response.error, type: "response.failed" });
 			case "error":
 				throw streamErrorFrame({ code: event.code, message: event.message, param: event.param, type: "error" });
+			case "error_envelope":
+				throw streamErrorFrame(event.error);
 		}
 	}
 

@@ -49,9 +49,13 @@ suite("provider/transport/responses stream decoder", () => {
 	/**
 	 * OpenAI's Responses streams carry an `event:` line beside each `data:` payload; the SSE reader ignores it, and the
 	 * payload's own type is what the decoder switches on, so a decoder keyed on the `event:` line would see nothing here.
+	 * A typeless payload (LiteLLM's error envelope) rides a bare `data:` line, as the proxy sends it.
 	 */
 	function sseOf(events: Event[]): string[] {
-		return events.map((event) => `event: ${String(event.type)}\ndata: ${JSON.stringify(event)}\n\n`);
+		return events.map((event) => {
+			const eventLine = event.type === undefined ? "" : `event: ${String(event.type)}\n`;
+			return `${eventLine}data: ${JSON.stringify(event)}\n\n`;
+		});
 	}
 
 	async function play(h: Harness, events: Event[]): Promise<void> {
@@ -446,29 +450,54 @@ suite("provider/transport/responses stream decoder", () => {
 		);
 	});
 
-	test("an error event throws the classified stream error, and the retained usage logs once", async () => {
-		const h = harness();
+	// Two frames end a stream as an error: OpenAI's own error event, and the chat endpoint's `{"error": {...}}` envelope,
+	// which LiteLLM's proxy streams on this endpoint too when the upstream fails after the 200 went out. The envelope
+	// row plays the proxy's sequence (text, then the frame); the event row keeps a completed response before the error,
+	// so the retained usage proves the emitter closed once.
+	const errorFrames: { shape: string; events: Event[]; detail: string; usageLogs: number }[] = [
+		{
+			shape: "OpenAI's error event",
+			events: [
+				text("partial"),
+				completed(),
+				{ type: "error", code: "server_error", message: "boom", param: null, sequence_number: 7 },
+			],
+			detail: "error (server_error): boom",
+			usageLogs: 1,
+		},
+		{
+			shape: "LiteLLM's in-band error envelope",
+			events: [text("partial"), { error: { code: "500", message: "upstream failed", type: "internal_server_error" } }],
+			detail: "internal_server_error (500): upstream failed",
+			usageLogs: 0,
+		},
+	];
+	for (const frame of errorFrames) {
+		test(`${frame.shape} after text throws the classified stream error, and the emitter closes once`, async () => {
+			const h = harness();
 
-		await assert.rejects(
-			() =>
-				play(h, [
-					text("partial"),
-					completed(),
-					{ type: "error", code: "server_error", message: "boom", param: null, sequence_number: 7 },
-				]),
-			(e: unknown) => {
-				assert.ok(e instanceof RequestError, `expected a RequestError, got ${String(e)}`);
-				assert.ok(
-					e.message.endsWith("\n\nDetails: LiteLLM stream error error (server_error): boom"),
-					`the event class and the envelope fields ride the detail line: ${e.message}`
-				);
-				return true;
-			}
-		);
+			await assert.rejects(
+				() => play(h, frame.events),
+				(e: unknown) => {
+					assert.ok(e instanceof RequestError, `expected a RequestError, got ${String(e)}`);
+					assert.strictEqual(e.kind, "http");
+					assert.ok(
+						e.message.endsWith(`\n\nDetails: LiteLLM stream error ${frame.detail}`),
+						`the frame's class and envelope fields ride the detail line: ${e.message}`
+					);
+					return true;
+				}
+			);
 
-		assert.strictEqual(logsNamed(h, "Token usage").length, 1, "the emitter closed exactly once");
-		assert.strictEqual(dataPartsOf(h.parts, "usage").length, 0, "a failed request has no trailers");
-	});
+			assert.strictEqual(visibleTextOf(h.parts), "partial", "text emitted before the failure stands");
+			assert.strictEqual(
+				logsNamed(h, "Token usage").length,
+				frame.usageLogs,
+				"retained usage logs once, on the one close"
+			);
+			assert.strictEqual(dataPartsOf(h.parts, "usage").length, 0, "a failed request has no trailers");
+		});
+	}
 
 	test("an error event behind a [DONE] frame does not fail the reply, and decoding goes on past the frame", async () => {
 		const h = harness();
