@@ -298,7 +298,7 @@ Per field, the highest source that sets it wins - the same walk for every field,
 
 Two consequences worth knowing:
 
-- A `max_output_tokens` you set yourself - levels 1, 2, or 5 - counts as user-declared and is sent as-is when it becomes the wire `max_tokens`; so does a server limit every deployment of the model declared. Any catalog-derived value (explicit directive or implicit match) and the built-in floor count as guesses and cap wire `max_tokens` at 4096 ([the exception](#the-max_tokens-exception)). To lift the cap for a catalog-backed model, write the `max_output_tokens` yourself.
+- A `max_output_tokens` you set yourself - levels 1, 2, or 5 - counts as user-declared and is sent as-is when it becomes the wire `max_tokens`; so does a server limit every deployment declared, a provider-less `/v1/models` row excepted. Any catalog-derived value, the built-in floor, and that row count as guesses: the request default caps at 4096 ([the exception](#the-max_tokens-exception)). To lift the cap, write the `max_output_tokens` yourself.
 - The catalog levels (3 and 6) carry capabilities only, never cost fields, so a price can only come from the server's report or from you ([pricing](#pricing)).
 
 ### Pricing
@@ -397,7 +397,7 @@ Anything on the server entry already named `x-litellm-session-id` wins: a creden
 The one field the extension fills in on its own is `max_tokens`. When neither runtime options nor any parameters record sets it, the request carries the model's resolved max output tokens:
 
 - **as-is** when the number is declared: reported by the server (for a [pooled model](#load-balanced-pools), only when every deployment declared one), or set by you in `models.capabilities` - an override or a `_fallback` value;
-- **capped at 4096** when it is a guess: a catalog value (explicit `_openrouter_model` directive or implicit match), the built-in default, or a provider-less `/v1/models` row's limit (LiteLLM lists the widest behind the name).
+- **capped at 4096** when it is a guess, a cap on the request default alone (the advertised limit stays whole): a catalog value (explicit `_openrouter_model` directive or implicit match), the built-in default, or a provider-less `/v1/models` row's limit (LiteLLM lists the widest behind the name).
 
 Set `max_tokens` anywhere in the [precedence chain](#parameter-precedence) and the exception never engages: the value goes out exactly as written - the extension never edits or clamps a user-set parameter, even when it exceeds the model's resolved `max_output_tokens` (the capability keeps governing registration and the input budget, not the request). Setting `max_output_tokens` in [capabilities](#capability-fields) instead does not bypass the exception - it feeds it: the fallback fires with your number, which counts as declared, so the 4096 cap never applies.
 
