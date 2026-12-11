@@ -1,5 +1,8 @@
 import { audioInputFormatForMime, isImageMimeType, isPdfMimeType, isTextMimeType } from "./mime";
 
+/** OpenAI calls filename optional yet rejects inline file_data without it; LiteLLM adds one on the chat path only. */
+export const PDF_ATTACHMENT_FILENAME = "attachment.pdf";
+
 /** Where a DataPart sits in the request: a user message, assistant (or system) history, or inside a tool result. */
 export type DataPartPosition = "user" | "assistant" | "toolResult";
 

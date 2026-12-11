@@ -13,6 +13,7 @@ type Projection = NonNullable<ModelParametersResponse["projection"]>;
 const EMPTY_PROJECTION: Projection = {
 	rows: [],
 	maxTokens: { source: "limit", value: 16384 },
+	endpoint: "chat",
 	diagnostics: [],
 };
 

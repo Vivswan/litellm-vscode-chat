@@ -4,9 +4,11 @@
  */
 
 import * as assert from "node:assert";
+import { setTimeout as sleep } from "node:timers/promises";
 import * as vscode from "vscode";
 import { OPENROUTER_MODELS_URL } from "../shared/config/openRouterCatalog";
 import { type BooleanSettingId, CONFIG_SECTION } from "../shared/config/settingSpec";
+import { COMMAND_SIGIL } from "./fakeStack/commands";
 
 export const OPENROUTER_CATALOG_SETTING_ID = "models.openRouterCatalog" satisfies BooleanSettingId;
 
@@ -28,7 +30,7 @@ export async function waitForHostModels(
 		if (acceptModels(models)) {
 			return models;
 		}
-		await new Promise((r) => setTimeout(r, 200));
+		await sleep(200);
 	}
 
 	throw new Error(
@@ -113,4 +115,62 @@ export function blockCatalogNetwork(): vscode.Disposable {
 			globalThis.fetch = realFetch;
 		},
 	};
+}
+
+/**
+ * Every issue-report log line of this session, through the test tee, which carries every error snapshot's public
+ * rendering too. The read asserts the tee dropped nothing, so a line absent from it was never logged.
+ */
+export async function sessionLogLines(): Promise<string[]> {
+	const batch = (await vscode.commands.executeCommand("litellm._test.getSessionLogs", 0)) as {
+		lines: string[];
+		dropped: number;
+	};
+	assert.strictEqual(batch.dropped, 0, "the session log tee must not have evicted lines");
+	return batch.lines;
+}
+
+/** The urls the "Sending chat request" log lines after `from` name: the one trace of the path each request took. */
+export function requestUrlsAfter(lines: readonly string[], from: number): string[] {
+	const marker = "Sending chat request: ";
+	return lines
+		.slice(from)
+		.filter((line) => line.includes(marker))
+		.map((line) => {
+			const payload = JSON.parse(line.slice(line.indexOf(marker) + marker.length)) as { url?: unknown };
+			if (typeof payload.url !== "string") {
+				throw new Error(`a request log line must carry its url: ${line}`);
+			}
+			return payload.url;
+		});
+}
+
+/**
+ * The host ingests a re-served model asynchronously, so a model selected right after its entry was rewritten may still
+ * route the old way: probes with an echo until a request's logged url takes `expectedPath`, re-selecting between probes.
+ */
+export async function modelRoutedTo(
+	select: () => Promise<vscode.LanguageModelChat>,
+	expectedPath: string
+): Promise<vscode.LanguageModelChat> {
+	const deadline = Date.now() + 30000;
+	for (;;) {
+		const candidate = await select();
+		const before = (await sessionLogLines()).length;
+		const probe = await candidate.sendRequest(
+			[vscode.LanguageModelChatMessage.User(`${COMMAND_SIGIL}echo:route-probe`)],
+			{},
+			new vscode.CancellationTokenSource().token
+		);
+		await collectStream(probe);
+		const urls = requestUrlsAfter(await sessionLogLines(), before);
+		if (urls.length > 0 && urls.every((url) => url.endsWith(expectedPath))) {
+			return candidate;
+		}
+		assert.ok(
+			Date.now() < deadline,
+			`timed out waiting for a model routed to ${expectedPath}, last ${JSON.stringify(urls)}`
+		);
+		await sleep(500);
+	}
 }

@@ -12,10 +12,12 @@ import type {
 import { CancellationError, EventEmitter, LanguageModelError } from "vscode";
 import type { CapabilityCatalogLookup, ModelCapabilitiesRecord } from "../shared/config/capabilityResolution";
 import { EMPTY_CATALOG_LOOKUP } from "../shared/config/capabilityResolution";
+import type { Endpoint } from "../shared/config/endpoints";
 import { ModelResolutionTable } from "../shared/config/resolutionTable";
 import { getDiscoveryStaleServeWindow } from "../shared/config/settings";
+import { convertResponsesInput } from "../shared/conversion/responsesInput";
 import { countTextTokens } from "../shared/conversion/textTokens";
-import { estimateMessagesTokens } from "../shared/conversion/tokenEstimation";
+import { estimateMessagesTokens, estimateResponsesInputTokens } from "../shared/conversion/tokenEstimation";
 import { Logger } from "../shared/logger";
 import { localizedError, type MirroredError } from "../shared/mirroredError";
 import type { ExpectedFailureCategory, NonChatMode } from "../shared/serverEntry";
@@ -25,7 +27,12 @@ import { DiscoveryCache } from "./catalog/discoveryCache";
 import { logFailure } from "./catalog/discoveryLog";
 import type { DiscoveredGroupModels, SuppressedGroupKey } from "./catalog/groupDiscovery";
 import { GroupDiscovery, HiddenServeClaim } from "./catalog/groupDiscovery";
-import type { EntryCredentialsResolver, GroupServer, LiteLLMModelInfo } from "./catalog/groupModels";
+import type {
+	EntryCredentialsResolver,
+	GroupServer,
+	LiteLLMModelInfo,
+	ParsedModelMetadata,
+} from "./catalog/groupModels";
 import {
 	groupClientId,
 	logCredentialRejections,
@@ -41,6 +48,25 @@ import { StatusWindow } from "./catalog/statusWindow";
 import { ChatClient } from "./transport/chatClient";
 import type { TransportFetch } from "./transport/nodeHttpFetch";
 import { RequestError } from "./transport/transportErrors";
+
+/**
+ * One message pricer per endpoint word, keyed as chatClient.ts keys its transports: each prices the transmitted form
+ * its transport sends, so the host's budget never counts a part the request will drop.
+ */
+const ENDPOINT_MESSAGE_PRICERS: Readonly<
+	Record<Endpoint, (message: LanguageModelChatRequestMessage, metadata: ParsedModelMetadata) => number>
+> = {
+	chat: (message, metadata) =>
+		estimateMessagesTokens([message], {
+			imageInput: metadata.imageInput,
+			audioInput: metadata.supportsAudioInput,
+			replayReasoningContent: metadata.replayReasoningContent,
+		}),
+	responses: (message, metadata) =>
+		estimateResponsesInputTokens(
+			convertResponsesInput([message], { imageInput: metadata.imageInput, audioInput: metadata.supportsAudioInput })
+		),
+};
 
 /** The terse classification keeps the model ID out of public logs. */
 function unroutableModelError(modelId: string, reason: "no group identity" | "group not served"): MirroredError {
@@ -507,14 +533,10 @@ export class LiteLLMChatModelProvider implements LanguageModelChatProvider<LiteL
 		if (typeof text === "string") {
 			return countTextTokens(text);
 		}
-		// The same capability gates the chat path sends under, so the host's budget prices the same transmitted forms
+		// The same capability gates the request sends under, so the host's budget prices the same transmitted forms
 		// the request would carry. Known overcount: pricing one message at a time synthesizes the tool-image lead-in
 		// per message where the real request emits it once per turn (~10 tokens, the safe direction).
 		const metadata = parseModelMetadata(model);
-		return estimateMessagesTokens([text], {
-			imageInput: metadata.imageInput,
-			audioInput: metadata.supportsAudioInput,
-			replayReasoningContent: metadata.replayReasoningContent,
-		});
+		return ENDPOINT_MESSAGE_PRICERS[metadata.endpoint](text, metadata);
 	}
 }

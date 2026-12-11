@@ -1,12 +1,7 @@
-import { parameterSkipReason } from "../../../shared/config/parameterResolution";
+import { passThroughParameters } from "../../../shared/config/parameterResolution";
 import type { ToolConfig } from "../../../shared/conversion/tools";
 import type { OpenAIChatMessage } from "../../../shared/conversion/wire";
 import type { ModelConfigurationRequestParams } from "../../catalog/modelConfiguration";
-
-// The matcher resolution, precedence merge, and max_tokens machinery live in
-// the shared module (the dashboard's inspector consumes the same functions);
-// these re-exports keep this module the transport-side entry point.
-export { DEFAULT_MAX_TOKENS_CAP, resolveMaxTokens } from "../../../shared/config/parameterResolution";
 
 export interface RequestBodyParams {
 	rawModelId: string;
@@ -39,35 +34,21 @@ export function buildRequestBody(params: RequestBodyParams): Record<string, unkn
 		modelOptions,
 	} = params;
 
-	const body: Record<string, unknown> = {
-		model: rawModelId,
-		messages: openaiMessages,
-		stream: true,
-		stream_options: { include_usage: true },
-		max_tokens: maxTokens,
-	};
-
-	// parameterSkipReason owns the drop rules: provider-owned keys (max_tokens included; the chain above already
-	// decided its value) and underscore-prefixed internal keys never pass through, on any source.
-	const passThrough = (source: Readonly<Record<string, unknown>>) => {
-		for (const [key, value] of Object.entries(source)) {
-			if (parameterSkipReason(key) !== undefined) {
-				continue;
-			}
-			body[key] = value;
-		}
-	};
-
-	passThrough(modelParams);
-	if (modelConfiguration) {
-		passThrough(modelConfiguration);
-	}
-	if (modelOptions) {
-		passThrough(modelOptions);
-	}
-	if (forcedParams) {
-		passThrough(forcedParams);
-	}
+	// max_tokens is owned too: the caller already decided its value, so no source's own spelling passes through.
+	const body = passThroughParameters(
+		{
+			model: rawModelId,
+			messages: openaiMessages,
+			stream: true,
+			stream_options: { include_usage: true },
+			max_tokens: maxTokens,
+		},
+		"chat",
+		modelParams,
+		modelConfiguration,
+		modelOptions,
+		forcedParams
+	);
 
 	if (toolConfig) {
 		body.tools = toolConfig.tools;

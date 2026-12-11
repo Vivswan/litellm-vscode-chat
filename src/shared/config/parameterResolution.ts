@@ -8,6 +8,7 @@
  *                                                   key)
  */
 
+import { type Endpoint, PROVIDER_OWNED_KEYS } from "./endpoints";
 import type { ModelRecordMap } from "./modelMatcher";
 import type { ParsedRecord, RecordChainResolution, RecordDiagnostic, RecordLayer } from "./recordResolution";
 import {
@@ -32,44 +33,56 @@ export const DEFAULT_MAX_TOKENS_CAP = 4096;
 
 export type ModelParametersRecord = ModelRecordMap;
 
-/**
- * The request fields the extension owns: buildRequestBody skips these keys on every pass-through source, and the
- * inspector renders them as not-sent. max_tokens belongs here too - it is provider-owned on the wire - but its VALUE
- * is special-cased: a numeric configured max_tokens feeds resolveMaxTokens instead of passing through.
- */
-const PROVIDER_OWNED_KEYS: ReadonlySet<string> = new Set([
-	"model",
-	"messages",
-	"stream",
-	"stream_options",
-	"max_tokens",
-	"tools",
-	"tool_choice",
-]);
-
-export type ParameterSkipReason = "underscore" | "provider-owned";
+type ParameterSkipReason = "underscore" | "provider-owned";
 
 /**
  * Underscore-prefixed keys are internal on every source (VS Code injects them into modelOptions; extension directives
- * live there in user configuration); provider-owned keys cannot be overridden.
+ * live there in user configuration); the endpoint's provider-owned keys (PROVIDER_OWNED_KEYS) cannot be overridden.
  */
-export function parameterSkipReason(key: string): ParameterSkipReason | undefined {
+function parameterSkipReason(key: string, endpoint: Endpoint): ParameterSkipReason | undefined {
 	if (key.startsWith("_")) {
 		return "underscore";
 	}
-	if (PROVIDER_OWNED_KEYS.has(key)) {
+	if (PROVIDER_OWNED_KEYS[endpoint].has(key)) {
 		return "provider-owned";
 	}
 	return undefined;
 }
 
 /**
- * Everything settable is forceable: of the provider-owned keys only max_tokens is settable, so it alone escapes the
- * refusal. The record editors' force checkboxes consult it too, so the editor and the wire cannot disagree about
+ * The request body: the endpoint's owned fields plus every user key parameterSkipReason lets through, each source in
+ * turn so a later one wins a shared key. An absent source adds nothing. Both body builders run this one loop, so the
+ * drop rules and the inspector's sent/not-sent rows cannot disagree.
+ */
+export function passThroughParameters(
+	owned: Readonly<Record<string, unknown>>,
+	endpoint: Endpoint,
+	...sources: readonly (Readonly<Record<string, unknown>> | undefined)[]
+): Record<string, unknown> {
+	const body: Record<string, unknown> = { ...owned };
+	for (const source of sources) {
+		for (const [key, value] of Object.entries(source ?? {})) {
+			if (parameterSkipReason(key, endpoint) === undefined) {
+				body[key] = value;
+			}
+		}
+	}
+	return body;
+}
+
+/**
+ * The record editors' force checkboxes consult this too, so the editor and the wire cannot disagree about
  * forceability.
  */
 export function isForceableParameter(key: string): boolean {
-	return key === "max_tokens" || parameterSkipReason(key) === undefined;
+	// max_tokens is the one owned key that is user-settable, so it alone escapes the refusal.
+	if (key === "max_tokens") {
+		return true;
+	}
+
+	// A record knows no model, so a key ANY endpoint owns is refused: a record never forces a key one endpoint owns.
+	const ownedSomewhere = Object.values(PROVIDER_OWNED_KEYS).some((owned) => owned.has(key));
+	return !key.startsWith("_") && !ownedSomewhere;
 }
 
 const WRONG_TYPE_DIRECTIVES = wrongTypeDirectives("parameters");
@@ -195,8 +208,8 @@ export interface ResolvedModelParameters {
 	 */
 	readonly params: Record<string, unknown>;
 	/**
-	 * The forced values, entry over global key by key; always a subset of `params` (same values). buildRequestBody
-	 * re-applies them ABOVE runtime options and the picker configuration.
+	 * The forced values, entry over global key by key; always a subset of `params` (same values). The body builders
+	 * re-apply them ABOVE runtime options and the picker configuration.
 	 */
 	readonly forcedParams: Readonly<Record<string, unknown>>;
 	/** Attribution per merged key; every own key of `params` has an entry. */
@@ -366,6 +379,8 @@ export interface ProjectedMaxTokens {
 export interface EffectiveParametersInput extends OutputLimits {
 	readonly rawModelId: string;
 	readonly globalParameters: ModelParametersRecord;
+	/** The model's resolved endpoint capability: it picks the owned set that reads as not-sent. */
+	readonly endpoint: Endpoint;
 	/**
 	 * The declared entry's record together with its label: entry-layer refs carry the label, so the two travel as one.
 	 */
@@ -376,6 +391,8 @@ export interface EffectiveParametersProjection {
 	/** Configured parameters matching the model, sent and not-sent alike, sorted by name. */
 	readonly rows: readonly EffectiveParameterRow[];
 	readonly maxTokens: ProjectedMaxTokens;
+	/** The owned set the rows were classified under; the inspector's cap name and always-sent list follow it. */
+	readonly endpoint: Endpoint;
 	readonly diagnostics: readonly ParameterDiagnostic[];
 }
 
@@ -394,13 +411,14 @@ export function projectEffectiveParameters(input: EffectiveParametersInput): Eff
 			maxOutputTokens: input.maxOutputTokens,
 			defaultMaxTokens: input.defaultMaxTokens,
 		},
+		input.endpoint,
 		input.entry?.label
 	);
 }
 
 /**
  * The projection over an already-resolved merge: what the params inspector renders when the resolution comes from the
- * shared flat table (the SAME cache requests read).
+ * shared flat table (the SAME cache requests read). `endpoint` picks the owned set that reads as not-sent.
  *
  * `entryLabel` must be present whenever the resolution used entry parameters; it is stamped onto every entry-layer ref.
  *   projectEffectiveParameters delegates here -> the two paths cannot diverge
@@ -408,6 +426,7 @@ export function projectEffectiveParameters(input: EffectiveParametersInput): Eff
 export function projectResolvedParameters(
 	resolved: ResolvedModelParameters,
 	limits: OutputLimits,
+	endpoint: Endpoint,
 	entryLabel?: string
 ): EffectiveParametersProjection {
 	const sourceRef = (ref: ResolvedSourceRef): ParameterSourceRef => {
@@ -433,7 +452,7 @@ export function projectResolvedParameters(
 		if (attribution === undefined) {
 			continue; // Unreachable: resolveModelParameters attributes every merged key.
 		}
-		const skipReason = parameterSkipReason(name);
+		const skipReason = parameterSkipReason(name, endpoint);
 		rows.push({
 			name,
 			value,
@@ -461,5 +480,5 @@ export function projectResolvedParameters(
 		...(configuredSource !== undefined ? { configuredSource: sourceRef(configuredSource) } : {}),
 	};
 
-	return { rows, maxTokens, diagnostics: resolved.diagnostics };
+	return { rows, maxTokens, endpoint, diagnostics: resolved.diagnostics };
 }

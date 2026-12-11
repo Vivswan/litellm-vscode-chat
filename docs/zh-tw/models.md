@@ -156,7 +156,7 @@
 
 ## 能力
 
-能力是註冊時的事實: 它們決定模型被提供來做什麼 (工具、影像、推理)、它的 token 上限, 以及送出哪些附件。它們從不改變請求要求模型做什麼 - 那是[參數](#參數)的職責。
+能力是註冊時的事實: 它們決定模型被提供來做什麼 (工具、影像、推理)、它的 token 上限、送出哪些附件, 以及由哪個端點承載它的請求。它們從不改變請求要求模型做什麼 - 那是[參數](#參數)的職責。
 
 能力**與來源無關**: 下面的解析既不知道也不在乎模型是被探索的還是[宣告的](#宣告的模型)。沒有伺服器資料的宣告模型只是從其餘來源解析 - [比對](#模型比對)對它的 ID 一視同仁, 所以 `"*"` 記錄的可繼承欄位或後備值同樣到達宣告的模型。
 
@@ -183,12 +183,12 @@
 | `input_cost_per_token`、`output_cost_per_token`                                                                                                                       | 成本                      | 選擇器與儀表板中的[定價](#定價)                                                                                                                                                                                                                                                                       |
 | `cache_read_input_token_cost`、`cache_creation_input_token_cost`                                                                                                      | 成本                      | 快取定價數字                                                                                                                                                                                                                                                                                          |
 | `long_context_input_cost_per_token`、`long_context_output_cost_per_token`、`long_context_cache_read_input_token_cost`、`long_context_cache_creation_input_token_cost` | 成本                      | 長上下文分層定價。寫這些合成名稱即可; 探索會替您把 LiteLLM 帶門檻後綴的線上鍵 (`input_cost_per_token_above_200k_tokens` 等) 解析成它們                                                                                                                                                                |
-| `supports_prompt_caching`                                                                                                                                             | 布林                      | 是否放置提示快取標記 - 會改變請求內容的能力之一 (目前另一個是 `replay_reasoning_content`)。該功能仍是雙重門控: [`chat.promptCaching` 設定](settings.md#提示快取)也必須開啟                                                                                                                            |
+| `supports_prompt_caching`                                                                                                                                             | 布林                      | 是否放置提示快取標記 - 會改變請求內容的能力之一 (另外兩個是 `replay_reasoning_content` 與 `endpoint`)。該功能仍是雙重門控: [`chat.promptCaching` 設定](settings.md#提示快取)也必須開啟                                                                                                                |
 | `supports_pdf_input`、`supports_response_schema`                                                                                                                      | 布林                      | 目前什麼都不驅動: 兩者都會解析並顯示在[能力檢查器](#檢查器)中, 但不門控任何行為 - PDF 無論如何都送給每個模型 ([多模態輸入](#多模態輸入))                                                                                                                                                              |
 | `replay_reasoning_content`                                                                                                                                            | 布林                      | 每則回放的 assistant 訊息是否攜帶 `reasoning_content` 欄位: 該輪模型自己的未簽章推理, 該輪沒有推理時則為空字串。DeepSeek 的思考模式沒有它就拒絕使用工具的請求。LiteLLM 回報 `litellm_provider: deepseek` 時探索會自動開啟; 對以其他提供者名稱提供的 DeepSeek 模型請自己開啟, 對拒絕該欄位的模型則關閉 |
 | `supported_openai_params`                                                                                                                                             | 字串陣列                  | 清單中含 `reasoning_effort` 是 Thinking Effort 控制項在 `supports_reasoning` 之外的第二個訊號; 兩者中在更高優先層解析出的那個說了算, 平手時旗標勝出                                                                                                                                                   |
 | `reasoning_effort_levels`                                                                                                                                             | 字串陣列                  | Thinking Effort 選單的檔位, 按選單順序 ([各模型設定](#各模型設定))。任何檔位名稱都可以 - 選單原樣呈現您的字串並按原樣送出。只決定選單的內容, 不決定控制項是否存在                                                                                                                                     |
-| `endpoint`                                                                                                                                                            | `"chat"` 或 `"responses"` | 該模型聊天請求的路由: `chat` 是 `/v1/chat/completions`, `responses` 是 `/v1/responses`。缺席視為 `chat`。本版本對它做什麼, 見[端點](#端點)                                                                                                                                                            |
+| `endpoint`                                                                                                                                                            | `"chat"` 或 `"responses"` | 由哪個 LiteLLM 端點承載該模型的聊天請求: `chat` 是 `/v1/chat/completions`, `responses` 是 `/v1/responses` ([端點](#端點))。缺席視為 `chat`                                                                                                                                                            |
 
 成本欄位取非負的每 token 成本數值; 您自己寫下零對表示真正免費 ([定價](#定價))。
 
@@ -316,7 +316,7 @@
 
 - `context_length` 是模型的整個視窗。
 - `max_input_tokens` 是 Copilot 打包提示時依據的輸入預算; 無人設定時, 衍生為上下文長度減最大輸出 token 數。伺服器在與其上限不同的已宣告視窗下回報的上限, 按上限與視窗減去解析後輸出兩者中的較小者提供。
-- `max_output_tokens` 約束回覆, 並在沒有參數設定時兼作線上的 `max_tokens` ([例外](#max_tokens-例外))。
+- `max_output_tokens` 約束回覆, 並在沒有參數設定時兼作線上的輸出上限: 聊天上是 `max_tokens`, Responses 上是 `max_output_tokens` ([例外](#max_tokens-例外))。
 
 對[負載平衡池](#負載平衡池), 註冊的上限取池的 (回報的數字取最嚴格的; 未回報輸入預算的部署按其視窗減去合併後的輸出推導) - 您自己的覆寫仍然勝過合併結果: 您設定的 `max_output_tokens` 即使各部署不一致也算已宣告, 而合併出的伺服器值只有在每個部署都宣告時才算已宣告。
 
@@ -342,7 +342,7 @@
 
 ### 端點
 
-`endpoint` 指定模型聊天請求的路由: `chat` (`/v1/chat/completions`, 預設值) 或 `responses` (`/v1/responses`)。本版本中該欄位只解析並顯示路由; 讀取它的傳輸將在後續版本跟進。探索根據伺服器的 `mode` 或 `supported_endpoints` 設定它 ([伺服器回報什麼](#伺服器回報什麼)); 像任何能力一樣按模型覆寫:
+`endpoint` 指定由哪個 LiteLLM 端點承載模型的聊天請求: `chat` (`/v1/chat/completions`, 預設值) 或 `responses` (`/v1/responses`)。探索根據伺服器的 `mode` 或 `supported_endpoints` 設定它 ([伺服器回報什麼](#伺服器回報什麼)); 像任何能力一樣按模型覆寫:
 
 ```json
 {
@@ -354,7 +354,40 @@
 
 `supported_endpoints` 項目按 LiteLLM 的讀法讀取: 去掉首尾空白和斜線、不分大小寫並補回一個開頭斜線, 再依次剝去一個 `/openai`、一個 `/v1beta`、一個 `/v1` 前綴, 然後丟棄最後一個冒號及其之前的全部內容並補回一個開頭斜線, 因此 `/v1/models/<name>:responses` 指向 Responses。剩下的必須整體等於 `/chat/completions` 或 `/responses`, 因此 Azure 部署路徑不算數。
 
-一次性功能仍走聊天補全, 行內補全仍走 `/completions`; 兩者都不讀取該能力, 它只面向聊天請求。
+這個詞選定項目 API 根之下的路徑, 以及線上形態; 根的版本區段仍歸基底 URL 與 `apiVersion` 管 ([設定](settings.md#伺服器項目屬性))。隨之變化的有:
+
+| 線上            | `chat`                                                                               | `responses`                                                                              |
+| --------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| 路徑            | `/chat/completions`                                                                  | `/responses`                                                                             |
+| 對話            | `messages`                                                                           | `input` 項                                                                               |
+| 輸出上限        | `max_tokens`                                                                         | `max_output_tokens`, 同一套 [`max_tokens` 解析](#max_tokens-例外), 換用 Responses 的名字 |
+| 工具            | `{ "type": "function", "function": { "name", "parameters" } }`                       | `{ "type": "function", "name", "parameters" }`                                           |
+| Thinking Effort | `"reasoning_effort": "high"`                                                         | `"reasoning": { "effort": "high", "summary": "auto" }`                                   |
+| 跨輪次的推理    | [`replay_reasoning_content`](#能力欄位) 開啟時, 重播的助理訊息帶 `reasoning_content` | 每個請求都帶 `"store": false` 與 `"include": ["reasoning.encrypted_content"]`            |
+| 您自己的參數    | 聊天形態, 原樣送出                                                                   | Responses 形態, 原樣送出; 什麼都不轉換                                                   |
+
+提供者在每個端點上擁有的鍵列在[直通契約](#直通契約)下。對話如何變成 `input` 項:
+
+| 聊天中                                   | 在 Responses 上                                                             |
+| ---------------------------------------- | --------------------------------------------------------------------------- |
+| 系統文字                                 | `system` 輸入項; 不使用 `instructions` 欄位                                 |
+| 助理文字與工具呼叫 (聊天的 `tool_calls`) | 訊息項與 `function_call` 項                                                 |
+| 工具結果 (聊天的 `tool` 訊息)            | `function_call_output` 項; 結果中的影像跟在隨後的使用者訊息裡, 與聊天上一樣 |
+| 使用者輪次中的影像與 PDF                 | 送出, 門檻與[多模態輸入](#多模態輸入)相同                                   |
+| 音訊附件                                 | 不送出: 該 API 沒有音訊輸入部件                                             |
+
+Responses 模型上的推理:
+
+- **摘要顯示為思考。**伺服器回傳的推理摘要以思考部件串流到達; Thinking Effort 控制項用它的 `"summary": "auto"` 索要它們。
+- **請求選擇不儲存回應。**`store` 為 false 讓伺服器不把回應留作日後擷取, `include` 則轉而索要加密形式的推理。回傳的加密推理在下一輪重播, 所以 OpenAI 推理模型跨工具呼叫保住它的思考鏈。
+
+三個聊天補全機制在 Responses 上不適用: 提示快取標記 (`cache_control`)、復原模型以文字寫出的工具呼叫的解析器, 以及 `replay_reasoning_content`。
+
+該能力只驅動聊天請求。一次性功能 (提交訊息、拉取請求描述、諮詢、審查評論) 走聊天補全, 行內補全走 `/completions`; 兩者都不讀取端點。
+
+在 LiteLLM 這邊, `/v1/responses` 對 `openai` 與 `azure` 部署是原生的, 對自身沒有 Responses API 的提供者則經聊天補全橋接 ([LiteLLM: Responses API](https://docs.litellm.ai/docs/response_api))。帶自訂 `api_base` 的 `openai/` 部署會被原生轉送, 所以那裡只會說聊天補全的後端需要打開橋接: 在它的 `litellm_params` 裡寫 `use_chat_completions_api: true`, 或者使用 `openai/chat_completions/` 模型前綴。
+
+Responses 請求上的 404 通常代表代理或模型沒有 `/v1/responses`: 給該模型改回 `endpoint: chat` ([疑難排解](troubleshooting.md#伺服器無法識別此請求回應了-404---它有回應-但不提供-litellm-api))。兩個端點上的請求都從不重試 ([逾時與重試](troubleshooting.md#逾時與重試))。
 
 ## 參數
 
@@ -362,11 +395,15 @@
 
 ### 直通契約
 
-當您什麼都不設定 - 或沒有設定比對到某模型的東西 - 時, 套用的是您的模型提供者自己的預設值:
+當您什麼都不設定 - 或沒有設定比對到某模型的東西 - 時, 套用的是您的模型提供者自己的預設值: 延伸模組不注入預設 temperature, 沒有允許清單, 什麼都沒有。您設定的東西按原樣送出, 除了提供者擁有的鍵, 它們跟隨模型的[端點](#端點):
 
-- 延伸模組不注入預設 temperature, 沒有允許清單, 什麼都沒有。
-- 所有非保留的參數鍵原樣直通; 延伸模組不限制您能設定哪些參數。
-- 提供者擁有的欄位無法覆寫: `model`、`messages`、`stream`、`stream_options`, 以及 - 當工具參與時 - `tools` 與 `tool_choice`。
+| 端點        | 提供者擁有的鍵                                                                                            |
+| ----------- | --------------------------------------------------------------------------------------------------------- |
+| `chat`      | `model`、`messages`、`stream`、`stream_options`、`max_tokens`、`tools`、`tool_choice`                     |
+| `responses` | `model`、`input`、`stream`、`max_tokens`、`max_output_tokens`、`tools`、`tool_choice`、`store`、`include` |
+
+- 其他每個鍵在任一端點上都原樣直通; 延伸模組不限制您能設定哪些參數, 也不轉換任何一個: Responses 模型接受 Responses 形態的參數 (`"reasoning": { "effort": "high" }`, 而聊天模型接受 `reasoning_effort`)。
+- 記錄裡提供者擁有的鍵會被忽略 ([檢查器](#檢查器)把它淡化顯示); 該鍵下送出什麼 (如果有的話) 由提供者自己決定。`max_tokens` 是您照樣可以設定的那一個: [`max_tokens` 例外](#max_tokens-例外)只在您什麼都沒設時填入它, 而在 Responses 上該值以 `max_output_tokens` 送出。
 - 以 `_` 開頭的鍵是延伸模組指示詞 ([`_force`](#強制參數-_force)), 從不送出。
 
 ### 工作階段 ID
@@ -394,7 +431,7 @@ Copilot 的 `/compact` 命令發出的摘要請求不帶 ID, 並以該聊天的�
 
 ### `max_tokens` 例外
 
-延伸模組唯一會自行填入的欄位是 `max_tokens`。當執行階段選項與所有參數記錄都沒有設定它時, 請求攜帶模型解析出的最大輸出 token 數:
+延伸模組唯一會自行填入的欄位是 `max_tokens` (在 [Responses 模型](#端點)上以 `max_output_tokens` 送出, 走同一條鏈)。當執行階段選項與所有參數記錄都沒有設定它時, 請求攜帶模型解析出的最大輸出 token 數:
 
 - 數字為已宣告時**原樣送出**: 伺服器回報的 (對[池化模型](#負載平衡池), 僅當每個部署都宣告時), 或您在 `models.capabilities` 中設定的 - 覆寫或 `_fallback` 值皆可;
 - 數字為猜測時**封頂 4096**, 這個上限只管請求預設值 (通告的上限保持完整): 目錄值 (明確 `_openrouter_model` 指示詞或隱含比對)、內建預設值、有部署未宣告時的池化模型上限, 或無提供者 `/v1/models` 項目的限制 (LiteLLM 列出該名稱背後最寬的上限, 已設定的優先)。
@@ -440,8 +477,8 @@ Copilot 的 `/compact` 命令發出的摘要請求不帶 ID, 並以該聊天的�
 
 - `_force: true` 強制記錄中的每個欄位; `_force: ["field", ...]` 只強制列出的。
 - 與 [`_fallback`](#後備值-_fallback) 一樣, 標記在來源側: 被強制的欄位無論被[繼承](#哪筆記錄生效)帶到哪裡都保持強制, 記錄自己的 `_force` 清單只能指名自己的欄位 - 要強制繼承來的欄位, 在其來源處標記 (或在本地重申並強制)。
-- 提供者擁有的欄位既不能設定也不能強制: 指名它們的 `_force` 會在儀表板中回報, 該鍵被忽略。
-- `max_tokens` 不屬於提供者擁有的欄位, *可以*被強制: 被強制的值勝過執行階段選項, 而且作為使用者設定的值, 永遠不會被 [`max_tokens` 例外](#max_tokens-例外)封頂。
+- 提供者擁有的欄位既不能設定也不能強制, 而且強制的拒絕橫跨兩個端點: 指名[任一端點擁有的鍵](#直通契約) (`messages` 與 `input` 一樣) 的 `_force` 會在儀表板中回報, 該名字從強制清單中去掉, 無論模型用哪個端點; 欄位本身隨後遵循模型端點的直通規則。
+- `max_tokens` 是唯一*可以*被強制的受擁有鍵: 被強制的值勝過執行階段選項, 而且作為使用者設定的值, 永遠不會被 [`max_tokens` 例外](#max_tokens-例外)封頂。
 - 項目記錄的強制欄位勝過全域記錄的強制欄位。
 
 ### 參數優先順序
@@ -470,7 +507,7 @@ Copilot 的 `/compact` 命令發出的摘要請求不帶 ID, 並以該聊天的�
 
 每檔送出什麼:
 
-- 之後每個請求都相應攜帶 `reasoning_effort`; 「關閉」以 `reasoning_effort: "none"` 送出, 在支援該值的模型上關閉思考。
+- 之後每個請求都攜帶該檔位: 在聊天模型上作為 `reasoning_effort`, 在 [Responses 模型](#端點)上放在 `reasoning` 物件裡。「關閉」以檔位 `none` 送出, 在支援該值的模型上關閉思考。
 - 「提供者預設」(初始狀態) 不送出任何東西, 由您的提供者決定。
 
 選單的檔位像任何能力欄位一樣按模型解析 ([優先順序](#能力優先順序)), 來源從高到低:
@@ -529,7 +566,7 @@ temperature 刻意留在 `models.parameters` 中自由設定: 設定選單只能
 | --------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------- |
 | 影像 (附件, 以及從先前回合重播的影像)         | 只送給宣告視覺支援的模型                                               | 文字照常通過, 影像被捨棄, 「LiteLLM」輸出通道記一條說明 |
 | PDF (作為使用者訊息上的檔案區塊送出)          | 不設能力門檻 (`supports_pdf_input` 會解析並顯示, 但目前不門控任何行為) | 接受不了 PDF 的模型帶著其伺服器自己的錯誤訊息失敗       |
-| 音訊 (WAV、MP3; 作為音訊輸入區塊送出)         | 只送給宣告音訊輸入支援的模型                                           | 捨棄並在輸出通道記說明                                  |
+| 音訊 (WAV、MP3; 作為音訊輸入區塊送出)         | 只送給宣告音訊輸入支援的模型, 且從不送給 [Responses 模型](#端點)       | 捨棄並在輸出通道記說明                                  |
 | 可解碼為文字的檔案 (純文字、JSON、原始碼檔案) | 無: 解碼後作為文字送往任何模型                                         | -                                                       |
 
 工具結果轉送文字, 在視覺模型上外加影像。助理歷史中的二進位內容沒有線上形態; 重播時只有其文字存活。
@@ -538,16 +575,16 @@ temperature 刻意留在 `models.parameters` 中自由設定: 設定選單只能
 
 除了純文字, 回覆中 (或關於回覆) 還可能回來四樣東西:
 
-- **思考。**串流推理內容的模型 (thinking 區塊、`reasoning_content` 差量) 會在 Copilot 的思考 UI 中隨到隨顯 - 在提供 thinking-part API 的 VS Code 組建上。在沒有它的組建上, 推理被捨棄並在輸出通道記說明, 只含推理的回覆會以一則要求更新 VS Code 的錯誤失敗; 見[疑難排解](troubleshooting.md#常見問題)。
+- **思考。**串流推理內容的模型 (thinking 區塊、`reasoning_content` 差量、Responses 模型的推理摘要) 會在 Copilot 的思考 UI 中隨到隨顯 - 在提供 thinking-part API 的 VS Code 組建上。在沒有它的組建上, 推理被捨棄並在輸出通道記說明, 只含推理的回覆會以一則要求更新 VS Code 的錯誤失敗; 見[疑難排解](troubleshooting.md#常見問題)。
 - **來源。**LiteLLM 路由回傳引用或搜尋結果的模型 (啟用網頁搜尋的路由) 會在回覆結尾得到一份按 URL 去重的來源清單。
 - **生成媒體。**在聊天中生成媒體的模型把它串流送回回覆: 生成的影像隨到隨呈現, 生成的音訊按每段話一個剪輯到達, 其轉錄文字作為一般文字串流顯示。延伸模組解碼不了、或 VS Code 組建顯示不了的媒體, 捨棄並在輸出通道記說明。
-- **Token 用量。**每個請求都向伺服器索取 token 用量, 回傳的計數 (提示、補全、總數, 以及伺服器回報時的快取與推理 token 明細) 傳給 Copilot 用於其用量顯示。只從回應中取出這些已知的數字計數; 原始用量記錄從不被整體轉送或記錄。伺服器端的支出與預算是另一個功能: [用量](usage.md#用量面板)。
+- **Token 用量。**聊天補全請求向伺服器索取 token 用量; 在 Responses 上, 計數隨最後一個事件到達, 無需選擇加入。回傳的計數 (提示、補全、總數, 以及有回報時的快取與推理 token 明細) 傳給 Copilot 用於其用量顯示。只取出這些計數; 原始用量記錄從不被整體轉送或記錄。伺服器端的支出與預算是另一個功能: [用量](usage.md#用量面板)。
 
 ## 檢查器
 
 本頁的每條規則都可觀察。[儀表板](dashboard.md)的模型清單給每個模型一個「檢查」動作, 開啟一個帶兩個來源區段的面板:
 
-- **參數** ([有效參數](dashboard.md#有效參數)): 將要送出的每個參數、解析出的值, 以及設定它的來源 - 哪筆記錄、哪個比對鍵 - 被遮蔽的值顯示在勝出者下方, 外加請求將攜帶的 `max_tokens` 及其原因。
+- **參數** ([有效參數](dashboard.md#有效參數)): 將要送出的每個參數、解析出的值, 以及設定它的來源 - 哪筆記錄、哪個比對鍵 - 被遮蔽的值顯示在勝出者下方, 外加請求將以其端點的名字 (`max_tokens` 或 `max_output_tokens`) 攜帶的輸出上限及其原因。
 - **能力** ([有效能力](dashboard.md#有效能力)): 每個能力欄位及其解析值與來源 - 項目或全域記錄鍵、`_openrouter_model` 衍生、伺服器的回報、`_fallback` 補缺、目錄比對, 或內建預設值 - 同樣在下方顯示被遮蔽的值。
 
 檢查器還會呈現本頁點名的診斷: 無效的比對鍵、無效值、未知的目錄 ID, 以及作用在不可強制鍵上的 `_force` - 外加針對延伸模組不認識的能力欄位的建議性說明, 它只在有真實的 `/model/info` 證據時顯示, 並且從不阻止該值生效 ([能力欄位](#能力欄位))。當比對器做出出人意料的事時, 從這裡開始 - 答案離您只有一次「檢查」點擊的距離。

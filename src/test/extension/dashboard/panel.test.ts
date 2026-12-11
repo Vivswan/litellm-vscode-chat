@@ -1641,6 +1641,49 @@ suite("extension/dashboard/panel", () => {
 				"pure reads produce no outcome notices"
 			);
 		});
+
+		// The snapshot's stamp is the endpoint the provider last served; a capability edit moves the inspector's owned
+		// set before the next serve, so the live capability must win over the stamp.
+		const endpointPairs = [
+			["responses", "chat"],
+			["chat", "responses"],
+		] as const;
+		for (const [live, stamped] of endpointPairs) {
+			test(`the live endpoint capability ${live} picks the owned set over a snapshot stamped ${stamped}`, async () => {
+				const harness = makeHarness();
+				const model = makeModelInfo({ id: "m1", name: "m1" });
+				harness.snapshots = [
+					{ status: makeServerStatus(), models: [{ ...model, litellm: { ...model.litellm, endpoint: stamped } }] },
+				];
+				harness.settingsValues["models.capabilities"] = { m1: { endpoint: live } };
+				harness.settingsValues["models.parameters"] = { m1: { store: false, stream_options: { include_usage: true } } };
+				harness.controller.open();
+				const fake = harness.panels[0];
+				assert.ok(fake);
+
+				fake.receiveMessage(
+					request("readModelParameters", { scopeKey: modelScopeKey("srv1"), rawId: "m1" }, "params-endpoint")
+				);
+				await settle();
+
+				const [answer] = fake.posted.filter((message) => isResponse(message, "readModelParameters")) as Extract<
+					ExtensionToWebviewMessage,
+					{ kind: "response"; method: "readModelParameters" }
+				>[];
+				const projection = answer?.payload.projection;
+				assert.ok(projection !== undefined, "the model resolves");
+				assert.strictEqual(projection.endpoint, live);
+				const dispositions = Object.fromEntries(
+					projection.rows.map((row) => [row.name, row.sent ? "sent" : row.skipReason])
+				);
+				assert.deepStrictEqual(
+					dispositions,
+					live === "responses"
+						? { store: "provider-owned", stream_options: "sent" }
+						: { store: "sent", stream_options: "provider-owned" }
+				);
+			});
+		}
 	});
 
 	suite("entryParametersResolver", () => {

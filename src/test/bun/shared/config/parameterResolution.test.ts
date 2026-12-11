@@ -9,7 +9,7 @@ import * as assert from "node:assert";
 import type { ModelParametersRecord, ParameterConfigLayer } from "../../../../shared/config/parameterResolution";
 import {
 	DEFAULT_MAX_TOKENS_CAP,
-	parameterSkipReason,
+	passThroughParameters,
 	projectEffectiveParameters,
 	resolveMaxTokens,
 	resolveModelParameters,
@@ -27,15 +27,6 @@ const WORKED_EXAMPLE: ModelParametersRecord = {
 function paramsFor(rawModelId: string, globalParameters: ModelParametersRecord): Record<string, unknown> {
 	return resolveModelParameters({ rawModelId, globalParameters }).params;
 }
-
-describe("shared/config parameterResolution parameterSkipReason", () => {
-	test("classifies underscore keys, provider-owned keys, and pass-through keys", () => {
-		assert.strictEqual(parameterSkipReason("_replaceDefaults"), "underscore");
-		assert.strictEqual(parameterSkipReason("_"), "underscore");
-		assert.strictEqual(parameterSkipReason("model"), "provider-owned");
-		assert.strictEqual(parameterSkipReason("temperature"), undefined);
-	});
-});
 
 describe("shared/config parameterResolution: the canonical worked example", () => {
 	test("gpt-5.6 inherits what reaches it: the barrier's temperature, never the catch-all's top_p", () => {
@@ -270,7 +261,8 @@ describe("shared/config parameterResolution resolveModelParameters", () => {
 		assert.deepStrictEqual(resolved.params, { temperature: 0.5 });
 		assert.ok(!Object.hasOwn(resolved.params, "__proto__"), "underscore keys never become fields");
 		assert.strictEqual(({} as Record<string, unknown>).polluted, undefined, "no prototype pollution");
-		assert.strictEqual(parameterSkipReason("__proto__"), "underscore", "and the wire would drop it anyway");
+		const body = passThroughParameters({}, "chat", JSON.parse('{"__proto__": {"polluted": true}}'));
+		assert.deepStrictEqual(body, {}, "and the wire drops it as an underscore key, prototype untouched");
 	});
 });
 
@@ -379,6 +371,7 @@ describe("shared/config parameterResolution projectEffectiveParameters", () => {
 				"*": { top_p: 0.9, _inheritable: true },
 				"gpt-5*": { temperature: 0.3, _reserved: 1, stream: false },
 			},
+			endpoint: "chat",
 			maxOutputTokens: 32000,
 			defaultMaxTokens: 32000,
 		});
@@ -396,6 +389,7 @@ describe("shared/config parameterResolution projectEffectiveParameters", () => {
 		const numeric = projectEffectiveParameters({
 			rawModelId: "m1",
 			globalParameters: { m1: { max_tokens: 1234 } },
+			endpoint: "chat",
 			maxOutputTokens: 32000,
 			defaultMaxTokens: 4096,
 		});
@@ -409,6 +403,7 @@ describe("shared/config parameterResolution projectEffectiveParameters", () => {
 		const junk = projectEffectiveParameters({
 			rawModelId: "m1",
 			globalParameters: { m1: { max_tokens: "lots" } },
+			endpoint: "chat",
 			maxOutputTokens: 32000,
 			defaultMaxTokens: 4096,
 		});
@@ -421,6 +416,7 @@ describe("shared/config parameterResolution projectEffectiveParameters", () => {
 		const projection = projectEffectiveParameters({
 			rawModelId: "m1",
 			globalParameters: { m1: { max_tokens: 9000, _force: true } },
+			endpoint: "chat",
 			maxOutputTokens: 32000,
 			defaultMaxTokens: 32000,
 		});

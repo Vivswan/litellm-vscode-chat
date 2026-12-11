@@ -3,7 +3,8 @@ import { isSafeMimeType } from "../../../shared/conversion/mime";
 /** Corrupt media must surface as a logged skip, never as garbage bytes. */
 export function decodeBase64Strict(data: string): Uint8Array | undefined {
 	const compact = data.replace(/[ \t\r\n]/g, "");
-	if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(compact)) {
+	// A repeated group saves backtrack state per iteration in V8, and a 6-million-character image overflowed its stack.
+	if (compact.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(compact)) {
 		return undefined;
 	}
 	const bytes = Buffer.from(compact, "base64");

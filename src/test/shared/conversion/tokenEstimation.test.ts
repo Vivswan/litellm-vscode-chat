@@ -1,11 +1,14 @@
 import * as assert from "node:assert";
 import * as vscode from "vscode";
 import { dataPartWireForm } from "../../../shared/conversion/dataPartForm";
+import { convertMessages } from "../../../shared/conversion/messages";
 import { applyPromptCacheBreakpoints } from "../../../shared/conversion/promptCache";
+import { convertResponsesInput } from "../../../shared/conversion/responsesInput";
 import { CHARS_PER_TOKEN } from "../../../shared/conversion/textTokens";
 import {
 	AUDIO_TOKEN_ESTIMATE,
 	estimateMessagesTokens,
+	estimateResponsesInputTokens,
 	estimateToolTokens,
 	estimateWireMessagesTokens,
 	IMAGE_TOKEN_ESTIMATE,
@@ -409,5 +412,39 @@ suite("shared/conversion/tokenEstimation", () => {
 		assert.strictEqual(estimateToolTokens([]), 0);
 		const tools = [{ type: "function" as const, function: { name: "toolA", description: "does a thing" } }];
 		assert.strictEqual(estimateToolTokens(tools), textTokens(JSON.stringify(tools)));
+	});
+
+	test("the Responses input prices equal to the chat wire for a text-only history, and a user image adds the shared constant on both", () => {
+		// Both paths price the array they send; a divergence here means one endpoint's budget trims differently from
+		// the other's for the same conversation. The encrypted stamp prices zero on both: the chat fold ignores it,
+		// and the Responses item carries ciphertext the estimate cannot see.
+		const history = [
+			message(3 as vscode.LanguageModelChatMessageRole, [new vscode.LanguageModelTextPart("policy")]),
+			userMessage(new vscode.LanguageModelTextPart("hello world")),
+			assistantMessage(
+				{
+					value: "looking",
+					id: "think_1",
+					metadata: { type: "reasoning", id: "rs_1", encrypted_content: "c".repeat(400) },
+				},
+				new vscode.LanguageModelTextPart("Calling."),
+				new vscode.LanguageModelToolCallPart("call_1", "toolA", { foo: 1 })
+			),
+			userMessage(new vscode.LanguageModelToolResultPart("call_1", [new vscode.LanguageModelTextPart("result")])),
+			assistantMessage(new vscode.LanguageModelTextPart("done")),
+		];
+		const chat = estimateWireMessagesTokens(convertMessages(history, textOnly));
+		assert.ok(chat > 0);
+		assert.strictEqual(estimateResponsesInputTokens(convertResponsesInput(history, textOnly)), chat);
+
+		const withImage = [
+			userMessage(
+				new vscode.LanguageModelTextPart("describe"),
+				new vscode.LanguageModelDataPart(new Uint8Array(4), "image/png")
+			),
+		];
+		const expected = textTokens("describe") + IMAGE_TOKEN_ESTIMATE;
+		assert.strictEqual(estimateWireMessagesTokens(convertMessages(withImage, visionOnly)), expected);
+		assert.strictEqual(estimateResponsesInputTokens(convertResponsesInput(withImage, visionOnly)), expected);
 	});
 });

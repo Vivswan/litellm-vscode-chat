@@ -1,6 +1,8 @@
 import * as l10n from "@vscode/l10n";
 import type { LanguageModelChatRequestMessage, ProvideLanguageModelChatResponseOptions } from "vscode";
 import * as vscode from "vscode";
+import type { Endpoint } from "../../shared/config/endpoints";
+import { resolveMaxTokens } from "../../shared/config/parameterResolution";
 import { ModelResolutionTable } from "../../shared/config/resolutionTable";
 import { SESSION_ID_HEADER_NAME } from "../../shared/config/sessionId";
 import { SessionMemory } from "../../shared/config/sessionMemory";
@@ -12,22 +14,16 @@ import {
 	getRequestTimeout,
 	isPromptCachingEnabled,
 } from "../../shared/config/settings";
-import { convertMessages } from "../../shared/conversion/messages";
-import { applyPromptCacheBreakpoints } from "../../shared/conversion/promptCache";
-import { estimateToolTokens, estimateWireMessagesTokens } from "../../shared/conversion/tokenEstimation";
-import { convertTools } from "../../shared/conversion/tools";
 import type { Logger } from "../../shared/logger";
 import { chatErrorMessage, englishChatErrorMessage, localizedError } from "../../shared/mirroredError";
 import type { NonChatMode } from "../../shared/serverEntry";
 import type { ServerWithKey } from "../../shared/servers";
 import type { HeaderValue } from "../../shared/util/headers";
-import { isRecord } from "../../shared/util/json";
 import { validateRequest } from "../../shared/validation";
 import type { ExpectedDiscoveryFailures, FetchModelsResult } from "../catalog/discovery";
 import { fetchModels } from "../catalog/discovery";
 import type { GroupServer, ParsedModelMetadata } from "../catalog/groupModels";
 import { groupClientId } from "../catalog/groupModels";
-import { requestParamsFromModelConfiguration } from "../catalog/modelConfiguration";
 import {
 	type OAuthConfig,
 	type OAuthErrorSurface,
@@ -38,15 +34,22 @@ import {
 import type { AuthOverlayScope } from "./authOverlay";
 import { applyAuthOverlay, hasHeader } from "./authOverlay";
 import { isHostCancellation } from "./cancellation";
-import { StreamProcessor } from "./chat/processor";
-import { buildRequestBody, resolveMaxTokens } from "./chat/request";
-import { CHAT_COMPLETIONS_PATH, chatCompletionsUrl, ServerClientCache } from "./clients";
+import { chatTransport } from "./chat/transport";
+import { ServerClientCache } from "./clients";
+import type { EndpointTransport } from "./endpointTransport";
 import { mapSdkError } from "./errorMapping";
 import type { TransportFetch } from "./nodeHttpFetch";
 import { nodeHttpFetch } from "./nodeHttpFetch";
+import { responsesTransport } from "./responses/transport";
 import { chatSessionId } from "./sessionId";
 import type { ToolCallIdSource } from "./streaming/partEmitter";
 import { bodylessResponseError, timeoutRequestError } from "./transportErrors";
+
+/** One transport per endpoint word; send() picks by the model's resolved capability (ParsedModelMetadata.endpoint). */
+const ENDPOINT_TRANSPORTS: Readonly<Record<Endpoint, EndpointTransport>> = {
+	chat: chatTransport,
+	responses: responsesTransport,
+};
 
 export interface ChatRequestContext {
 	/** The provider's one parse of the model object; nothing here re-narrows the host round trip. */
@@ -215,19 +218,13 @@ export class ChatClient {
 	async send(ctx: ChatRequestContext): Promise<void> {
 		const { metadata, server, messages, options, progress, token } = ctx;
 		const serverId = groupClientId(server);
+		const transport = ENDPOINT_TRANSPORTS[metadata.endpoint];
 
 		const promptCachingEnabled = isPromptCachingEnabled();
 		const customHeaders = this.customHeadersFor(server.label, server.baseUrl);
 		const apiVersion = this.apiVersionFor(server.label, server.baseUrl);
 		const requestTimeout = getRequestTimeout(this.log);
 		validateRequest(messages);
-		const wireGates = {
-			imageInput: metadata.imageInput,
-			audioInput: metadata.supportsAudioInput,
-			replayReasoningContent: metadata.replayReasoningContent,
-		};
-		const converted = convertMessages(messages, { log: this.log, ...wireGates });
-		const toolConfig = convertTools(options, getAdditionalToolSchemaKeywords(this.log));
 
 		const maxTools = getMaxToolsPerRequest(this.log);
 		if (options.tools && options.tools.length > maxTools) {
@@ -241,37 +238,6 @@ export class ChatClient {
 				englishChatErrorMessage(
 					"Too many chat tools are enabled for this request. Disable some in the chat Tools picker, or turn off unused extensions or MCP servers, and try again.",
 					`${options.tools.length} tools requested; the limit is ${maxTools} (request not sent)`
-				)
-			);
-		}
-
-		const { messages: openaiMessages, tools: cachedTools } =
-			promptCachingEnabled && metadata.supportsPromptCaching
-				? applyPromptCacheBreakpoints({ messages: converted, tools: toolConfig?.tools })
-				: { messages: converted, tools: toolConfig?.tools };
-
-		// Price the very message array the request sends, never a second conversion of the same input; cache_control
-		// markers are token-neutral. Tools price unmarked: a marker would be JSON.stringified as content.
-		const inputTokenCount = estimateWireMessagesTokens(openaiMessages);
-		const toolTokenCount = estimateToolTokens(toolConfig?.tools);
-		const tokenLimit = Math.max(1, metadata.maxInputTokens);
-		if (inputTokenCount + toolTokenCount > tokenLimit) {
-			// The numbers must survive in the detail: docs/troubleshooting.md teaches comparing the limit against the
-			// model's real one (the models.capabilities fix).
-			throw localizedError(
-				chatErrorMessage(
-					l10n.t(
-						"This conversation looks too long for the model - trim messages or attachments, or raise the model's input limit in settings if it is wrong."
-					),
-					l10n.t(
-						"token limit exceeded before send: local estimate {0} tokens (messages + tools), input limit {1}",
-						inputTokenCount + toolTokenCount,
-						tokenLimit
-					)
-				),
-				englishChatErrorMessage(
-					"This conversation looks too long for the model - trim messages or attachments, or raise the model's input limit in settings if it is wrong.",
-					`token limit exceeded before send: local estimate ${inputTokenCount + toolTokenCount} tokens (messages + tools), input limit ${tokenLimit}`
 				)
 			);
 		}
@@ -296,16 +262,40 @@ export class ChatClient {
 			defaultMaxTokens: metadata.defaultMaxTokens,
 		});
 
-		const requestBody = buildRequestBody({
-			rawModelId: metadata.rawModelId,
-			openaiMessages,
-			maxTokens,
+		const prepared = transport.prepare({
+			messages,
+			options,
+			metadata,
+			log: this.log,
+			promptCachingEnabled,
+			additionalSchemaKeywords: getAdditionalToolSchemaKeywords(this.log),
 			modelParams,
 			forcedParams,
-			toolConfig: toolConfig && { tools: cachedTools ?? toolConfig.tools, tool_choice: toolConfig.tool_choice },
-			modelConfiguration: requestParamsFromModelConfiguration(options.modelConfiguration),
-			modelOptions: options.modelOptions as Record<string, unknown> | undefined,
+			maxTokens,
 		});
+
+		const { inputTokenCount, toolTokenCount } = prepared;
+		const tokenLimit = Math.max(1, metadata.maxInputTokens);
+		if (inputTokenCount + toolTokenCount > tokenLimit) {
+			// The numbers must survive in the detail: docs/troubleshooting.md teaches comparing the limit against the
+			// model's real one (the models.capabilities fix).
+			throw localizedError(
+				chatErrorMessage(
+					l10n.t(
+						"This conversation looks too long for the model - trim messages or attachments, or raise the model's input limit in settings if it is wrong."
+					),
+					l10n.t(
+						"token limit exceeded before send: local estimate {0} tokens (messages + tools), input limit {1}",
+						inputTokenCount + toolTokenCount,
+						tokenLimit
+					)
+				),
+				englishChatErrorMessage(
+					"This conversation looks too long for the model - trim messages or attachments, or raise the model's input limit in settings if it is wrong.",
+					`token limit exceeded before send: local estimate ${inputTokenCount + toolTokenCount} tokens (messages + tools), input limit ${tokenLimit}`
+				)
+			);
+		}
 
 		const client = this.clients.get({
 			serverId,
@@ -317,7 +307,7 @@ export class ChatClient {
 		});
 
 		this.log("Sending chat request", {
-			url: chatCompletionsUrl(server.baseUrl, apiVersion),
+			url: transport.requestUrl(server.baseUrl, apiVersion),
 			modelId: metadata.rawModelId,
 			messageCount: messages.length,
 		});
@@ -354,8 +344,8 @@ export class ChatClient {
 				headers[SESSION_ID_HEADER_NAME] = sessionId;
 			}
 			const response = await client
-				.post(CHAT_COMPLETIONS_PATH, {
-					body: requestBody,
+				.post(transport.path, {
+					body: prepared.body,
 					signal: requestSignal,
 					timeout: requestTimeout,
 					...(Object.keys(headers).length > 0 ? { headers } : {}),
@@ -366,14 +356,7 @@ export class ChatClient {
 				throw bodylessResponseError("chat", response.status, server.baseUrl);
 			}
 
-			// The user-set audio.format parameter (when a modality-audio request declares one) is the only statement of
-			// the clip encoding.
-			const audio = requestBody.audio;
-			const requestAudioFormat = isRecord(audio) && typeof audio.format === "string" ? audio.format : undefined;
-			const streamProcessor = new StreamProcessor(this.toolCallIds, this.log, progress, undefined, undefined, {
-				audioFormat: requestAudioFormat,
-				hostToolName: (wireName) => toolConfig?.hostNames.get(wireName) ?? wireName,
-			});
+			const decoder = transport.createDecoder(this.toolCallIds, this.log, progress, prepared.decoderFacts);
 			// Every 200 arrives with a body stream, so a server that sent nothing shows only as a stream that ends
 			// without a byte; that is the same "nothing came back" as a null body and gets the same error.
 			let bodyBytes = 0;
@@ -385,7 +368,7 @@ export class ChatClient {
 					},
 				})
 			);
-			await streamProcessor.processStreamingResponse(counted, token);
+			await decoder.processStreamingResponse(counted, token);
 			if (bodyBytes === 0) {
 				throw bodylessResponseError("chat", response.status, server.baseUrl);
 			}

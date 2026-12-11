@@ -1,3 +1,4 @@
+import type { FunctionTool, ToolChoiceFunction, ToolChoiceOptions } from "openai/resources/responses/responses";
 import * as vscode from "vscode";
 import { isRecord, isUnsafeRecordKey } from "../util/json";
 import type { OpenAIFunctionToolDef } from "./wire";
@@ -250,4 +251,34 @@ export function convertTools(
 	}
 
 	return { tools: toolDefs, tool_choice, hostNames };
+}
+
+/** The Responses request's unit, flattened from the chat shape; the host-name map stays on the ConvertedTools. */
+export interface ResponsesToolConfig {
+	tools: FunctionTool[];
+	tool_choice: ToolChoiceOptions | ToolChoiceFunction;
+}
+
+/**
+ * Built from convertTools' output so schema sanitization and host-name mapping live in one place.
+ *
+ * @param converted The sanitized definitions and choice the chat endpoint would send.
+ */
+export function toResponsesTools(converted: ConvertedTools): ResponsesToolConfig {
+	const tools = converted.tools.map(
+		({ function: fn }): FunctionTool => ({
+			type: "function",
+			name: fn.name,
+			description: fn.description ?? null,
+			parameters: fn.parameters ?? null,
+			// The sanitized schema is flattened as is; strict mode would want every property required and
+			// additionalProperties false.
+			strict: false,
+		})
+	);
+	const tool_choice: ToolChoiceOptions | ToolChoiceFunction =
+		typeof converted.tool_choice === "string"
+			? converted.tool_choice
+			: { type: "function", name: converted.tool_choice.function.name };
+	return { tools, tool_choice };
 }

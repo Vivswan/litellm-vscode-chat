@@ -8,7 +8,7 @@ import type { TransportFetch } from "../../../provider/transport/nodeHttpFetch";
 import { convertMessages } from "../../../shared/conversion/messages";
 import { normalizeBaseUrl } from "../../../shared/util/baseUrl";
 import { fixedHeaderValue } from "../../../shared/util/headers";
-import { expectDefined, makeLogger, makeModelInfo } from "../../pureHelpers";
+import { assertContains, expectDefined, makeLogger, makeModelInfo } from "../../pureHelpers";
 import { userMessage, withConfig } from "../../testUtils";
 import { compactedOpening, compactionSummary } from "../../util/copilotCompaction";
 
@@ -239,6 +239,46 @@ suite("provider/transport/chatClient", () => {
 			"gpt-4:cheapest",
 			"the route reads the mint-stamped raw ID"
 		);
+	});
+
+	test("a model whose endpoint capability names responses posts the Responses body to /responses, decodes the Responses stream, and logs the url it posted to", async () => {
+		let requestUrl = "";
+		let wireBody: Record<string, unknown> = {};
+		const { logger, lines } = makeLogger();
+		const client = new ChatClient({
+			userAgent: TEST_AGENT,
+			logger,
+			fetch: async (url, init) => {
+				requestUrl = String(url);
+				wireBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+				const stream = controllableStream();
+				stream.push(`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "hi" })}\n\n`);
+				stream.close();
+				return sseResponse(stream.stream);
+			},
+		});
+		const responsesModel = {
+			...model,
+			litellm: { ...model.litellm, endpoint: "responses" },
+		} satisfies LiteLLMModelInfo;
+		const parts: vscode.LanguageModelResponsePart[] = [];
+		const progress = { report: (part: vscode.LanguageModelResponsePart) => parts.push(part) };
+
+		await client.send(request({ model: responsesModel, progress }));
+
+		assert.ok(requestUrl.endsWith("/v1/responses"), `the request must reach the Responses path, got ${requestUrl}`);
+		assert.deepStrictEqual(wireBody.input, [{ role: "user", content: "hi" }]);
+		assert.strictEqual(wireBody.max_output_tokens, 4096, "the resolved cap goes out under the Responses name");
+		assert.strictEqual(wireBody.store, false);
+		assert.deepStrictEqual(wireBody.include, ["reasoning.encrypted_content"]);
+		assert.ok(!("messages" in wireBody), "the chat message array never reaches the Responses wire");
+		assert.ok(!("max_tokens" in wireBody), "the chat cap name never reaches the Responses wire");
+		// A Responses event carries no choices, so the chat decoder would have emitted nothing for it.
+		const texts = parts.flatMap((part) => (part instanceof vscode.LanguageModelTextPart ? [part.value] : []));
+		assert.deepStrictEqual(texts, ["hi"], "the Responses decoder read the Responses stream");
+		const sending = lines.find((line) => line.startsWith("Sending chat request"));
+		assert.ok(sending !== undefined, "the request logs its url");
+		assertContains(sending, `"url": "${requestUrl}"`, "the logged url is the url the request was posted to");
 	});
 
 	test("the request's audio.format reaches the emitted audio DataPart as its mime", async () => {

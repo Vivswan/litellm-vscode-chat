@@ -39,6 +39,7 @@ import type {
 	ShadowedCapabilityValue,
 } from "../../shared/config/capabilityResolution";
 import { CONSUMED_CAPABILITY_FIELDS, capabilityField, isUserSetLevel } from "../../shared/config/capabilityResolution";
+import { DEFAULT_ENDPOINT, type Endpoint, endpointOrDefault } from "../../shared/config/endpoints";
 import type {
 	EffectiveParameterRow,
 	ParameterDiagnostic,
@@ -88,7 +89,7 @@ const SECTION_ID: Record<InspectorSection, string> = {
 function skipReasonText(reason: "underscore" | "provider-owned"): string {
 	return reason === "underscore"
 		? l10n.t("Keys starting with _ are directives - instructions to the extension, never sent.")
-		: l10n.t("A provider-owned request field: the extension owns it and never sends an override.");
+		: l10n.t("A request field the extension owns on this model's endpoint: it never sends an override.");
 }
 
 /**
@@ -103,7 +104,7 @@ function parameterDiagnosticText(diagnostic: ParameterDiagnostic): string {
 	switch (diagnostic.kind) {
 		case "unforceable-key":
 			return l10n.t(
-				'"{0}" cannot be forced and its mark is skipped: provider-owned fields and _ keys stay extension-owned ({1})',
+				'"{0}" cannot be forced and its mark is skipped: fields the extension owns on any endpoint and _ keys stay extension-owned ({1})',
 				diagnostic.key,
 				where
 			);
@@ -132,8 +133,17 @@ function parameterDiagnosticText(diagnostic: ParameterDiagnostic): string {
 	}
 }
 
-/** The request fields the extension itself owns; rendered as code, never prose. */
-const ALWAYS_SENT_FIELDS = ["model", "messages", "stream", "stream_options", "max_tokens"] as const;
+/** The wire name of the output cap the derivation line decides: a configured max_tokens goes out under it. */
+const OUTPUT_CAP_FIELD: Readonly<Record<Endpoint, string>> = {
+	chat: "max_tokens",
+	responses: "max_output_tokens",
+};
+
+/** The request fields the extension itself writes, per endpoint; rendered as code, never prose. */
+const ALWAYS_SENT_FIELDS: Readonly<Record<Endpoint, readonly string[]>> = {
+	chat: ["model", "messages", "stream", "stream_options", OUTPUT_CAP_FIELD.chat],
+	responses: ["model", "input", "stream", OUTPUT_CAP_FIELD.responses, "store", "include"],
+};
 
 function maxTokensParts(maxTokens: ProjectedMaxTokens): {
 	value: number;
@@ -758,6 +768,11 @@ export function ModelInspector({
 		projection.maxTokens.source !== "forced";
 	const sentCount = projection === undefined ? 0 : projection.rows.filter((row) => row.sent).length;
 	const maxTokens = projection === undefined ? undefined : maxTokensParts(projection.maxTokens);
+	// The endpoint the whole section renders under: the projection's once it lands (its rows were classified under
+	// it), before that the capability answer's, and before either the chat set.
+	const capabilityEndpoint =
+		caps === undefined ? DEFAULT_ENDPOINT : endpointOrDefault(capabilityField(caps.fields, "endpoint")?.value);
+	const endpoint = projection?.endpoint ?? capabilityEndpoint;
 
 	// The capability section partition over the resolved bag (open extras in code-unit order - wire identifiers).
 	// Object.keys reads own properties only, and per-name reads go through capabilityField: a field named "toString"
@@ -876,7 +891,7 @@ export function ModelInspector({
 					) : null}
 					{maxTokens !== undefined ? (
 						<p className="max-tokens">
-							<code className="max-tokens-name">max_tokens</code>{" "}
+							<code className="max-tokens-name">{OUTPUT_CAP_FIELD[endpoint]}</code>{" "}
 							{/* Formatted like every other token count on the panel: the same number in two
 							    renderings on one screen reads as two numbers. */}
 							<span className="max-tokens-value">{formatTokens(maxTokens.value)}</span>{" "}
@@ -894,7 +909,7 @@ export function ModelInspector({
 							<dd>
 								{/* Separated by real whitespace, not by the margin alone: without it a screen reader
 								    reads one run-together token. */}
-								{ALWAYS_SENT_FIELDS.map((field, index) => (
+								{ALWAYS_SENT_FIELDS[endpoint].map((field, index) => (
 									<Fragment key={field}>
 										{index > 0 ? " " : null}
 										<code>{field}</code>
@@ -928,7 +943,11 @@ export function ModelInspector({
 								{/* The label names the command that owns the pick, which is the only pointer to where
 								    the value actually lives. */}
 								<dt>{l10n.t("Configure Model pick")}</dt>
-								<dd className="hint">{l10n.t("Overrides reasoning_effort here.")}</dd>
+								<dd className="hint">
+									{endpoint === "responses"
+										? l10n.t("Overrides reasoning here, sent as reasoning.effort.")
+										: l10n.t("Overrides reasoning_effort here.")}
+								</dd>
 							</div>
 						) : null}
 					</dl>

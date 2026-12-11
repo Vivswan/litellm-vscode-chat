@@ -362,11 +362,47 @@ suite("provider/streaming end-of-stream policy", () => {
 				assert.match(String(error), /output limit in the middle of a tool call/);
 				assert.strictEqual(
 					(error as { englishMessage?: string }).englishMessage,
-					"Tool call flush failed at end of stream: output limit cut 1 tool call(s) mid-arguments"
+					"Tool call flush failed at end of stream: output limit cut 1 tool call(s) mid-arguments (output limit 1, server cut 0, invalid JSON 0)"
 				);
 				return true;
 			}
 		);
+	});
+
+	test("a content filter that cuts a tool call mid-arguments names the server's cut, not invalid JSON", async () => {
+		const { parts, progress } = collector();
+		const stream = new StreamProcessor(idSource(), () => {}, progress);
+		const body = sseStream([
+			'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"t","arguments":"{\\"a\\":"}}]}}]}\n',
+			'data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]}\n',
+			"data: [DONE]\n",
+		]);
+
+		await assert.rejects(
+			() => stream.processStreamingResponse(body, token()),
+			(error: unknown) => {
+				assert.ok(error instanceof Error, `expected an Error, got ${String(error)}`);
+				assert.match(error.message, /^The server stopped this response in the middle of a tool call/);
+				assert.strictEqual(
+					(error as { englishMessage?: string }).englishMessage,
+					"Tool call flush failed at end of stream: the server cut 1 tool call(s) mid-arguments (output limit 0, server cut 1, invalid JSON 0)"
+				);
+				return true;
+			}
+		);
+		assert.strictEqual(toolCallsOf(parts).length, 0, "nothing may emit for the cut-off call");
+	});
+
+	test("a finish_reason naming an Object.prototype member is no cut: the broken-call error, not an undefined rejection", async () => {
+		const { progress } = collector();
+		const stream = new StreamProcessor(idSource(), () => {}, progress);
+		const body = sseStream([
+			'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"t","arguments":"{\\"a\\":"}}]}}]}\n',
+			'data: {"choices":[{"delta":{},"finish_reason":"constructor"}]}\n',
+			"data: [DONE]\n",
+		]);
+
+		await assert.rejects(() => stream.processStreamingResponse(body, token()), /The model sent a broken tool call/);
 	});
 
 	test("cancellation downgrades unparseable leftovers to logged drops", async () => {
@@ -661,7 +697,7 @@ suite("provider/streaming reasoning-only empty responses", () => {
 				// The English mirror deliberately diverges from the localized display: it is the distinctive count-only
 				// line the output channel and issue-report buffer record.
 				(e as Error & { englishMessage?: string }).englishMessage ===
-					"Tool call flush failed at end of stream: 1 tool call(s) with invalid JSON arguments"
+					"Tool call flush failed at end of stream: 1 tool call(s) with invalid JSON arguments (output limit 0, server cut 0, invalid JSON 1)"
 		);
 		assert.strictEqual(parts.length, 0);
 	});

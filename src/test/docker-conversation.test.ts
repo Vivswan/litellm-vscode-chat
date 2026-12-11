@@ -4,13 +4,22 @@ import { STACK_DEFAULTS } from "./envFile";
 import { COMMAND_SIGIL } from "./fakeStack/commands";
 import { PLAYBACK_MODEL } from "./fakeStack/models";
 import { logFuzzSeed, resolveDockerFuzzSeed } from "./fuzzSeed";
-import { assertIdsUnserved, restoreServersSettingAfterRun, uniqueName, writeServerEntry } from "./groupApiHelpers";
+import {
+	assertIdsUnserved,
+	restoreServersSettingAfterRun,
+	type ServerSettingEntry,
+	uniqueName,
+	writeServerEntry,
+} from "./groupApiHelpers";
 import {
 	catalogOff,
 	collectStream,
 	ensureActivated,
 	extractText,
 	extractToolCalls,
+	modelRoutedTo,
+	requestUrlsAfter,
+	sessionLogLines,
 	waitForHostModels,
 } from "./hostApiHelpers";
 import { expectDefined } from "./pureHelpers";
@@ -111,7 +120,23 @@ suite("Docker LiteLLM multi-turn conversations", () => {
 	}
 	restoreServersSettingAfterRun();
 
+	const label = uniqueName("Docker conversations");
 	let model: vscode.LanguageModelChat;
+
+	async function selectPlaybackModel(): Promise<vscode.LanguageModelChat> {
+		const models = await waitForHostModels(
+			60000,
+			(candidates) => candidates.some((m) => m.id === PLAYBACK_MODEL.alias),
+			`host to expose ${PLAYBACK_MODEL.alias}`
+		);
+		return expectDefined(models.find((m) => m.id === PLAYBACK_MODEL.alias));
+	}
+
+	/** Write the entry under the suite's label (replacing the previous one) and re-resolve the host's playback model. */
+	async function serveEntry(entry: Omit<ServerSettingEntry, "label" | "baseUrl" | "auth">): Promise<void> {
+		await writeServerEntry({ label, baseUrl: BASE_URL, auth: { apiKey: API_KEY }, ...entry }, 60000);
+		model = await selectPlaybackModel();
+	}
 
 	suiteSetup(async function () {
 		this.timeout(90000);
@@ -120,16 +145,7 @@ suite("Docker LiteLLM multi-turn conversations", () => {
 		// The stack's ids are fixed, so a pre-existing copy of the playback model would be indistinguishable from this
 		// entry's; fail fast.
 		await assertIdsUnserved([PLAYBACK_MODEL.alias]);
-		await writeServerEntry(
-			{ label: uniqueName("Docker conversations"), baseUrl: BASE_URL, auth: { apiKey: API_KEY } },
-			60000
-		);
-		const models = await waitForHostModels(
-			60000,
-			(candidates) => candidates.some((m) => m.id === PLAYBACK_MODEL.alias),
-			`host to expose ${PLAYBACK_MODEL.alias}`
-		);
-		model = expectDefined(models.find((m) => m.id === PLAYBACK_MODEL.alias));
+		await serveEntry({});
 	});
 
 	async function sendTurns(
@@ -140,8 +156,7 @@ suite("Docker LiteLLM multi-turn conversations", () => {
 		return collectStream(response);
 	}
 
-	test(`runs ${ITERATIONS} generated conversations (seed ${SEED})`, async function () {
-		this.timeout(Math.max(120000, ITERATIONS * 20000));
+	async function runGeneratedConversations(): Promise<void> {
 		// scripts/ci/nightly-fuzz-leg.ts parses this line (parseLastFuzzSeedLine) for the replay command.
 		logFuzzSeed(SEED, ITERATIONS, "conversation");
 		const random = mulberry32(SEED ^ 0x2545f491);
@@ -173,10 +188,9 @@ suite("Docker LiteLLM multi-turn conversations", () => {
 				history.push(vscode.LanguageModelChatMessage.Assistant(assistantText));
 			}
 		}
-	});
+	}
 
-	test("the two-turn tool flow pairs the call and its result across turns", async function () {
-		this.timeout(60000);
+	async function runToolFlow(): Promise<void> {
 		const random = mulberry32(SEED ^ 0x9e3779b9);
 		const location = expectDefined(ECHO_WORDS[Math.floor(random() * ECHO_WORDS.length)]);
 		const command = `${COMMAND_SIGIL}tool:get_weather {"location":"${location}"}`;
@@ -202,5 +216,47 @@ suite("Docker LiteLLM multi-turn conversations", () => {
 			{ tools: [TOOL] }
 		);
 		assert.strictEqual(extractText(summaryTurn), `tool get_weather returned: ${result}`);
+	}
+
+	/** The pass's tests, closed by the route check: the proxy forwards a chat body either way, so only the log tells. */
+	function conversationTests(expectedPath: string): void {
+		let logLinesBefore = 0;
+
+		suiteSetup(async () => {
+			logLinesBefore = (await sessionLogLines()).length;
+		});
+
+		test(`runs ${ITERATIONS} generated conversations (seed ${SEED})`, async function () {
+			this.timeout(Math.max(120000, ITERATIONS * 20000));
+			await runGeneratedConversations();
+		});
+
+		test("the two-turn tool flow pairs the call and its result across turns", async function () {
+			this.timeout(60000);
+			await runToolFlow();
+		});
+
+		test(`every request of this pass went to ${expectedPath}`, async () => {
+			const urls = requestUrlsAfter(await sessionLogLines(), logLinesBefore);
+			assert.ok(urls.length > 0, "the pass must have logged its requests");
+			const strays = urls.filter((url) => !url.endsWith(expectedPath));
+			assert.deepStrictEqual(strays, [], `every request must take ${expectedPath}`);
+		});
+	}
+
+	suite("over chat completions", () => {
+		conversationTests("/v1/chat/completions");
+	});
+
+	suite("over the Responses API", () => {
+		suiteSetup(async function () {
+			this.timeout(90000);
+			// The same entry with the playback model's endpoint capability flipped; LiteLLM bridges each Responses
+			// request onto the fake upstream's chat completions (use_chat_completions_api in the stack config).
+			await serveEntry({ models: { capabilities: { [PLAYBACK_MODEL.alias]: { endpoint: "responses" } } } });
+			model = await modelRoutedTo(selectPlaybackModel, "/v1/responses");
+		});
+
+		conversationTests("/v1/responses");
 	});
 });

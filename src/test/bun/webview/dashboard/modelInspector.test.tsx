@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import type { CapabilityLevel, EffectiveCapabilities } from "../../../../shared/config/capabilityResolution";
+import type { Endpoint } from "../../../../shared/config/endpoints";
 import { projectEffectiveParameters } from "../../../../shared/config/parameterResolution";
 import { INHERIT_FROM_DIRECTIVE } from "../../../../shared/config/recordResolution";
 import { App } from "../../../../webview/dashboard/app";
@@ -48,6 +49,7 @@ function mountParamsAnswered(options: {
 	globalParameters?: Record<string, Record<string, unknown>>;
 	entryParameters?: Record<string, Record<string, unknown>>;
 	entryLabel?: string;
+	endpoint?: Endpoint;
 	modelOverrides?: Parameters<typeof makeModel>[0];
 	chains?: ModelParametersResponse["chains"];
 	onClose?: () => void;
@@ -61,6 +63,7 @@ function mountParamsAnswered(options: {
 	const projection = projectEffectiveParameters({
 		rawModelId: inspected.rawId,
 		globalParameters: options.globalParameters ?? {},
+		endpoint: options.endpoint ?? "chat",
 		entry:
 			options.entryParameters === undefined
 				? undefined
@@ -154,6 +157,7 @@ test("the Parameters section leads with the answer: table, supported params, max
 			// The invalid matcher key produces a diagnostics block, so the order pin covers its position too (right
 			// after the table).
 			globalParameters: { "gpt-4*": { temperature: 0.2 }, "gpt*4o": { top_p: 0.5 } },
+			endpoint: "chat",
 			maxOutputTokens: model.maxOutputTokens,
 			defaultMaxTokens: model.defaultMaxTokens,
 		}),
@@ -258,6 +262,7 @@ test("a state push leaves the record path on screen instead of hiding it under t
 			projection: projectEffectiveParameters({
 				rawModelId: model.rawId,
 				globalParameters: { "gpt-4*": { temperature: 0.2 } },
+				endpoint: "chat",
 				maxOutputTokens: model.maxOutputTokens,
 				defaultMaxTokens: model.defaultMaxTokens,
 			}),
@@ -386,6 +391,7 @@ test("a params response for another request id is ignored; the loading note stay
 			projection: projectEffectiveParameters({
 				rawModelId: model.rawId,
 				globalParameters: { "gpt-4*": { temperature: 0.2 } },
+				endpoint: "chat",
 				maxOutputTokens: model.maxOutputTokens,
 				defaultMaxTokens: model.defaultMaxTokens,
 			}),
@@ -482,7 +488,9 @@ test("unknown underscore keys never surface; provider-owned keys render muted wi
 	// on the panel.
 	expect(textOf(root, ".mark-quiet")).toContain("not sent");
 	const tip = root.querySelector('.mark-quiet [role="tooltip"]');
-	expect(tip?.textContent).toBe("A provider-owned request field: the extension owns it and never sends an override.");
+	expect(tip?.textContent).toBe(
+		"A request field the extension owns on this model's endpoint: it never sends an override."
+	);
 	expect(root.querySelector(".mark-quiet .tip-wrap")?.getAttribute("tabindex")).toBe("0");
 });
 
@@ -854,7 +862,8 @@ test("the fixed machinery renders while the projection is still in flight", () =
 	const container = mount(<ModelInspector currencySymbol="$" model={model} stateSeq={0} onClose={() => {}} />);
 	expect(container.textContent).toContain("Resolving parameters...");
 	expect(container.querySelector(".inspector-notes")).not.toBeNull();
-	// The always-sent fields and the tools pair in full: three-part markup that no single localized string pins.
+	// The always-sent fields and the tools pair in full: three-part markup that no single localized string pins. With
+	// the capability answer still in flight the chat set shows, the endpoint every model reads as until one is known.
 	const notes = [...container.querySelectorAll(".inspector-notes dd")].map((dd) =>
 		(dd.textContent ?? "").replace(/\s+/g, " ").trim()
 	);
@@ -866,12 +875,53 @@ test("the fixed machinery renders while the projection is still in flight", () =
 	expect(container.textContent).toContain("Overrides every table row above.");
 });
 
+test("a Responses model's section follows the projection's endpoint: fields, cap name, picker hint", () => {
+	// The owned set is per endpoint: a Responses request opens with input, store and include, a configured max_tokens
+	// goes out as max_output_tokens, and the picker rides reasoning.effort. The projection carries the endpoint its
+	// rows were classified under, so the section reads right as soon as it lands, before the capability answer.
+	const reasoningModel = makeModel({ ...model, reasoning: true });
+	const container = mount(<ModelInspector currencySymbol="$" model={reasoningModel} stateSeq={0} onClose={() => {}} />);
+	respondTo(lastRequest("readModelParameters"), {
+		projection: projectEffectiveParameters({
+			rawModelId: reasoningModel.rawId,
+			globalParameters: { "gpt-4*": { max_tokens: 2048, input: "never" } },
+			endpoint: "responses",
+			maxOutputTokens: reasoningModel.maxOutputTokens,
+			defaultMaxTokens: reasoningModel.defaultMaxTokens,
+		}),
+	});
+	const notes = () =>
+		[...container.querySelectorAll(".inspector-notes dd")].map((dd) =>
+			(dd.textContent ?? "").replace(/\s+/g, " ").trim()
+		);
+	expect(notes()[0]).toBe("model input stream max_output_tokens store include");
+	expect(notes()[1]).toBe("tools tool_choice");
+	expect(textOf(container, ".max-tokens-name")).toBe("max_output_tokens");
+	expect(container.textContent).toContain("Overrides reasoning here, sent as reasoning.effort.");
+	expect(container.textContent).not.toContain("Overrides reasoning_effort here.");
+	// Scoped to the Parameters section: the capability table answered below is a resolution table too.
+	const paramRows = Array.from(
+		container.querySelectorAll("#inspector-params-section table.resolution tbody tr")
+	) as HTMLElement[];
+	expect(paramRows.length).toBe(1);
+	expect(paramRows[0]?.textContent).toContain("input");
+	expect(paramRows[0]?.classList.contains("res-not-sent")).toBe(true);
+	// The capability answer agrees (one resolution feeds both in production) and changes nothing.
+	respondTo(lastRequest("readModelCapabilities"), {
+		capabilities: makeCapabilities({
+			fields: { ...makeCapabilities().fields, endpoint: { value: "responses", level: "server", shadowed: [] } },
+		}),
+	});
+	expect(notes()[0]).toBe("model input stream max_output_tokens store include");
+	expect(textOf(container, ".max-tokens-name")).toBe("max_output_tokens");
+});
+
 test("a configured max_tokens whose layer the projection could not name wears no badge", () => {
 	// The projection reports the branch and the value; the layer is a separate lookup that can come back empty. A badge
 	// would then name a layer the panel does not know - so it says so in words instead.
 	const container = mount(<ModelInspector currencySymbol="$" model={model} stateSeq={0} onClose={() => {}} />);
 	respondTo(lastRequest("readModelParameters"), {
-		projection: { rows: [], maxTokens: { source: "configured", value: 2222 }, diagnostics: [] },
+		projection: { rows: [], maxTokens: { source: "configured", value: 2222 }, endpoint: "chat", diagnostics: [] },
 	});
 	expect(normOf(container, ".max-tokens")).toBe("max_tokens 2,222 set in configuration");
 	expect(container.querySelector(".max-tokens .prov")).toBeNull();
@@ -1331,6 +1381,7 @@ test("the anchor stops re-scrolling for good once both feeds have answered", () 
 				projection: projectEffectiveParameters({
 					rawModelId: model.rawId,
 					globalParameters: {},
+					endpoint: "chat",
 					maxOutputTokens: model.maxOutputTokens,
 					defaultMaxTokens: model.defaultMaxTokens,
 				}),

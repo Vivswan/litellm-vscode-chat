@@ -156,7 +156,7 @@ Older versions also allowed server-URL-scoped keys in the global records (`"http
 
 ## Capabilities
 
-Capabilities are registration-time facts: they decide what a model is offered for (tools, images, reasoning), its token limits, and which attachments are sent. They never change what a request asks a model to do - that is [Parameters](#parameters)' job.
+Capabilities are registration-time facts: they decide what a model is offered for (tools, images, reasoning), its token limits, which attachments are sent, and which endpoint carries its requests. They never change what a request asks a model to do - that is [Parameters](#parameters)' job.
 
 Capabilities are **source-invariant**: the resolution below neither knows nor cares whether a model was discovered or [declared](#declared-models). A declared model with no server data simply resolves from the remaining sources - and [matching](#model-matching) treats its ID exactly like a discovered one, so a `"*"` record's inheritable fields or fallbacks reach declared models too.
 
@@ -183,12 +183,12 @@ The `models.capabilities` records (global setting and [per-entry field](servers.
 | `input_cost_per_token`, `output_cost_per_token`                                                                                                                       | cost                      | [Pricing](#pricing) in the picker and the dashboard                                                                                                                                                                                                                                                                                                                                                                                       |
 | `cache_read_input_token_cost`, `cache_creation_input_token_cost`                                                                                                      | cost                      | The cache pricing figures                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `long_context_input_cost_per_token`, `long_context_output_cost_per_token`, `long_context_cache_read_input_token_cost`, `long_context_cache_creation_input_token_cost` | cost                      | Long-context tier pricing. Write these synthesized names; discovery resolves LiteLLM's threshold-suffixed wire keys (`input_cost_per_token_above_200k_tokens`, ...) into them for you                                                                                                                                                                                                                                                     |
-| `supports_prompt_caching`                                                                                                                                             | boolean                   | Whether prompt-cache markers are placed - one of the capabilities that change what a request contains (`replay_reasoning_content` is the other today). The feature stays double-gated: the [`chat.promptCaching` setting](settings.md#prompt-caching) must be on too                                                                                                                                                                      |
+| `supports_prompt_caching`                                                                                                                                             | boolean                   | Whether prompt-cache markers are placed - one of the capabilities that change what a request contains (`replay_reasoning_content` and `endpoint` are the others). The feature stays double-gated: the [`chat.promptCaching` setting](settings.md#prompt-caching) must be on too                                                                                                                                                           |
 | `supports_pdf_input`, `supports_response_schema`                                                                                                                      | boolean                   | Nothing yet: both resolve and display in the [capability inspector](#inspectors) but gate no behavior - PDFs are sent to every model regardless ([multimodal input](#multimodal-input))                                                                                                                                                                                                                                                   |
 | `replay_reasoning_content`                                                                                                                                            | boolean                   | Whether every replayed assistant message carries a `reasoning_content` field: the model's own unsigned reasoning from that turn, or an empty string when the turn had none. DeepSeek's thinking mode refuses a tool-using request without it. Discovery turns it on when LiteLLM reports `litellm_provider: deepseek`; set it yourself for a DeepSeek model served under another provider name, or off for a model that rejects the field |
 | `supported_openai_params`                                                                                                                                             | string array              | `reasoning_effort` in the list is the second signal for the Thinking Effort control, beside `supports_reasoning`; whichever of the two resolved at the higher precedence level decides, the flag winning ties                                                                                                                                                                                                                             |
 | `reasoning_effort_levels`                                                                                                                                             | string array              | The Thinking Effort menu's levels, in menu order ([per-model configuration](#per-model-configuration)). Any level name works - the menu offers your strings verbatim and sends them as-is. Decides only the menu's contents, never whether the control exists                                                                                                                                                                             |
-| `endpoint`                                                                                                                                                            | `"chat"` or `"responses"` | The route for the model's chat requests: `chat` is `/v1/chat/completions`, `responses` is `/v1/responses`. Absent reads as `chat`. [The endpoint](#the-endpoint) says what this build does with it                                                                                                                                                                                                                                        |
+| `endpoint`                                                                                                                                                            | `"chat"` or `"responses"` | Which LiteLLM endpoint carries the model's chat requests: `chat` is `/v1/chat/completions`, `responses` is `/v1/responses` ([the endpoint](#the-endpoint)). Absent reads as `chat`                                                                                                                                                                                                                                                        |
 
 Cost fields take non-negative per-token cost numbers; writing a zero pair yourself means genuinely free ([pricing](#pricing)).
 
@@ -316,7 +316,7 @@ Three numbers bound every request, resolved through the precedence above:
 
 - `context_length` is the model's whole window.
 - `max_input_tokens` is the input budget Copilot packs prompts against; when nothing sets it, it derives as context length minus max output tokens. A server cap under a window the server declared apart from it is served as the smaller of the cap and the window minus the resolved output.
-- `max_output_tokens` bounds the reply, and doubles as the wire `max_tokens` when no parameter sets one ([the exception](#the-max_tokens-exception)).
+- `max_output_tokens` bounds the reply, and doubles as the wire output limit when no parameter sets one: `max_tokens` on chat, `max_output_tokens` on Responses ([the exception](#the-max_tokens-exception)).
 
 For a [load-balanced pool](#load-balanced-pools), the registered limits are the pool's (the strictest reported figures; a deployment that reported no input budget derives one as its window minus the merged output) - and your own override still beats the merge: a `max_output_tokens` you set counts as declared even when the deployments disagree, whereas the merged server value counts as declared only when every deployment declared one.
 
@@ -342,7 +342,7 @@ The first two ride `_fallback` because the old settings only filled gaps below t
 
 ### The endpoint
 
-`endpoint` names the route for a model's chat requests: `chat` (`/v1/chat/completions`, the default) or `responses` (`/v1/responses`). In this build the field only resolves and displays the route; the transport that reads it follows in a later build. Discovery sets it from the server's `mode` or `supported_endpoints` ([what the server reports](#what-the-server-reports)); override it per model like any capability:
+`endpoint` names which LiteLLM endpoint carries a model's chat requests: `chat` (`/v1/chat/completions`, the default) or `responses` (`/v1/responses`). Discovery sets it from the server's `mode` or `supported_endpoints` ([what the server reports](#what-the-server-reports)); override it per model like any capability:
 
 ```json
 {
@@ -354,7 +354,40 @@ The first two ride `_fallback` because the old settings only filled gaps below t
 
 A `supported_endpoints` entry is read as LiteLLM reads it: whitespace and edge slashes trimmed, case folded, one leading slash restored, then one `/openai`, one `/v1beta`, and one `/v1` prefix peeled in that order, then everything through the last colon dropped and a leading slash restored, so `/v1/models/<name>:responses` names Responses. What remains must be `/chat/completions` or `/responses` whole, so an Azure deployment path does not count.
 
-One-shot features keep chat completions and inline completions keep `/completions`; neither reads the capability, which is for chat requests only.
+The word selects the path under the entry's API root and the wire shape; the root's version segment stays the base URL's and `apiVersion`'s business ([Settings](settings.md#server-entry-properties)). What changes with it:
+
+| On the wire            | `chat`                                                                                                          | `responses`                                                                                                 |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Path                   | `/chat/completions`                                                                                             | `/responses`                                                                                                |
+| The conversation       | `messages`                                                                                                      | `input` items                                                                                               |
+| Output limit           | `max_tokens`                                                                                                    | `max_output_tokens`, the same [`max_tokens` resolution](#the-max_tokens-exception) under the Responses name |
+| Tools                  | `{ "type": "function", "function": { "name", "parameters" } }`                                                  | `{ "type": "function", "name", "parameters" }`                                                              |
+| Thinking Effort        | `"reasoning_effort": "high"`                                                                                    | `"reasoning": { "effort": "high", "summary": "auto" }`                                                      |
+| Reasoning across turns | `reasoning_content` on replayed assistant messages, when [`replay_reasoning_content`](#capability-fields) is on | `"store": false` and `"include": ["reasoning.encrypted_content"]` on every request                          |
+| Your own parameters    | chat-shaped, as written                                                                                         | Responses-shaped, as written; nothing is translated                                                         |
+
+The keys the provider owns on each endpoint are under [the pass-through contract](#the-pass-through-contract). How a conversation becomes `input` items:
+
+| In the chat                                         | On Responses                                                                                  |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| System text                                         | `system` input items; the `instructions` field is not used                                    |
+| Assistant text and tool calls (chat's `tool_calls`) | message and `function_call` items                                                             |
+| Tool results (chat's `tool` messages)               | `function_call_output` items; an image in a result rides a following user message, as on chat |
+| Images and PDFs in user turns                       | sent, under the same [gates](#multimodal-input)                                               |
+| Audio attachments                                   | not sent: the API has no audio input part                                                     |
+
+Reasoning on a Responses model:
+
+- **Summaries show as thinking.** Reasoning summaries the server returns stream as thinking parts; the Thinking Effort control asks for them with its `"summary": "auto"`.
+- **The request opts out of a stored response.** `store` false asks the server not to keep the response for later retrieval, and `include` asks for the reasoning as encrypted content instead. The encrypted reasoning that comes back is replayed on the next turn, so an OpenAI reasoning model keeps its chain of thought across tool calls.
+
+Three chat-completions mechanisms do not apply on Responses: prompt-cache markers (`cache_control`), the parser that recovers tool calls a model wrote as text, and `replay_reasoning_content`.
+
+The capability drives chat requests only. The one-shot features (commit message, pull request description, consult, review comments) use chat completions and inline completions use `/completions`; neither reads the endpoint.
+
+On the LiteLLM side, `/v1/responses` is native for `openai` and `azure` deployments and bridged through chat completions for providers without a Responses API of their own ([LiteLLM: Responses API](https://docs.litellm.ai/docs/response_api)). An `openai/` deployment with a custom `api_base` is forwarded natively, so a backend there that only speaks chat completions needs the bridge switched on: `use_chat_completions_api: true` in its `litellm_params`, or the `openai/chat_completions/` model prefix.
+
+A 404 on a Responses request usually means the proxy or the model has no `/v1/responses`: set `endpoint: chat` back for that model ([Troubleshooting](troubleshooting.md#the-server-did-not-recognize-this-request--answered-404---it-responded-but-does-not-serve-the-litellm-api)). Requests on either endpoint are never retried ([timeouts and retries](troubleshooting.md#timeouts-and-retries)).
 
 ## Parameters
 
@@ -362,11 +395,15 @@ Parameters are what a request asks for: `temperature`, `max_tokens`, `reasoning_
 
 ### The pass-through contract
 
-When you configure nothing - or nothing that matches a given model - your model provider's own defaults apply:
+When you configure nothing - or nothing that matches a given model - your model provider's own defaults apply: the extension injects no default temperature, no allow-list, nothing. What you do configure goes out as written, except the keys the provider owns, which follow the model's [endpoint](#the-endpoint):
 
-- The extension injects no default temperature, no allow-list, nothing.
-- All non-reserved parameter keys pass through unchanged; the extension does not restrict which parameters you can set.
-- Provider-owned fields cannot be overridden: `model`, `messages`, `stream`, `stream_options`, and - when tools are in play - `tools` and `tool_choice`.
+| Endpoint    | Provider-owned keys                                                                                       |
+| ----------- | --------------------------------------------------------------------------------------------------------- |
+| `chat`      | `model`, `messages`, `stream`, `stream_options`, `max_tokens`, `tools`, `tool_choice`                     |
+| `responses` | `model`, `input`, `stream`, `max_tokens`, `max_output_tokens`, `tools`, `tool_choice`, `store`, `include` |
+
+- Every other key passes through unchanged, on either endpoint; the extension does not restrict which parameters you can set, and translates none: a Responses model takes Responses-shaped parameters (`"reasoning": { "effort": "high" }` where a chat model takes `reasoning_effort`).
+- A provider-owned key in your records is ignored (the [inspector](#inspectors) shows it muted); what goes out under that key, if anything, is the provider's own doing. `max_tokens` is the one you may set all the same: the [`max_tokens` exception](#the-max_tokens-exception) fills it only when nothing of yours does, and on Responses the value goes out as `max_output_tokens`.
 - Keys starting with `_` are extension directives ([`_force`](#forcing-parameters-_force)) and are never sent.
 
 ### The session id
@@ -394,7 +431,7 @@ Anything on the server entry already named `x-litellm-session-id` wins: a creden
 
 ### The `max_tokens` exception
 
-The one field the extension fills in on its own is `max_tokens`. When neither runtime options nor any parameters record sets it, the request carries the model's resolved max output tokens:
+The one field the extension fills in on its own is `max_tokens` (sent as `max_output_tokens` on a [Responses model](#the-endpoint), by the same chain). When neither runtime options nor any parameters record sets it, the request carries the model's resolved max output tokens:
 
 - **as-is** when the number is declared: reported by the server (for a [pooled model](#load-balanced-pools), only when every deployment declared one), or set by you in `models.capabilities` - an override or a `_fallback` value;
 - **capped at 4096** when it is a guess, a cap on the request default alone (the advertised limit stays whole): a catalog value (explicit `_openrouter_model` directive or implicit match), the built-in default, a pooled model's limit while a deployment declared none, or a provider-less `/v1/models` row's limit (LiteLLM lists the widest limit behind the name, a configured one first).
@@ -440,8 +477,8 @@ Runtime options normally win - the chat client asked for something specific. The
 
 - `_force: true` forces every field in the record; `_force: ["field", ...]` only the listed ones.
 - Like [`_fallback`](#fallback-values-_fallback), the marking is source-side: a forced field stays forced wherever [inheritance](#which-record-applies) carries it, and a record's own `_force` list may only name its own fields - to force an inherited field, mark it at its source (or restate it locally and force that).
-- Provider-owned fields can no more be forced than set: a `_force` naming one is reported in the dashboard and the key is ignored.
-- `max_tokens` is not provider-owned and CAN be forced: a forced value beats runtime options and, being user-set, is never capped by the [`max_tokens` exception](#the-max_tokens-exception).
+- Provider-owned fields can no more be forced than set, and the force refusal spans both endpoints: a `_force` naming a key [either endpoint owns](#the-pass-through-contract) (`messages` and `input` alike) is reported in the dashboard and that name drops out of the force list, whatever endpoint the model uses; the field itself then follows the pass-through rule of the model's endpoint.
+- `max_tokens` is the one owned key that CAN be forced: a forced value beats runtime options and, being user-set, is never capped by the [`max_tokens` exception](#the-max_tokens-exception).
 - Forced fields from an entry record beat forced fields from the global record.
 
 ### Parameter precedence
@@ -470,7 +507,7 @@ Some models offer a Configure menu in the picker - this is the "picker configura
 
 What each choice sends:
 
-- Every request then carries `reasoning_effort` accordingly; "Off" goes out as `reasoning_effort: "none"`, which turns thinking off on models that support that.
+- Every request then carries the level: as `reasoning_effort` on a chat model, inside a `reasoning` object on a [Responses model](#the-endpoint). "Off" goes out as the level `none`, which turns thinking off on models that support that.
 - "Provider default" (the initial state) sends nothing and lets your provider decide.
 
 The menu's levels resolve per model like any capability field ([precedence](#capability-precedence)), highest source first:
@@ -525,12 +562,12 @@ A window reload (`Developer: Reload Window`) is often needed before a repointed 
 
 What an attachment becomes on the wire depends on its type and the model's resolved [capabilities](#capabilities):
 
-| Attachment                                                   | Capability gate                                                                         | On other models                                                                               |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Images (attachments, and images replayed from earlier turns) | Sent only to models that declare vision support                                         | The text goes through and the images are dropped, with a note in the "LiteLLM" output channel |
-| PDFs (sent as file blocks on user messages)                  | Not capability-gated (`supports_pdf_input` resolves and displays but gates nothing yet) | A model that cannot take PDFs fails with its server's own error message                       |
-| Audio (WAV, MP3; sent as audio input blocks)                 | Sent only to models that declare audio input support                                    | Dropped with an output-channel note                                                           |
-| Text-decodable files (plain text, JSON, source files)        | None: decoded and sent as text everywhere                                               | -                                                                                             |
+| Attachment                                                   | Capability gate                                                                                       | On other models                                                                               |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Images (attachments, and images replayed from earlier turns) | Sent only to models that declare vision support                                                       | The text goes through and the images are dropped, with a note in the "LiteLLM" output channel |
+| PDFs (sent as file blocks on user messages)                  | Not capability-gated (`supports_pdf_input` resolves and displays but gates nothing yet)               | A model that cannot take PDFs fails with its server's own error message                       |
+| Audio (WAV, MP3; sent as audio input blocks)                 | Sent only to models that declare audio input support, and never on a [Responses model](#the-endpoint) | Dropped with an output-channel note                                                           |
+| Text-decodable files (plain text, JSON, source files)        | None: decoded and sent as text everywhere                                                             | -                                                                                             |
 
 Tool results forward text, plus images on vision models. Binary content in assistant history has no wire shape; only its text survives replay.
 
@@ -538,16 +575,16 @@ Tool results forward text, plus images on vision models. Binary content in assis
 
 Beyond plain text, four things can come back in (or about) a reply:
 
-- **Thinking.** Models that stream reasoning content (thinking blocks, `reasoning_content` deltas) show it in Copilot's thinking UI as it arrives, on VS Code builds that expose the thinking-part API. On a build without it, the reasoning is dropped with a note in the output channel, and a reply consisting only of reasoning fails with an error telling you to update VS Code; see [Troubleshooting](troubleshooting.md#common-issues).
+- **Thinking.** Models that stream reasoning content (thinking blocks, `reasoning_content` deltas, a Responses model's reasoning summaries) show it in Copilot's thinking UI as it arrives, on VS Code builds that expose the thinking-part API. On a build without it, the reasoning is dropped with a note in the output channel, and a reply consisting only of reasoning fails with an error telling you to update VS Code; see [Troubleshooting](troubleshooting.md#common-issues).
 - **Sources.** Models whose LiteLLM route returns citations or search results (web-search-enabled routes) get a Sources list at the end of the reply, deduplicated by URL.
 - **Generated media.** Models that generate media in chat stream it back into the reply: generated images render in place as they arrive, and generated audio arrives as one clip per utterance, with its transcript streamed as ordinary text. Media the extension cannot decode, or that the VS Code build cannot display, is dropped with an output-channel note.
-- **Token usage.** Every request asks the server for token usage, and the returned counts (prompt, completion, total, plus cached and reasoning token details where the server reports them) are passed to Copilot for its usage display. Only these known numeric counts are taken from the response; the raw usage record is never forwarded or logged wholesale. Server-side spend and budgets are a separate feature: [Usage](usage.md#the-usage-panel).
+- **Token usage.** A chat-completions request asks the server for token usage; on Responses the counts arrive with the final event without an opt-in. The returned counts (prompt, completion, total, plus cached and reasoning token details where reported) are passed to Copilot for its usage display. Only these counts are taken; the raw usage record is never forwarded or logged wholesale. Server-side spend and budgets are a separate feature: [Usage](usage.md#the-usage-panel).
 
 ## Inspectors
 
 Every rule on this page is observable. The [dashboard](dashboard.md)'s models list gives each model an Inspect action opening one panel with two provenance sections:
 
-- **Parameters** ([effective parameters](dashboard.md#effective-parameters)): every parameter that would go out, its resolved value, and the source that set it - which record, which matcher key - with shadowed values shown beneath the winner, plus the `max_tokens` the request would carry and why.
+- **Parameters** ([effective parameters](dashboard.md#effective-parameters)): every parameter that would go out, its resolved value, and the source that set it - which record, which matcher key - with shadowed values shown beneath the winner, plus the output limit the request would carry under its endpoint's name (`max_tokens` or `max_output_tokens`) and why.
 - **Capabilities** ([effective capabilities](dashboard.md#effective-capabilities)): every capability field with its resolved value and source - an entry or global record key, an `_openrouter_model` derivation, the server's report, a `_fallback` fill, a catalog match, or the built-in default - again with the shadowed values beneath.
 
 The inspector also surfaces the diagnostics named on this page: invalid matcher keys, invalid values, unknown catalog IDs, and `_force` on unforceable keys - plus the advisory note on capability fields the extension does not know, shown only against real `/model/info` evidence and never blocking the value from applying ([capability fields](#capability-fields)). When a matcher does something surprising, start here - the answer is one Inspect click away.

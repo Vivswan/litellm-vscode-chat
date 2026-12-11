@@ -9,6 +9,7 @@ export const MODELS_URL = `${TEST_BASE_URL}/v1/models`;
 /** LiteLLM's root-level group endpoint; the extension probes it only after /v1/model/info answered. */
 export const MODEL_GROUP_INFO_URL = `${TEST_BASE_URL}/model_group/info`;
 export const CHAT_COMPLETIONS_URL = `${TEST_BASE_URL}/v1/chat/completions`;
+export const RESPONSES_URL = `${TEST_BASE_URL}/v1/responses`;
 export const COMPLETIONS_URL = `${TEST_BASE_URL}/v1/completions`;
 
 /**
@@ -86,6 +87,12 @@ export function sseResponse(...events: string[]): Response {
 export function sseTextResponse(text: string): Response {
 	const chunk = JSON.stringify({ choices: [{ delta: { content: text }, finish_reason: "stop" }] });
 	return sseResponse(`data: ${chunk}\n\n`, "data: [DONE]\n\n");
+}
+
+/** One Responses text delta then a clean end: the least stream the Responses decoder completes a reply on. */
+export function responsesSseTextResponse(text: string): Response {
+	const event = JSON.stringify({ type: "response.output_text.delta", delta: text });
+	return sseResponse(`event: response.output_text.delta\ndata: ${event}\n\n`);
 }
 
 /** A non-streaming /completions body carrying one choice's text (the FIM response shape). */

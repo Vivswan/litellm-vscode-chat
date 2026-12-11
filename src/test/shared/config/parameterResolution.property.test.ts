@@ -4,11 +4,12 @@
  */
 import * as assert from "node:assert";
 import * as fc from "fast-check";
-import type { ModelConfigurationRequestParams } from "../../../provider/catalog/modelConfiguration";
+import type { ResponseInputItem } from "openai/resources/responses/responses";
 import { buildRequestBody } from "../../../provider/transport/chat/request";
-import type { ModelParametersRecord } from "../../../shared/config/parameterResolution";
+import { buildResponsesRequestBody } from "../../../provider/transport/responses/request";
+import { type Endpoint, PROVIDER_OWNED_KEYS } from "../../../shared/config/endpoints";
+import type { ModelParametersRecord, ResolvedModelParameters } from "../../../shared/config/parameterResolution";
 import {
-	parameterSkipReason,
 	projectEffectiveParameters,
 	resolveMaxTokens,
 	resolveModelParameters,
@@ -30,11 +31,29 @@ const idChar = fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz0123456789.-");
 const rawIdArb = fc.string({ unit: idChar, minLength: 1, maxLength: 10 }).filter((key) => !RESERVED_KEYS.has(key));
 
 // A small shared pool makes cross-layer key collisions (the shadowing branch) common;
-// owned and underscore keys exercise the not-sent classifications, and max_tokens the
-// derivation hand-off. "_force" is generated deliberately below, not at random.
+// owned and underscore keys exercise the not-sent classifications, max_tokens the
+// derivation hand-off. Each endpoint's owned names ride the pool, since the other
+// endpoint passes them through. "_force" is generated deliberately below, not at random.
 const paramKey = fc.oneof(
-	{ arbitrary: fc.constantFrom("temperature", "top_p", "seed", "max_tokens"), weight: 3 },
-	{ arbitrary: fc.constantFrom("model", "messages", "stream", "stream_options", "tools", "tool_choice"), weight: 1 },
+	{
+		arbitrary: fc.constantFrom("temperature", "top_p", "seed", "max_tokens", "reasoning", "reasoning_effort"),
+		weight: 3,
+	},
+	{
+		arbitrary: fc.constantFrom(
+			"model",
+			"messages",
+			"stream",
+			"stream_options",
+			"tools",
+			"tool_choice",
+			"input",
+			"max_output_tokens",
+			"store",
+			"include"
+		),
+		weight: 1,
+	},
 	{ arbitrary: rawIdArb.map((key) => `_${key}`).filter((key) => key !== FORCE_DIRECTIVE), weight: 1 },
 	{ arbitrary: rawIdArb, weight: 1 }
 );
@@ -83,6 +102,8 @@ const recordWithDirectives = (recordKeys: () => readonly string[]) =>
 
 interface Scenario {
 	rawModelId: string;
+	/** The side under test stamps it, so the projection reads that endpoint's owned set. */
+	endpoint: Endpoint;
 	globalParameters: ModelParametersRecord;
 	entryParameters: ModelParametersRecord | undefined;
 	maxOutputTokens: number;
@@ -162,6 +183,7 @@ const scenarioArb: fc.Arbitrary<Scenario> = fc
 						: Object.fromEntries(entryKeys.map((key, i) => [key, entryRecords[i] ?? {}]));
 				return {
 					rawModelId: spec.rawModelId,
+					endpoint: "chat" as const,
 					globalParameters,
 					entryParameters,
 					// The projection takes the entry record paired with its label (entry-layer refs carry it); any
@@ -175,88 +197,135 @@ const scenarioArb: fc.Arbitrary<Scenario> = fc
 
 const MESSAGES: OpenAIChatMessage[] = [{ role: "user", content: "hi" }];
 const BASE_KEYS: ReadonlySet<string> = new Set(["model", "messages", "stream", "stream_options", "max_tokens"]);
+const INPUT_ITEMS: ResponseInputItem[] = [{ role: "user", content: "hi" }];
+const RESPONSES_BASE_KEYS: ReadonlySet<string> = new Set([
+	"model",
+	"input",
+	"stream",
+	"max_output_tokens",
+	"store",
+	"include",
+]);
+
+/** One endpoint's half of the pairing: its body builder, the keys the provider writes itself, and its max tokens name. */
+interface EndpointSide {
+	endpoint: Endpoint;
+	baseKeys: ReadonlySet<string>;
+	maxTokensKey: string;
+	body: (
+		rawModelId: string,
+		resolved: ResolvedModelParameters,
+		maxTokens: number,
+		modelOptions: Record<string, unknown> | undefined
+	) => Record<string, unknown>;
+}
+
+const SIDES: readonly EndpointSide[] = [
+	{
+		endpoint: "chat",
+		baseKeys: BASE_KEYS,
+		maxTokensKey: "max_tokens",
+		body: (rawModelId, resolved, maxTokens, modelOptions) =>
+			buildRequestBody({
+				rawModelId,
+				openaiMessages: MESSAGES,
+				maxTokens,
+				modelParams: resolved.params,
+				forcedParams: resolved.forcedParams,
+				toolConfig: undefined,
+				modelOptions,
+			}),
+	},
+	{
+		endpoint: "responses",
+		baseKeys: RESPONSES_BASE_KEYS,
+		maxTokensKey: "max_output_tokens",
+		body: (rawModelId, resolved, maxOutputTokens, modelOptions) =>
+			buildResponsesRequestBody({
+				rawModelId,
+				input: INPUT_ITEMS,
+				maxOutputTokens,
+				modelParams: resolved.params,
+				forcedParams: resolved.forcedParams,
+				toolConfig: undefined,
+				modelOptions,
+			}),
+	},
+];
 
 suite("shared/config parameterResolution equivalence properties", () => {
-	test("the inspector projection and buildRequestBody agree under the full chain, runtime and picker included", () => {
-		const pickerArb = fc.option(fc.constantFrom("none", "low", "medium", "high"), { nil: undefined });
-		const runtimeArb = fc.option(paramRecord, { nil: undefined });
-		fc.assert(
-			fc.property(scenarioArb, runtimeArb, pickerArb, (s, modelOptions, pickerEffort) => {
-				// The transport side, exactly as chatClient.send composes it: the shared merge, the shared max_tokens
-				// chain, then the pass-through body build over config, picker, runtime, and forced sources.
-				const resolved = resolveModelParameters(s);
-				const { value: maxTokens } = resolveMaxTokens({
-					forcedMaxTokens: resolved.forcedParams.max_tokens,
-					runtimeMaxTokens: modelOptions?.max_tokens,
-					configuredMaxTokens: resolved.params.max_tokens,
-					maxOutputTokens: s.maxOutputTokens,
-					defaultMaxTokens: s.defaultMaxTokens,
-				});
-				const modelConfiguration: ModelConfigurationRequestParams | undefined =
-					pickerEffort === undefined ? undefined : { reasoning_effort: pickerEffort };
-				const body = buildRequestBody({
-					rawModelId: s.rawModelId,
-					openaiMessages: MESSAGES,
-					maxTokens,
-					modelParams: resolved.params,
-					forcedParams: resolved.forcedParams,
-					toolConfig: undefined,
-					modelConfiguration,
-					modelOptions,
-				});
+	for (const side of SIDES) {
+		test(`the inspector projection and the ${side.endpoint} body builder agree under the full chain, runtime options included`, () => {
+			// What would drift silently: the projection and each builder read PROVIDER_OWNED_KEYS for their endpoint, and
+			// only this pairing proves that a row the inspector shows as sent is a key the body carries, and a not-sent row
+			// one it drops, across the whole chain. The picker is no input of the projection: its spelling per endpoint and
+			// its place in the chain are the request builders' own tests' and the HTTP contract suites'.
+			const runtimeArb = fc.option(paramRecord, { nil: undefined });
+			const scenarios = scenarioArb.map((s) => ({ ...s, endpoint: side.endpoint }));
+			fc.assert(
+				fc.property(scenarios, runtimeArb, (s, modelOptions) => {
+					// The transport side, exactly as chatClient.send composes it: the shared merge, the shared max_tokens
+					// chain, then the pass-through body build over config, runtime, and forced sources.
+					const resolved = resolveModelParameters(s);
+					const { value: maxTokens } = resolveMaxTokens({
+						forcedMaxTokens: resolved.forcedParams.max_tokens,
+						runtimeMaxTokens: modelOptions?.max_tokens,
+						configuredMaxTokens: resolved.params.max_tokens,
+						maxOutputTokens: s.maxOutputTokens,
+						defaultMaxTokens: s.defaultMaxTokens,
+					});
+					const body = side.body(s.rawModelId, resolved, maxTokens, modelOptions);
 
-				const projection = projectEffectiveParameters(s);
+					const projection = projectEffectiveParameters(s);
 
-				// The chain, restated independently: configured sent rows, then the picker, then runtime options, then
-				// the forced rows on top.
-				const expected = new Map<string, unknown>();
-				for (const row of projection.rows) {
-					if (row.sent && row.forced === undefined) {
-						expected.set(row.name, row.value);
-					}
-				}
-				if (modelConfiguration !== undefined) {
-					expected.set("reasoning_effort", modelConfiguration.reasoning_effort);
-				}
-				for (const [key, value] of Object.entries(modelOptions ?? {})) {
-					if (parameterSkipReason(key) === undefined) {
-						expected.set(key, value);
-					}
-				}
-				for (const row of projection.rows) {
-					if (row.forced === true) {
-						// max_tokens is the one forceable provider-owned key: its value rides the derivation (numeric)
-						// or nothing (junk), never the pass-through body, so it is also the one forced row that can
-						// render as not sent.
-						if (row.name === "max_tokens") {
-							assert.ok(!row.sent, "a max_tokens row exists only when non-numeric, and never passes through");
-							continue;
+					// The chain, restated independently: configured sent rows, then runtime options under the endpoint's
+					// owned set, then the forced rows on top.
+					const expected = new Map<string, unknown>();
+					for (const row of projection.rows) {
+						if (row.sent && row.forced === undefined) {
+							expected.set(row.name, row.value);
 						}
-						assert.ok(row.sent, "a forced row is always sent");
-						expected.set(row.name, row.value);
 					}
-				}
-
-				for (const [key, value] of expected) {
-					assert.ok(Object.hasOwn(body, key), `expected key ${key} missing from the body`);
-					assert.deepStrictEqual(body[key], value, `body.${key} differs from the chain's value`);
-				}
-				for (const key of Object.keys(body)) {
-					if (!BASE_KEYS.has(key)) {
-						assert.ok(expected.has(key), `body key ${key} not accounted for by the chain`);
+					for (const [key, value] of Object.entries(modelOptions ?? {})) {
+						if (!key.startsWith("_") && !PROVIDER_OWNED_KEYS[side.endpoint].has(key)) {
+							expected.set(key, value);
+						}
 					}
-				}
+					for (const row of projection.rows) {
+						if (row.forced === true) {
+							// max_tokens is the one forceable provider-owned key: its value rides the derivation (numeric)
+							// or nothing (junk), never the pass-through body, so it is also the one forced row that can
+							// render as not sent.
+							if (row.name === "max_tokens") {
+								assert.ok(!row.sent, "a max_tokens row exists only when non-numeric, and never passes through");
+								continue;
+							}
+							assert.ok(row.sent, "a forced row is always sent");
+							expected.set(row.name, row.value);
+						}
+					}
 
-				// The derivation line states the body's exact max_tokens whenever the one thing the projection cannot
-				// know (a runtime numeric option) is absent - and always when a forced value tops the chain, since
-				// forced beats runtime.
-				if (typeof resolved.forcedParams.max_tokens === "number" || typeof modelOptions?.max_tokens !== "number") {
-					assert.strictEqual(projection.maxTokens.value, body.max_tokens);
-				}
-			}),
-			{ numRuns: NUM_RUNS, seed: SEED }
-		);
-	});
+					for (const [key, value] of expected) {
+						assert.ok(Object.hasOwn(body, key), `expected key ${key} missing from the body`);
+						assert.deepStrictEqual(body[key], value, `body.${key} differs from the chain's value`);
+					}
+					for (const key of Object.keys(body)) {
+						if (!side.baseKeys.has(key)) {
+							assert.ok(expected.has(key), `body key ${key} not accounted for by the chain`);
+						}
+					}
+
+					// The derivation line states the body's exact max tokens, under the wire's own name, whenever the one
+					// thing the projection cannot know (a runtime numeric option) is absent - and always when a forced
+					// value tops the chain, since forced beats runtime.
+					if (typeof resolved.forcedParams.max_tokens === "number" || typeof modelOptions?.max_tokens !== "number") {
+						assert.strictEqual(projection.maxTokens.value, body[side.maxTokensKey]);
+					}
+				}),
+				{ numRuns: NUM_RUNS, seed: SEED }
+			);
+		});
+	}
 
 	test("the live-configuration read feeds the resolver exactly its normalized record", async () => {
 		await fc.assert(
