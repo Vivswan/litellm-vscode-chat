@@ -122,6 +122,17 @@ const THRESHOLDS_REFUSAL = `${THRESHOLDS_ROW} .setting-hint .setting-cover > spa
 /** The row's ONE help glyph, in the live flow beside whichever tenant the covered slot shows. */
 const THRESHOLDS_GLYPH = `${THRESHOLDS_ROW} .setting-hint .setting-live button.help`;
 
+/** The agent tools switch: a boolean row, whose checkbox and description share one line at the wide tier. */
+const AGENT_TOOLS_ROW = '.setting-row:has([id="setting-agentTools.enabled"])';
+
+const AGENT_TOOLS_BOX = '[id="setting-agentTools.enabled"]';
+
+/** The wrapper the wide tier turns into that shared line (dashboard.css .setting-row.setting-compact .setting-body). */
+const AGENT_TOOLS_BODY = `${AGENT_TOOLS_ROW} .setting-body`;
+
+/** That row's write-refusal overlay, the one covered-slot tenant a boolean row can have (it parses no draft). */
+const AGENT_TOOLS_REFUSAL = `${AGENT_TOOLS_ROW} .setting-hint .setting-cover > span.error:not([id])`;
+
 const FIRST_SERVER_ITEM = ".server-list > li.server-item:first-child";
 
 /** The locked-down row (servers-spend.ts's fifth server), whose band is the page's one warn-tier band. */
@@ -191,6 +202,25 @@ function paneTierEngaged(below: number): string {
 		const style = getComputedStyle(pane);
 		return pane.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) < ${below};
 	})()`;
+}
+
+/**
+ * A page expression: the selector's box is the wide tier's merged line - a flex row spanning grid lines 2 to 4, with
+ * the description starting the rule's 8px gap after the checkbox's cell, so a line that shrank back into the control
+ * track or lost its gap fails here rather than measuring consistently in the wrong place. A vanished node throws the
+ * SETUP marker, so the case reads as never-ran instead of a bare TypeError.
+ */
+function mergedLine(selector: string): string {
+	return (
+		`(() => { const grab = (query) => { const node = document.querySelector(query); ` +
+		`if (node === null) { throw new Error(${marker("SETUP", ": no element matches ")} + query); } return node; }; ` +
+		`const body = grab(${JSON.stringify(selector)}); ` +
+		`const style = getComputedStyle(body); ` +
+		`const control = grab(${JSON.stringify(`${selector} .setting-control`)}).getBoundingClientRect(); ` +
+		`const hint = grab(${JSON.stringify(`${selector} .setting-hint`)}).getBoundingClientRect(); ` +
+		`return style.display === "flex" && style.gridColumnStart === "2" && style.gridColumnEnd === "4" && ` +
+		`Math.round(hint.left - control.right) === 8; })()`
+	);
 }
 
 /** Writes a value into a React-controlled input through the native setter, then fires the events React listens to. */
@@ -880,6 +910,46 @@ export const STATE_PAIRS: readonly StatePair[] = [
 			`(document.querySelector(${JSON.stringify(THRESHOLDS_GLYPH)})?.getBoundingClientRect().width ?? 0) > 0 && ` +
 			`document.activeElement === window.__thresholdsGlyph && ` +
 			`document.activeElement === document.querySelector(${JSON.stringify(THRESHOLDS_GLYPH)})`,
+	},
+	{
+		// A boolean row's checkbox and description share one flex line at the wide tier (dashboard.css
+		// .setting-row.setting-compact .setting-body), and a refused write's cover lands INSIDE that line: the
+		// description's box, the checkbox beside it, the row, and the row below must all hold. Both verifies also prove
+		// the merged line is the state measured - flex, spanning the control and explanation tracks (lines 2 to 4) - and
+		// not a stacked tier's grid or a line that shrank back into the control track.
+		name: "boolean-row-write-failure-overlay",
+		fixture: "features-page.ts",
+		targets: [AGENT_TOOLS_ROW, `${AGENT_TOOLS_ROW} .setting-control`, `${AGENT_TOOLS_ROW} .setting-hint`],
+		siblingOf: AGENT_TOOLS_ROW,
+		toggle: [
+			`(() => {
+				const box = document.querySelector(${JSON.stringify(AGENT_TOOLS_BOX)});
+				if (box === null) { throw new Error(${marker("SETUP", ": no agent tools checkbox on the page")}); }
+				const before = window.__posted.filter((m) => m.method === "setBooleanSetting").length;
+				box.click();
+				const posted = window.__posted.filter((m) => m.method === "setBooleanSetting").slice(before).pop();
+				if (posted === undefined) { throw new Error(${marker("SETUP", ": the click posted no setBooleanSetting request")}); }
+				// The refusal names the row the extension would derive from the refused payload (endpoints.ts
+				// settingWriteRow), so a click that posted for another setting fails here instead of covering this row.
+				if (posted.payload.setting !== "agentTools.enabled") {
+					throw new Error(${marker("SETUP", ": the click posted a write for ")} + posted.payload.setting);
+				}
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: {
+							kind: "fail",
+							id: posted.id,
+							method: "setBooleanSetting",
+							message: "A policy locks this setting, so the value did not change.",
+							failureKind: "validation",
+							row: posted.payload.setting,
+						},
+					})
+				);
+			})()`,
+		],
+		restVerify: `document.querySelector(${JSON.stringify(AGENT_TOOLS_REFUSAL)}) === null && ${mergedLine(AGENT_TOOLS_BODY)}`,
+		verify: `document.querySelector(${JSON.stringify(AGENT_TOOLS_REFUSAL)}) !== null && ${mergedLine(AGENT_TOOLS_BODY)}`,
 	},
 	{
 		// The server form's rename note holds its box as an invisible spacing twin under the Label row: speaking must
