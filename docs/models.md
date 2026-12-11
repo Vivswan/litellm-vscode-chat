@@ -379,13 +379,13 @@ The keys the provider owns on each endpoint are under [the pass-through contract
 Reasoning on a Responses model:
 
 - **Summaries show as thinking.** Reasoning summaries the server returns stream as thinking parts; the Thinking Effort control asks for them with its `"summary": "auto"`.
-- **The chain of thought travels encrypted instead of being stored server side.** The `store` and `include` fields above ask for the encrypted reasoning in place of a stored response; what comes back is replayed on the next turn, so an OpenAI reasoning model keeps its chain of thought across tool calls.
+- **The chain of thought travels encrypted instead of being stored server side.** The `store` and `include` fields above ask for the encrypted reasoning instead of a stored response; what comes back is replayed on the next turn, so an OpenAI reasoning model keeps its chain of thought across tool calls.
 
 Three chat-completions mechanisms do not apply on Responses: prompt-cache markers (`cache_control`), the parser that recovers tool calls a model wrote as text, and `replay_reasoning_content`.
 
 The capability drives chat requests only. The one-shot features (commit message, pull request description, consult, review comments) use chat completions and inline completions use `/completions`; neither reads the endpoint.
 
-On the LiteLLM side, `/v1/responses` is native for `openai` and `azure` deployments and bridged through chat completions for providers without a Responses API of their own ([LiteLLM: Responses API](https://docs.litellm.ai/docs/response_api)). An `openai/` deployment with a custom `api_base` is forwarded natively, so a backend there that only speaks chat completions needs `use_chat_completions_api: true` in its `litellm_params`.
+On the LiteLLM side, `/v1/responses` is native for `openai` and `azure` deployments and bridged through chat completions for providers without a Responses API of their own ([LiteLLM: Responses API](https://docs.litellm.ai/docs/response_api)). An `openai/` deployment with a custom `api_base` is forwarded natively, so a backend there that only speaks chat completions needs the bridge switched on: `use_chat_completions_api: true` in its `litellm_params`, or the `openai/chat_completions/` model prefix.
 
 A 404 on a Responses request usually means the proxy or the model has no `/v1/responses`: set `endpoint: chat` back for that model ([Troubleshooting](troubleshooting.md#the-server-did-not-recognize-this-request--answered-404---it-responded-but-does-not-serve-the-litellm-api)). Requests on either endpoint are never retried ([timeouts and retries](troubleshooting.md#timeouts-and-retries)).
 

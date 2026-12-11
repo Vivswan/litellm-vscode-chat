@@ -379,13 +379,13 @@
 Responses 模型上的推理:
 
 - **摘要顯示為思考。**伺服器回傳的推理摘要以思考部件串流到達; Thinking Effort 控制項用它的 `"summary": "auto"` 索要它們。
-- **思考鏈加密傳輸, 而不是存在伺服器端。**上面的 `store` 與 `include` 欄位索要加密的推理, 取代儲存的回應; 回傳的內容在下一輪重播, 所以 OpenAI 推理模型跨工具呼叫保住它的思考鏈。
+- **思考鏈加密傳輸, 而不是存在伺服器端。**上面的 `store` 與 `include` 欄位索要加密的推理, 而不是儲存的回應; 回傳的內容在下一輪重播, 所以 OpenAI 推理模型跨工具呼叫保住它的思考鏈。
 
 三個聊天補全機制在 Responses 上不適用: 提示快取標記 (`cache_control`)、復原模型以文字寫出的工具呼叫的解析器, 以及 `replay_reasoning_content`。
 
 該能力只驅動聊天請求。一次性功能 (提交訊息、拉取請求描述、諮詢、審查評論) 走聊天補全, 行內補全走 `/completions`; 兩者都不讀取端點。
 
-在 LiteLLM 這邊, `/v1/responses` 對 `openai` 與 `azure` 部署是原生的, 對自身沒有 Responses API 的提供者則經聊天補全橋接 ([LiteLLM: Responses API](https://docs.litellm.ai/docs/response_api))。帶自訂 `api_base` 的 `openai/` 部署會被原生轉送, 所以那裡只會說聊天補全的後端需要在它的 `litellm_params` 裡寫 `use_chat_completions_api: true`。
+在 LiteLLM 這邊, `/v1/responses` 對 `openai` 與 `azure` 部署是原生的, 對自身沒有 Responses API 的提供者則經聊天補全橋接 ([LiteLLM: Responses API](https://docs.litellm.ai/docs/response_api))。帶自訂 `api_base` 的 `openai/` 部署會被原生轉送, 所以那裡只會說聊天補全的後端需要打開橋接: 在它的 `litellm_params` 裡寫 `use_chat_completions_api: true`, 或者使用 `openai/chat_completions/` 模型前綴。
 
 Responses 請求上的 404 通常代表代理或模型沒有 `/v1/responses`: 給該模型改回 `endpoint: chat` ([疑難排解](troubleshooting.md#伺服器無法識別此請求回應了-404---它有回應-但不提供-litellm-api))。兩個端點上的請求都從不重試 ([逾時與重試](troubleshooting.md#逾時與重試))。
 
