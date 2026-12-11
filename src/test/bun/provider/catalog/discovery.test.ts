@@ -258,14 +258,21 @@ describe("the endpoint a deployment's model info selects", () => {
 	});
 
 	test(
-		"LiteLLM reads a supported_endpoints entry under its /v1, /v1beta, or /openai prefix, case aside and a " +
-			"trailing slash aside (docs/proxy/model_management#reject-chat-calls-on-non-chat-models): the derivation " +
-			"matches those spellings, so a list naming both endpoints under mixed prefixes reads chat",
+		"LiteLLM reads a supported_endpoints entry the way its endpoint_eligibility module does (docs/proxy/" +
+			"model_management#reject-chat-calls-on-non-chat-models): case folded, slashes trimmed, then one /openai, one " +
+			"/v1beta, and one /v1 prefix peeled in that order; an Azure deployment path or an unknown prefix names no endpoint",
 		() => {
-			const cases: readonly [paths: readonly string[], endpoint: Endpoint][] = [
+			const cases: readonly [paths: readonly string[], endpoint: Endpoint | undefined][] = [
 				[["/v1/responses", "/openai/chat/completions"], "chat"],
 				[["/OPENAI/v1/responses/"], "responses"],
 				[["/v1beta/chat/completions"], "chat"],
+				[["/V1Beta/Responses/"], "responses"],
+				[["v1/responses"], "responses"],
+				[["/openai/chat/completions"], "chat"],
+				// The deployment path does not count, so this list names Responses alone.
+				[["/v1/responses", "/openai/deployments/example/chat/completions"], "responses"],
+				[["/v2/responses"], undefined],
+				[["/v1/v1/responses"], undefined],
 			];
 			expect(cases.map(([paths]) => serverValues(deployment({ supported_endpoints: [...paths] })).endpoint)).toEqual(
 				cases.map(([, endpoint]) => endpoint)

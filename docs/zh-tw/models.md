@@ -352,7 +352,7 @@
 }
 ```
 
-`supported_endpoints` 的路徑按結尾讀取, `/chat/completions` 或 `/responses`, LiteLLM 接受的任何前綴 (`/v1`、`/v1beta`、`/openai`) 之下皆可, 不分大小寫, 結尾斜線不計。一次性功能仍走聊天補全, 行內補全仍走 `/completions`; 兩者都不讀取該能力, 它只面向聊天請求。
+`supported_endpoints` 項目按 LiteLLM 的讀法讀取: 不分大小寫、去掉首尾斜線並補回一個開頭斜線, 再依次剝去一個 `/openai`、一個 `/v1beta`、一個 `/v1` 前綴; 剩下的必須整體等於 `/chat/completions` 或 `/responses`, 因此 Azure 部署路徑不算數。一次性功能仍走聊天補全, 行內補全仍走 `/completions`; 兩者都不讀取該能力, 它只面向聊天請求。
 
 ## 參數
 

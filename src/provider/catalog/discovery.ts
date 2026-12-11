@@ -136,15 +136,24 @@ function replayRequirementOf(providerName: string): boolean | null {
 }
 
 /**
- * LiteLLM reads a supported_endpoints entry under any of its prefixes (/v1, /v1beta, /openai), case aside and a
- * trailing slash aside (docs/proxy/model_management#reject-chat-calls-on-non-chat-models), so an entry is normalized
- * the same way once and read by the path it ends in.
+ * LiteLLM reads a supported_endpoints entry the way its endpoint_eligibility module does
+ * (docs/proxy/model_management#reject-chat-calls-on-non-chat-models): case folded, slashes trimmed, then one /openai,
+ * one /v1beta, and one /v1 prefix peeled in that order. So /openai/v1/responses names Responses, while an Azure
+ * deployment path (/openai/deployments/<name>/chat/completions) or a /v2 prefix names nothing.
  */
-const CHAT_ENDPOINT_SUFFIX = "/chat/completions";
-const RESPONSES_ENDPOINT_SUFFIX = "/responses";
+const CHAT_ENDPOINT_PATH = "/chat/completions";
+const RESPONSES_ENDPOINT_PATH = "/responses";
+const ENDPOINT_ENTRY = new RegExp(
+	`^(?:/openai)?(?:/v1beta)?(?:/v1)?(${CHAT_ENDPOINT_PATH}|${RESPONSES_ENDPOINT_PATH})$`
+);
 
-function normalizeEndpointPath(path: string): string {
-	return path.toLowerCase().replace(/\/$/, "");
+/** The chat or Responses path an entry names; undefined for every other entry. */
+function endpointPathOf(entry: string): string | undefined {
+	const bare = entry
+		.trim()
+		.replace(/^\/+|\/+$/g, "")
+		.toLowerCase();
+	return ENDPOINT_ENTRY.exec(`/${bare}`)?.[1];
 }
 
 /**
@@ -162,9 +171,9 @@ function endpointOf(
 	if (mode === "responses") {
 		return "responses";
 	}
-	const paths = (supportedEndpoints ?? []).map(normalizeEndpointPath);
-	const listsResponses = paths.some((path) => path.endsWith(RESPONSES_ENDPOINT_SUFFIX));
-	const listsChat = paths.some((path) => path.endsWith(CHAT_ENDPOINT_SUFFIX));
+	const paths = (supportedEndpoints ?? []).map(endpointPathOf);
+	const listsResponses = paths.includes(RESPONSES_ENDPOINT_PATH);
+	const listsChat = paths.includes(CHAT_ENDPOINT_PATH);
 	if (listsResponses && !listsChat) {
 		return "responses";
 	}
