@@ -298,7 +298,7 @@ Per field, the highest source that sets it wins - the same walk for every field,
 
 Two consequences worth knowing:
 
-- A `max_output_tokens` you set yourself - levels 1, 2, or 5 - counts as user-declared and is sent as-is when it becomes the wire `max_tokens`; so does a server limit every deployment declared, a provider-less `/v1/models` row excepted. Any catalog-derived value, the built-in floor, and that row count as guesses: the request default caps at 4096 ([the exception](#the-max_tokens-exception)). To lift the cap, write the `max_output_tokens` yourself.
+- A `max_output_tokens` you set yourself (levels 1, 2, or 5) counts as user-declared and goes out as-is when it becomes the wire value (`max_tokens` on chat, `max_output_tokens` on Responses); so does a server limit every deployment declared, a provider-less `/v1/models` row excepted. Any catalog-derived value, the built-in floor, and that row count as guesses: the request default caps at 4096 ([the exception](#the-max_tokens-exception)). To lift the cap, write `max_output_tokens` yourself.
 - The catalog levels (3 and 6) carry capabilities only, never cost fields, so a price can only come from the server's report or from you ([pricing](#pricing)).
 
 ### Pricing
@@ -379,7 +379,7 @@ The keys the provider owns on each endpoint are under [the pass-through contract
 Reasoning on a Responses model:
 
 - **Summaries show as thinking.** Reasoning summaries the server returns stream as thinking parts; the Thinking Effort control asks for them with its `"summary": "auto"`.
-- **The request opts out of a stored response.** `store` false asks the server not to keep the response for later retrieval, and `include` asks for the reasoning as encrypted content instead. The encrypted reasoning that comes back is replayed on the next turn, so an OpenAI reasoning model keeps its chain of thought across tool calls.
+- **The request opts out of a stored response.** `store` false asks the server not to keep the response for later retrieval, and `include` asks for the reasoning as encrypted content instead. The returned encrypted reasoning replays across a turn's tool calls; across user turns only once VS Code lets a Marketplace extension declare the Responses capability (the proposed `apiType`).
 
 Three chat-completions mechanisms do not apply on Responses: prompt-cache markers (`cache_control`), the parser that recovers tool calls a model wrote as text, and `replay_reasoning_content`.
 
