@@ -252,7 +252,7 @@ export function buildModelInfos(
 						tooltip,
 						family: familyFromProvider(provider),
 						maxInputTokens: constraints.maxInputTokens,
-						maxOutputTokens: constraints.maxOutputTokens,
+						maxOutputTokens: constraints.output.value,
 						capabilities: {
 							toolCalling: supportsTools(provider),
 							imageInput: vision,
@@ -284,7 +284,7 @@ export function buildModelInfos(
 						tooltip,
 						family: "litellm",
 						maxInputTokens: constraints.maxInputTokens,
-						maxOutputTokens: constraints.maxOutputTokens,
+						maxOutputTokens: constraints.output.value,
 						capabilities: {
 							toolCalling: true,
 							imageInput: vision,
@@ -349,7 +349,7 @@ export function buildModelInfos(
 						tooltip: `LiteLLM via the cheapest provider${serverCount > 1 ? ` on ${server.label}` : ""}`,
 						family: "litellm",
 						maxInputTokens: constraints.maxInputTokens,
-						maxOutputTokens: constraints.maxOutputTokens,
+						maxOutputTokens: constraints.output.value,
 						capabilities: aggregateCapabilities,
 						...aggregateConfigurationSchema,
 						litellm: { rawModelId: cheapestRaw, ...aggregateMetadata },
@@ -362,7 +362,7 @@ export function buildModelInfos(
 						tooltip: `LiteLLM via the fastest provider${serverCount > 1 ? ` on ${server.label}` : ""}`,
 						family: "litellm",
 						maxInputTokens: constraints.maxInputTokens,
-						maxOutputTokens: constraints.maxOutputTokens,
+						maxOutputTokens: constraints.output.value,
 						capabilities: aggregateCapabilities,
 						...aggregateConfigurationSchema,
 						litellm: { rawModelId: fastestRaw, ...aggregateMetadata },
@@ -381,7 +381,7 @@ export function buildModelInfos(
 						tooltip: `LiteLLM via ${p.provider}${serverCount > 1 ? ` on ${server.label}` : ""}`,
 						family: familyFromProvider(p),
 						maxInputTokens: constraints.maxInputTokens,
-						maxOutputTokens: constraints.maxOutputTokens,
+						maxOutputTokens: constraints.output.value,
 						capabilities: {
 							toolCalling: true,
 							imageInput: vision,
@@ -419,7 +419,7 @@ export function buildModelInfos(
 						tooltip,
 						family: familyFromProvider(base),
 						maxInputTokens: constraints.maxInputTokens,
-						maxOutputTokens: constraints.maxOutputTokens,
+						maxOutputTokens: constraints.output.value,
 						capabilities: {
 							toolCalling: false,
 							imageInput: vision,

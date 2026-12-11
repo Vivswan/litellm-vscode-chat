@@ -13,6 +13,7 @@ import {
 	discoveredCapabilityBaseline,
 	replaysReasoningContent,
 } from "../../../../provider/catalog/modelCatalog";
+import type { OutputLimitSource } from "../../../../provider/catalog/schemas";
 import type { TransportFetch } from "../../../../provider/transport/nodeHttpFetch";
 import type { BackoffSleep } from "../../../../provider/transport/retry";
 import { retryBudgetMs } from "../../../../provider/transport/retry";
@@ -433,42 +434,44 @@ describe("the endpoint a deployment's model info selects", () => {
 			]);
 			// The routes' own numbers reach the derivation untouched: 4096 stays the output limit, 32000 the window.
 			const derived = routesOf("routed").map((route) => deriveTokenConstraints(route));
-			expect(derived[0]?.maxOutputTokens).toBe(8192);
-			expect(derived[2]?.maxOutputTokens).toBe(4096);
+			expect(derived[0]?.output.value).toBe(8192);
+			expect(derived[2]?.output.value).toBe(4096);
 			expect(derived[3]?.contextLength).toBe(32000);
 			expect(limitsOf("nested")).toEqual([[300000, undefined]]);
 			// The rich listing reads a nested max_tokens as the output limit when max_output_tokens is absent; so does this one.
 			expect(limitsOf("legacy-nested")).toEqual([[undefined, 16384]]);
-			// A nested max_tokens equal to max_input_tokens is LiteLLM's copy of the input limit, never an output limit.
+			// A nested max_tokens equal to max_input_tokens is read as LiteLLM's input mirror, never as an output limit.
 			expect(limitsOf("mirrored")).toEqual([[65536, 2048]]);
-			// One that differs from max_input_tokens is an output limit LiteLLM could not have copied.
+			// One that differs from max_input_tokens is read as an output limit.
 			expect(limitsOf("distinct-nested")).toEqual([[32768, 2048]]);
 			// A route record's max_tokens is its output limit whatever stands beside it: the shape is not model_info.
 			const [sizedRoute] = routesOf("sized-route").map((route) => deriveTokenConstraints(route));
-			expect([sizedRoute?.maxOutputTokens, sizedRoute?.defaultMaxTokens]).toEqual([2048, 2048]);
+			expect([sizedRoute?.output.value, sizedRoute?.defaultMaxTokens]).toEqual([2048, 2048]);
 			const [equalRoute] = routesOf("equal-route").map((route) => deriveTokenConstraints(route));
-			expect(equalRoute?.maxOutputTokens).toBe(65536);
+			expect(equalRoute?.output.value).toBe(65536);
 			// An entry-level output limit never meets a route-level window it could exceed, and the fill under a declared
 			// window (context_length, else max_input_tokens) stays inside it: neither the advertised limit nor the request
-			// default passes the window.
-			const windows: [id: string, window: number, contextLength: number][] = [
-				["windowed", 16384, 16384],
-				["narrow", 2048, 2048],
-				["narrow-input", 2048, FLOOR_CONTEXT_LENGTH],
+			// default passes the window. A window under the floor fill is a ceiling, never a server report, so a user
+			// fallback output still fills under it at the walk.
+			const windows: [id: string, window: number, contextLength: number, source: OutputLimitSource][] = [
+				["windowed", 16384, 16384, "guess"],
+				["narrow", 2048, 2048, "ceiling"],
+				["narrow-input", 2048, FLOOR_CONTEXT_LENGTH, "ceiling"],
 			];
-			for (const [id, window, contextLength] of windows) {
+			for (const [id, window, contextLength, source] of windows) {
 				const [route] = routesOf(id).map((route) => deriveTokenConstraints(route));
 				expect(route?.contextLength).toBe(contextLength);
-				expect(route?.maxOutputTokens).toBeLessThanOrEqual(window);
+				expect(route?.output.value).toBeLessThanOrEqual(window);
 				expect(route?.defaultMaxTokens).toBeLessThanOrEqual(window);
+				expect([route?.output.source, route?.declaredWindow]).toEqual([source, window]);
 			}
 		}
 	);
 
 	test(
 		"LiteLLM's get_model_info writes max_tokens as max_output_tokens when that exists, else as a copy of " +
-			"max_input_tokens (utils.py), and a configured model_info overrides either (proxy_server.py): beside " +
-			"max_input_tokens only an equal max_tokens is the copy, any other is an output limit",
+			"max_input_tokens (utils.py), and a configured model_info overrides either field (proxy_server.py); the " +
+			"extension reads an equal max_tokens beside max_input_tokens as that mirror and any other as an output limit",
 		() => {
 			const rows: [modelInfo: Record<string, unknown>, output: number | undefined][] = [
 				[{ max_tokens: 16384 }, 16384],
@@ -478,10 +481,10 @@ describe("the endpoint a deployment's model info selects", () => {
 			];
 			for (const [modelInfo, output] of rows) {
 				const limits = deployment(modelInfo).limits;
-				expect([limits.maxOutputTokens, limits.defaultMaxTokens, limits.groundedMaxOutputTokens]).toEqual([
+				expect([limits.output.value, limits.defaultMaxTokens, limits.output.source]).toEqual([
 					output ?? FLOOR_MAX_OUTPUT_TOKENS,
 					output ?? guessedMaxTokensDefault(FLOOR_MAX_OUTPUT_TOKENS),
-					output,
+					output === undefined ? "guess" : "reported",
 				]);
 			}
 			expect(deployment({ max_input_tokens: 65536, max_tokens: 65536 }).limits.maxInputTokens).toBe(65536);
@@ -489,19 +492,28 @@ describe("the endpoint a deployment's model info selects", () => {
 	);
 
 	test(
-		"the server level of a merged pool carries the strictest output limit a deployment reported, never the floor " +
-			"fill the merge collapsed to: a deployment reporting none leaves the figure to the reporting one and keeps " +
-			"the request default under the cap",
+		"a merged pool advertises and serves the strictest output limit a deployment reported, never the floor fill of " +
+			"one that reported none: the fill protects the request default alone, and a pool where none reported keeps " +
+			"the floor off the server level",
 		() => {
 			const unreported = { max_input_tokens: 65536, max_tokens: 65536 };
 			const pool = mergeModelDeployments([
 				deployment(unreported),
 				deployment({ max_input_tokens: 65536, max_output_tokens: 32768 }),
 			]);
-			expect(serverValues(pool).max_output_tokens).toBe(32768);
+			expect([pool.limits.output.value, serverValues(pool).max_output_tokens]).toEqual([32768, 32768]);
 			expect(pool.limits.defaultMaxTokens).toBe(guessedMaxTokensDefault(FLOOR_MAX_OUTPUT_TOKENS));
 			const noneReported = mergeModelDeployments([deployment(unreported), deployment({})]);
+			expect(noneReported.limits.output).toEqual({ value: FLOOR_MAX_OUTPUT_TOKENS, source: "guess" });
 			expect(serverValues(noneReported)).not.toHaveProperty("max_output_tokens");
+			// A contributor that reported no output limit still bounds the pool by the window it declared: 16384 is the
+			// tightest figure the server itself stated, and the 16000 guess is no contributor once another reported.
+			const windowed = mergeModelDeployments([
+				deployment({ max_input_tokens: 16384 }),
+				deployment({ max_input_tokens: 65536, max_output_tokens: 32768 }),
+			]);
+			expect([windowed.limits.output.value, serverValues(windowed).max_output_tokens]).toEqual([16384, 16384]);
+			expect(windowed.limits.defaultMaxTokens).toBe(guessedMaxTokensDefault(FLOOR_MAX_OUTPUT_TOKENS));
 		}
 	);
 

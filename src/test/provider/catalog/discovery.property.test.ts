@@ -9,7 +9,7 @@ import {
 } from "../../../provider/catalog/discovery";
 import { deriveTokenConstraints } from "../../../provider/catalog/modelCatalog";
 import { buildModelInfos } from "../../../provider/catalog/registration";
-import type { LiteLLMProvider, ModelInfoFields } from "../../../provider/catalog/schemas";
+import type { LiteLLMProvider, ModelInfoFields, TokenConstraints } from "../../../provider/catalog/schemas";
 import { supportsTools } from "../../../provider/catalog/schemas";
 import { isHostCancellation } from "../../../provider/transport/cancellation";
 import { createServerClient } from "../../../provider/transport/clients";
@@ -47,8 +47,18 @@ const providerArb: fc.Arbitrary<LiteLLMProvider> = fc
 	})
 	.map((fields) => ({ provider: "some-provider", status: "active", ...fields }));
 
+/**
+ * The output a collapse advertises: the strictest reported figure bounded by every declared window, else the strictest
+ * fill. A fill is a guess, not a contributor, once any contributor reported.
+ */
+function strictestOutput(standalones: readonly TokenConstraints[]): number {
+	const reported = standalones.flatMap((c) => (c.output.source === "reported" ? [c.output.value] : []));
+	const windows = standalones.flatMap((c) => (c.declaredWindow === undefined ? [] : [c.declaredWindow]));
+	return reported.length > 0 ? Math.min(...reported, ...windows) : Math.min(...standalones.map((c) => c.output.value));
+}
+
 suite("provider/discovery deployment merge properties", () => {
-	test("merged token constraints never exceed any deployment's standalone constraints", () => {
+	test("merged token constraints never exceed any deployment's standalone constraints; the output follows the reporting deployments alone", () => {
 		fc.assert(
 			fc.property(fc.array(modelInfoArb, { minLength: 1, maxLength: 5 }), (infos) => {
 				const deployments = infos.map((modelInfo) =>
@@ -57,15 +67,16 @@ suite("provider/discovery deployment merge properties", () => {
 				const first = expectDefined(deployments[0]);
 				const merged = mergeModelDeployments([first, ...deployments.slice(1)]);
 				const mergedConstraints = merged.limits;
+				const detail = `merged ${JSON.stringify(mergedConstraints)} vs standalone ${JSON.stringify(deployments.map((d) => d.limits))}`;
+				assert.strictEqual(
+					mergedConstraints.output.value,
+					strictestOutput(deployments.map((d) => d.limits)),
+					`maxOutputTokens is not the reporting deployments' minimum ${detail}`
+				);
 
-				for (const [index, deployment] of deployments.entries()) {
+				for (const deployment of deployments) {
 					const standalone = deployment.limits;
-					const detail = `deployment ${index}: merged ${JSON.stringify(mergedConstraints)} vs standalone ${JSON.stringify(standalone)}`;
 					assert.ok(mergedConstraints.maxInputTokens <= standalone.maxInputTokens, `maxInputTokens exceeds ${detail}`);
-					assert.ok(
-						mergedConstraints.maxOutputTokens <= standalone.maxOutputTokens,
-						`maxOutputTokens exceeds ${detail}`
-					);
 					assert.ok(
 						mergedConstraints.defaultMaxTokens <= standalone.defaultMaxTokens,
 						`defaultMaxTokens exceeds ${detail}`
@@ -77,7 +88,7 @@ suite("provider/discovery deployment merge properties", () => {
 		);
 	});
 
-	test("group entries never advertise more than the relevant providers' standalone constraints", () => {
+	test("group entries never advertise more than the relevant providers' standalone constraints; the output follows the reporting routes alone", () => {
 		// Registration aggregates and the untooled base entry collapse through the same collapseTokenLimits home as
 		// deployment merging, so an inline formula (the shipped context-minus-output bug) fails here.
 		fc.assert(
@@ -93,12 +104,16 @@ suite("provider/discovery deployment merge properties", () => {
 				const [entryId, contributors] =
 					toolProviders.length > 0 ? (["multi:cheapest", toolProviders] as const) : (["multi", providers] as const);
 				const entry = expectDefined(infos.find((info) => info.id === entryId));
+				const standalones = contributors.map(deriveTokenConstraints);
+				const detail = `${entryId}: entry {maxInputTokens: ${entry.maxInputTokens}, maxOutputTokens: ${entry.maxOutputTokens}} vs standalone ${JSON.stringify(standalones)}`;
+				assert.strictEqual(
+					entry.maxOutputTokens,
+					strictestOutput(standalones),
+					`maxOutputTokens is not the reporting routes' minimum ${detail}`
+				);
 
-				for (const [index, provider] of contributors.entries()) {
-					const standalone = deriveTokenConstraints(provider);
-					const detail = `${entryId} contributor ${index}: entry {maxInputTokens: ${entry.maxInputTokens}, maxOutputTokens: ${entry.maxOutputTokens}} vs standalone ${JSON.stringify(standalone)}`;
+				for (const standalone of standalones) {
 					assert.ok(entry.maxInputTokens <= standalone.maxInputTokens, `maxInputTokens exceeds ${detail}`);
-					assert.ok(entry.maxOutputTokens <= standalone.maxOutputTokens, `maxOutputTokens exceeds ${detail}`);
 				}
 			}),
 			{ numRuns: NUM_RUNS, seed: SEED }

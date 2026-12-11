@@ -99,14 +99,27 @@ interface ReportedLimits {
 	readonly context: boolean;
 }
 
+/**
+ * What an output figure rests on; the server level carries a reported one alone.
+ *   reported -> the server's limit, in a pool bounded by the windows its routes declared
+ *   ceiling  -> a declared window under the floor fill bounds the fill; no server report, so a user fallback fills
+ *   guess    -> the built-in floor
+ */
+export type OutputLimitSource = "reported" | "ceiling" | "guess";
+
+export interface OutputLimit {
+	readonly value: number;
+	readonly source: OutputLimitSource;
+}
+
 export interface TokenConstraints {
-	/** The strictest output limit, a floor fill included: what registration advertises before the walk. */
-	readonly maxOutputTokens: number;
+	/** The output limit registration advertises, with what it rests on. */
+	readonly output: OutputLimit;
 
 	/**
-	 * The request's max_tokens when nothing configures one. A declared limit is sent whole; a floor fill is a guess, so
-	 * requests stay under DEFAULT_MAX_TOKENS_CAP while the advertised limit keeps the floor, and so is a provider-less
-	 * listing row's limit, the widest behind the name.
+	 * The request's max_tokens when nothing configures one. A reported limit is sent whole; a ceiling or a floor fill
+	 * is a guess, so requests stay under DEFAULT_MAX_TOKENS_CAP while the advertised limit keeps the fill, and so is a
+	 * provider-less listing row's limit, the widest behind the name.
 	 */
 	readonly defaultMaxTokens: number;
 
@@ -121,11 +134,8 @@ export interface TokenConstraints {
 	 */
 	readonly groundedMaxInputTokens: number | undefined;
 
-	/**
-	 * The strictest output limit a contributor reported: the server level's figure. Undefined when every contributor's
-	 * is a floor fill, which stays a default below a user fallback.
-	 */
-	readonly groundedMaxOutputTokens: number | undefined;
+	/** The window the record declared (context_length, else max_input_tokens); a pool's output never passes one. */
+	readonly declaredWindow: number | undefined;
 
 	readonly reported: ReportedLimits;
 }

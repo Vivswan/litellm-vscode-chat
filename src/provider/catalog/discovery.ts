@@ -27,10 +27,10 @@ import type { DiscoveryLog } from "./discoveryLog";
 import { discoveryLineWriter, failureKindOf, parseWire } from "./discoveryLog";
 import {
 	collapseTokenLimits,
-	declaredOutputLimit,
 	deriveListingRowConstraints,
 	deriveTokenConstraints,
 	endpointAcross,
+	modelInfoOutputLimit,
 	reportedReasoningLevels,
 } from "./modelCatalog";
 import { orderedReasoningLevels, resolveSupportedReasoningEfforts } from "./modelConfiguration";
@@ -216,7 +216,7 @@ function entryLimitsOf(raw: RawModelItem): EntryLimits {
 	return {
 		max_input_tokens:
 			normalizePositiveNumber(nested?.max_input_tokens) ?? normalizePositiveNumber(raw.max_input_tokens),
-		max_output_tokens: declaredOutputLimit(nested) ?? normalizePositiveNumber(raw.max_output_tokens),
+		max_output_tokens: modelInfoOutputLimit(nested) ?? normalizePositiveNumber(raw.max_output_tokens),
 	};
 }
 
@@ -298,7 +298,7 @@ export function mapModelInfoEntry(item: LiteLLMModelInfoItem): MappedModelInfo {
 	const toolSupport = item.model_info?.supports_function_calling ?? item.model_info?.supports_tool_choice ?? true;
 	const providerName = item.model_info?.litellm_provider ?? "litellm";
 	const maxInputTokens = normalizePositiveNumber(item.model_info?.max_input_tokens);
-	const maxOutputTokens = declaredOutputLimit(item.model_info);
+	const maxOutputTokens = modelInfoOutputLimit(item.model_info);
 	const maxTokens =
 		normalizePositiveNumber(item.model_info?.max_tokens) ?? normalizePositiveNumber(item.model_info?.max_output_tokens);
 
