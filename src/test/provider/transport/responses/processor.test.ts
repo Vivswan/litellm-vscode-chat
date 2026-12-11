@@ -1,0 +1,708 @@
+import * as assert from "node:assert";
+import * as vscode from "vscode";
+import { ResponsesStreamProcessor } from "../../../../provider/transport/responses/processor";
+import { RequestError } from "../../../../provider/transport/transportErrors";
+import type { DataPartCtor } from "../../../../shared/conversion/dataPart";
+import type { ThinkingPartCtor } from "../../../../shared/conversion/thinkingPart";
+import { encryptedReasoningStampSchema } from "../../../../shared/conversion/thinkingPart";
+import { expectDefined } from "../../../pureHelpers";
+import { collector, idSource, sseStream, toolCallsOf, visibleTextOf } from "../chat/streamingHelpers";
+
+suite("provider/transport/responses stream decoder", () => {
+	class FakeThinkingPart {
+		constructor(
+			public text: string,
+			public id?: string,
+			public metadata?: unknown
+		) {}
+	}
+	class FakeDataPart {
+		constructor(
+			public data: Uint8Array,
+			public mimeType: string
+		) {}
+	}
+	const thinkingCtor = FakeThinkingPart as unknown as ThinkingPartCtor;
+	const dataCtor = FakeDataPart as unknown as DataPartCtor;
+
+	type Event = Record<string, unknown>;
+
+	interface LogLine {
+		message: string;
+		data: unknown;
+	}
+
+	interface Harness {
+		parts: vscode.LanguageModelResponsePart[];
+		logs: LogLine[];
+		stream: ResponsesStreamProcessor;
+	}
+
+	function harness(hostToolName?: (wireName: string) => string): Harness {
+		const { parts, progress } = collector();
+		const logs: LogLine[] = [];
+		const log = (message: string, data?: unknown) => logs.push({ message, data });
+		const stream = new ResponsesStreamProcessor(idSource(), log, progress, thinkingCtor, dataCtor, { hostToolName });
+		return { parts, logs, stream };
+	}
+
+	/**
+	 * OpenAI's Responses streams carry an `event:` line beside each `data:` payload; the SSE reader ignores it, and the
+	 * payload's own type is what the decoder switches on, so a decoder keyed on the `event:` line would see nothing here.
+	 */
+	function sseOf(events: Event[]): string[] {
+		return events.map((event) => `event: ${String(event.type)}\ndata: ${JSON.stringify(event)}\n\n`);
+	}
+
+	async function play(h: Harness, events: Event[]): Promise<void> {
+		await h.stream.processStreamingResponse(sseStream(sseOf(events)), new vscode.CancellationTokenSource().token);
+	}
+
+	function thinkingPartsOf(parts: vscode.LanguageModelResponsePart[]): FakeThinkingPart[] {
+		return parts.flatMap((p) => (p instanceof FakeThinkingPart ? [p] : []));
+	}
+
+	function dataPartsOf(parts: vscode.LanguageModelResponsePart[], mimeType: string): FakeDataPart[] {
+		return parts.filter((p): p is FakeDataPart => p instanceof FakeDataPart && p.mimeType === mimeType);
+	}
+
+	function logsNamed(h: Harness, message: string): LogLine[] {
+		return h.logs.filter((line) => line.message === message);
+	}
+
+	function text(delta: string): Event {
+		return { type: "response.output_text.delta", item_id: "msg_1", output_index: 0, content_index: 0, delta };
+	}
+
+	function callItem(id: string, name: string, args: string): Event {
+		return { type: "function_call", id, call_id: `call_${id}`, name, arguments: args };
+	}
+
+	function callAdded(id: string, name: string, index: number): Event {
+		return { type: "response.output_item.added", output_index: index, item: callItem(id, name, "") };
+	}
+
+	function callArgs(id: string, index: number, delta: string): Event {
+		return { type: "response.function_call_arguments.delta", item_id: id, output_index: index, delta };
+	}
+
+	function callArgsByIndex(index: number, delta: string): Event {
+		return { type: "response.function_call_arguments.delta", output_index: index, delta };
+	}
+
+	function callArgsDone(id: string, index: number, args: string): Event {
+		return { type: "response.function_call_arguments.done", item_id: id, output_index: index, arguments: args };
+	}
+
+	function callDone(id: string, name: string, index: number, args: string): Event {
+		return { type: "response.output_item.done", output_index: index, item: callItem(id, name, args) };
+	}
+
+	function reasoningDone(id: string, summary: string[], encrypted?: string): Event {
+		return {
+			type: "response.output_item.done",
+			output_index: 0,
+			item: {
+				type: "reasoning",
+				id,
+				summary: summary.map((entry) => ({ type: "summary_text", text: entry })),
+				...(encrypted === undefined ? {} : { encrypted_content: encrypted }),
+			},
+		};
+	}
+
+	function imageDone(id: string, result: string, format?: string): Event {
+		return {
+			type: "response.output_item.done",
+			output_index: 1,
+			item: {
+				type: "image_generation_call",
+				id,
+				status: "completed",
+				result,
+				...(format === undefined ? {} : { output_format: format }),
+			},
+		};
+	}
+
+	const USAGE = {
+		input_tokens: 120,
+		output_tokens: 80,
+		total_tokens: 200,
+		input_tokens_details: { cached_tokens: 30 },
+		output_tokens_details: { reasoning_tokens: 10 },
+	};
+
+	function completed(usage: Record<string, unknown> = USAGE): Event {
+		return { type: "response.completed", sequence_number: 99, response: { id: "resp_1", status: "completed", usage } };
+	}
+
+	test("text then a function call emits the one-space hint and a tool call under the host's name with the server's call_id", async () => {
+		const h = harness((wireName) => `host_${wireName}`);
+
+		await play(h, [
+			text("Checking"),
+			callAdded("fc_1", "lookup", 1),
+			callArgs("fc_1", 1, '{"q":'),
+			callArgs("fc_1", 1, '"x"}'),
+			callArgsDone("fc_1", 1, '{"q":"x"}'),
+			callDone("fc_1", "lookup", 1, '{"q":"x"}'),
+			completed(),
+		]);
+
+		assert.strictEqual(visibleTextOf(h.parts), "Checking ", "the spacer separates the text from the call");
+		const calls = toolCallsOf(h.parts);
+		assert.strictEqual(calls.length, 1);
+		const call = expectDefined(calls[0]);
+		assert.strictEqual(call.callId, "call_fc_1", "the server's call_id, not a minted one");
+		assert.strictEqual(call.name, "host_lookup", "the host's name for the wire name");
+		assert.deepStrictEqual(call.input, { q: "x" });
+	});
+
+	// LiteLLM's bridge sometimes sends only the done event, OpenAI sends deltas and done, and the done event is the
+	// authoritative text when both arrive. doneArgs is what the final item itself carries.
+	const argumentChannels: { shape: string; events: Event[]; doneArgs: string; args: Record<string, unknown> }[] = [
+		{
+			shape: "deltas only",
+			events: [callAdded("fc_1", "lookup", 0), callArgs("fc_1", 0, '{"a":'), callArgs("fc_1", 0, "1}")],
+			doneArgs: "",
+			args: { a: 1 },
+		},
+		{
+			shape: "the arguments done event only",
+			events: [callAdded("fc_1", "lookup", 0), callArgsDone("fc_1", 0, '{"a":1}')],
+			doneArgs: "",
+			args: { a: 1 },
+		},
+		{
+			shape: "both, where the done event wins",
+			events: [callAdded("fc_1", "lookup", 0), callArgs("fc_1", 0, '{"a":1}'), callArgsDone("fc_1", 0, '{"a":2}')],
+			doneArgs: "",
+			args: { a: 2 },
+		},
+		{
+			shape: "the done item alone, with no added event before it",
+			events: [],
+			doneArgs: '{"a":3}',
+			args: { a: 3 },
+		},
+	];
+	for (const channel of argumentChannels) {
+		test(`arguments arrive via ${channel.shape}`, async () => {
+			const h = harness();
+
+			await play(h, [...channel.events, callDone("fc_1", "lookup", 0, channel.doneArgs), completed()]);
+
+			const calls = toolCallsOf(h.parts);
+			assert.strictEqual(calls.length, 1);
+			assert.deepStrictEqual(expectDefined(calls[0]).input, channel.args);
+		});
+	}
+
+	test("a repeated output_item.done for one item emits once", async () => {
+		const h = harness();
+
+		await play(h, [callDone("fc_1", "lookup", 0, '{"a":1}'), callDone("fc_1", "lookup", 0, '{"a":1}'), completed()]);
+
+		assert.strictEqual(toolCallsOf(h.parts).length, 1);
+	});
+
+	test("a done event naming the item by output_index alone retires it under its id too, so EOF flushes nothing", async () => {
+		const h = harness();
+		const doneByIndex: Event = {
+			type: "response.output_item.done",
+			output_index: 3,
+			item: { type: "function_call", call_id: "call_fc_3", name: "lookup", arguments: '{"a":1}' },
+		};
+
+		await play(h, [callAdded("fc_3", "lookup", 3), doneByIndex, completed()]);
+
+		assert.strictEqual(toolCallsOf(h.parts).length, 1, "the added event's id key must not keep a second copy pending");
+	});
+
+	test("an item reached by output_index alone and then by item_id alone is one call, not two", async () => {
+		const h = harness();
+		const addedByIndex: Event = {
+			type: "response.output_item.added",
+			output_index: 0,
+			item: { type: "function_call", call_id: "call_A", name: "lookup", arguments: "" },
+		};
+		const deltaById: Event = { type: "response.function_call_arguments.delta", item_id: "fc_A", delta: '{"x":1}' };
+		const doneByBoth: Event = {
+			type: "response.output_item.done",
+			output_index: 0,
+			item: { type: "function_call", id: "fc_A", call_id: "call_A", name: "lookup", arguments: "" },
+		};
+
+		await play(h, [addedByIndex, deltaById, doneByBoth, completed()]);
+
+		assert.deepStrictEqual(
+			toolCallsOf(h.parts).map((call) => [call.callId, call.input]),
+			[["call_A", { x: 1 }]],
+			"the two records are joined when the done event names both keys; nothing is left for EOF"
+		);
+	});
+
+	test("argument text with no item key goes nowhere, and a done item keyed by call_id alone emits once", async () => {
+		const h = harness();
+		const unkeyedArgs: Event = { type: "response.function_call_arguments.done", arguments: '{"x":1}' };
+		const doneByCallId: Event = {
+			type: "response.output_item.done",
+			item: { type: "function_call", call_id: "call_K", name: "lookup", arguments: '{"k":1}' },
+		};
+
+		await play(h, [
+			callAdded("fc_1", "lookup", 0),
+			unkeyedArgs,
+			callDone("fc_1", "lookup", 0, ""),
+			doneByCallId,
+			doneByCallId,
+			completed(),
+		]);
+
+		assert.deepStrictEqual(
+			toolCallsOf(h.parts).map((call) => [call.callId, call.name, call.input]),
+			[
+				["call_fc_1", "lookup", {}],
+				["call_K", "lookup", { k: 1 }],
+			],
+			"no phantom unknown_tool call at EOF, and the repeat of the call_id-keyed item is retired"
+		);
+	});
+
+	test("a done event naming a retired item beside an open alias retires the alias too", async () => {
+		const h = harness();
+		const addedByIndex: Event = {
+			type: "response.output_item.added",
+			output_index: 0,
+			item: { type: "function_call", call_id: "call_A", name: "lookup", arguments: "" },
+		};
+		const deltaById: Event = { type: "response.function_call_arguments.delta", item_id: "fc_A", delta: '{"x":1}' };
+		const doneByCallId: Event = {
+			type: "response.output_item.done",
+			item: { type: "function_call", call_id: "call_A", name: "lookup", arguments: '{"x":1}' },
+		};
+		const doneByAll: Event = {
+			type: "response.output_item.done",
+			output_index: 0,
+			item: { type: "function_call", id: "fc_A", call_id: "call_A", name: "lookup", arguments: '{"x":1}' },
+		};
+
+		await play(h, [addedByIndex, deltaById, doneByCallId, doneByAll, completed()]);
+
+		assert.deepStrictEqual(
+			toolCallsOf(h.parts).map((call) => [call.callId, call.input]),
+			[["call_A", { x: 1 }]],
+			"the alias the late event linked must not surface as an unknown_tool call at EOF"
+		);
+	});
+
+	test("an authoritative empty arguments.done under item_id outranks deltas that arrived under output_index", async () => {
+		const h = harness();
+		const addedByIndex: Event = {
+			type: "response.output_item.added",
+			output_index: 0,
+			item: { type: "function_call", call_id: "call_A", name: "lookup", arguments: "" },
+		};
+		const emptyDoneById: Event = { type: "response.function_call_arguments.done", item_id: "fc_A", arguments: "" };
+		const doneByBoth: Event = {
+			type: "response.output_item.done",
+			output_index: 0,
+			item: { type: "function_call", id: "fc_A", call_id: "call_A", name: "lookup", arguments: "" },
+		};
+
+		await play(h, [addedByIndex, callArgsByIndex(0, '{"x":1}'), emptyDoneById, doneByBoth, completed()]);
+
+		assert.deepStrictEqual(
+			toolCallsOf(h.parts).map((call) => [call.callId, call.input]),
+			[["call_A", {}]],
+			"joining must not restore the older JSON over the authoritative empty replacement"
+		);
+	});
+
+	test("two parallel function calls on different output_index keep their arguments apart, the second routed by index alone", async () => {
+		const h = harness();
+
+		await play(h, [
+			callAdded("fc_1", "alpha", 1),
+			callAdded("fc_2", "bravo", 2),
+			callArgs("fc_1", 1, '{"n":'),
+			callArgsByIndex(2, '{"m":'),
+			callArgs("fc_1", 1, "1}"),
+			callArgsByIndex(2, "2}"),
+			callDone("fc_1", "alpha", 1, ""),
+			callDone("fc_2", "bravo", 2, ""),
+			completed(),
+		]);
+
+		const calls = toolCallsOf(h.parts).map((call) => [call.name, call.input]);
+		assert.deepStrictEqual(calls, [
+			["alpha", { n: 1 }],
+			["bravo", { m: 2 }],
+		]);
+	});
+
+	test("a reasoning item streams its summary, then its encrypted content rides an empty part stamped for history", async () => {
+		const h = harness();
+
+		await play(h, [
+			{ type: "response.output_item.added", output_index: 0, item: { type: "reasoning", id: "rs_1", summary: [] } },
+			{ type: "response.reasoning_summary_text.delta", item_id: "rs_1", output_index: 0, delta: "Think" },
+			{ type: "response.reasoning_summary_text.delta", item_id: "rs_1", output_index: 0, delta: "ing" },
+			reasoningDone("rs_1", ["Thinking"], "gAAAAopaque"),
+			completed(),
+		]);
+
+		const thinking = thinkingPartsOf(h.parts);
+		assert.deepStrictEqual(
+			thinking.map((part) => [part.text, part.id]),
+			[
+				["Think", "rs_1"],
+				["ing", "rs_1"],
+				["", "rs_1"],
+			],
+			"the streamed summary is not repeated from the done item"
+		);
+		const stamp = encryptedReasoningStampSchema.safeParse(expectDefined(thinking[2]).metadata);
+		assert.ok(stamp.success, "the metadata is the shape messages.ts reads back as encrypted reasoning");
+		assert.deepStrictEqual(stamp.data, { type: "reasoning", id: "rs_1", encrypted_content: "gAAAAopaque" });
+	});
+
+	test("a reasoning item whose summary never streamed emits the summary text once, paragraphs apart", async () => {
+		const h = harness();
+
+		await play(h, [reasoningDone("rs_2", ["First", "Second"], "gAAAAopaque"), completed()]);
+
+		const thinking = thinkingPartsOf(h.parts);
+		assert.deepStrictEqual(
+			thinking.map((part) => [part.text, part.id]),
+			[
+				["First\n\nSecond", "rs_2"],
+				["", "rs_2"],
+			]
+		);
+	});
+
+	test("an empty reasoning delta does not count as streamed text, so the final summary still goes out", async () => {
+		const h = harness();
+
+		await play(h, [
+			{ type: "response.reasoning_summary_text.delta", item_id: "rs_3", output_index: 0, delta: "" },
+			reasoningDone("rs_3", ["Only here"]),
+			completed(),
+		]);
+
+		assert.deepStrictEqual(
+			thinkingPartsOf(h.parts).map((part) => part.text),
+			["", "Only here"]
+		);
+	});
+
+	test("a repeated reasoning done item emits its summary and stamp once", async () => {
+		const h = harness();
+
+		await play(h, [
+			reasoningDone("rs_4", ["Once"], "gAAAAopaque"),
+			reasoningDone("rs_4", ["Once"], "gAAAAopaque"),
+			completed(),
+		]);
+
+		assert.deepStrictEqual(
+			thinkingPartsOf(h.parts).map((part) => part.text),
+			["Once", ""],
+			"a second stamp would become a second reasoning item in the replayed history"
+		);
+	});
+
+	test("response.failed throws the classified stream error, and the ignored-event count logs once", async () => {
+		const h = harness();
+
+		await assert.rejects(
+			() =>
+				play(h, [
+					{ type: "response.created", response: { id: "resp_1" } },
+					text("partial"),
+					{
+						type: "response.failed",
+						response: { id: "resp_1", status: "failed", error: { code: "server_error", message: "upstream died" } },
+					},
+				]),
+			(e: unknown) => {
+				assert.ok(e instanceof RequestError, `expected a RequestError, got ${String(e)}`);
+				assert.strictEqual(e.kind, "http");
+				assert.ok(
+					e.message.endsWith("\n\nDetails: LiteLLM stream error response.failed (server_error): upstream died"),
+					`the event class and the envelope fields ride the detail line: ${e.message}`
+				);
+				return true;
+			}
+		);
+
+		assert.strictEqual(visibleTextOf(h.parts), "partial", "text emitted before the failure stands");
+		assert.deepStrictEqual(
+			logsNamed(h, "Ignoring unhandled Responses events").map((line) => line.data),
+			[{ count: 1 }],
+			"the close runs exactly once on the error path"
+		);
+	});
+
+	test("an error event throws the classified stream error, and the retained usage logs once", async () => {
+		const h = harness();
+
+		await assert.rejects(
+			() =>
+				play(h, [
+					text("partial"),
+					completed(),
+					{ type: "error", code: "server_error", message: "boom", param: null, sequence_number: 7 },
+				]),
+			(e: unknown) => {
+				assert.ok(e instanceof RequestError, `expected a RequestError, got ${String(e)}`);
+				assert.ok(
+					e.message.endsWith("\n\nDetails: LiteLLM stream error error (server_error): boom"),
+					`the event class and the envelope fields ride the detail line: ${e.message}`
+				);
+				return true;
+			}
+		);
+
+		assert.strictEqual(logsNamed(h, "Token usage").length, 1, "the emitter closed exactly once");
+		assert.strictEqual(dataPartsOf(h.parts, "usage").length, 0, "a failed request has no trailers");
+	});
+
+	test("an error event behind a [DONE] frame does not fail the reply, and decoding goes on past the frame", async () => {
+		const h = harness();
+		const frames = [
+			...sseOf([text("done")]),
+			"data: [DONE]\n\n",
+			...sseOf([{ type: "error", code: "server_error", message: "late", param: null }, completed()]),
+		];
+
+		await h.stream.processStreamingResponse(sseStream(frames), new vscode.CancellationTokenSource().token);
+
+		assert.strictEqual(visibleTextOf(h.parts), "done");
+		assert.strictEqual(dataPartsOf(h.parts, "usage").length, 1, "the usage behind the frame still reached the trailer");
+	});
+
+	test("response.incomplete by the output limit turns an unparsable pending call into the output-limit error", async () => {
+		const h = harness();
+
+		await assert.rejects(
+			() =>
+				play(h, [
+					callAdded("fc_1", "lookup", 0),
+					callArgs("fc_1", 0, '{"q":"unfin'),
+					{
+						type: "response.incomplete",
+						response: {
+							id: "resp_1",
+							status: "incomplete",
+							incomplete_details: { reason: "max_output_tokens" },
+							usage: USAGE,
+						},
+					},
+				]),
+			(e: unknown) => {
+				assert.ok(e instanceof Error, `expected an Error, got ${String(e)}`);
+				assert.ok(
+					e.message.startsWith("The response hit the model's output limit in the middle of a tool call"),
+					`the advice points at the output limit: ${e.message}`
+				);
+				return true;
+			}
+		);
+
+		assert.strictEqual(toolCallsOf(h.parts).length, 0);
+		assert.strictEqual(logsNamed(h, "Token usage").length, 1, "the emitter closed exactly once");
+	});
+
+	// A pending call with no argument bytes: the empty object on a complete stream, a classified cut under the limit.
+	for (const cut of [false, true]) {
+		test(`a pending call with empty arguments at EOF ${cut ? "classifies under the output limit" : "runs with no arguments"}`, async () => {
+			const h = harness();
+			const ending: Event = cut
+				? {
+						type: "response.incomplete",
+						response: { id: "resp_1", incomplete_details: { reason: "max_output_tokens" }, usage: USAGE },
+					}
+				: completed();
+			const run = play(h, [callAdded("fc_1", "lookup", 0), ending]);
+
+			if (cut) {
+				await assert.rejects(run, /output limit/);
+				assert.strictEqual(toolCallsOf(h.parts).length, 0);
+				return;
+			}
+			await run;
+			assert.deepStrictEqual(expectDefined(toolCallsOf(h.parts)[0]).input, {});
+		});
+	}
+
+	test("usage from response.completed reaches the usage trailer under the chat keys", async () => {
+		const h = harness();
+
+		await play(h, [text("ok"), completed()]);
+
+		const usages = dataPartsOf(h.parts, "usage").map(
+			(part) => JSON.parse(new TextDecoder().decode(part.data)) as Record<string, unknown>
+		);
+		assert.deepStrictEqual(usages, [
+			{
+				prompt_tokens: 120,
+				completion_tokens: 80,
+				total_tokens: 200,
+				prompt_tokens_details: { cached_tokens: 30 },
+				completion_tokens_details: { reasoning_tokens: 10 },
+			},
+		]);
+		assert.deepStrictEqual(
+			logsNamed(h, "Token usage").map((line) => line.data),
+			[
+				{
+					prompt_tokens: 120,
+					completion_tokens: 80,
+					total_tokens: 200,
+					"prompt_tokens_details.cached_tokens": 30,
+					"completion_tokens_details.reasoning_tokens": 10,
+				},
+			]
+		);
+	});
+
+	test("a url_citation annotation becomes the Sources trailer", async () => {
+		const h = harness();
+
+		await play(h, [
+			text("See"),
+			{
+				type: "response.output_text.annotation.added",
+				item_id: "msg_1",
+				output_index: 0,
+				content_index: 0,
+				annotation_index: 0,
+				annotation: {
+					type: "url_citation",
+					url: "https://example.com/doc",
+					title: "Doc",
+					start_index: 0,
+					end_index: 3,
+				},
+			},
+			completed(),
+		]);
+
+		assert.strictEqual(visibleTextOf(h.parts), "See\n\nSources:\n- [Doc](https://example.com/doc)");
+	});
+
+	test("cancellation mid-stream emits nothing further and throws nothing", async () => {
+		const h = harness();
+		const source = new vscode.CancellationTokenSource();
+		const encoder = new TextEncoder();
+		const chunks = [
+			sseOf([text("partial"), callAdded("fc_1", "lookup", 1), callArgs("fc_1", 1, '{"q":')]).join(""),
+			sseOf([callArgsDone("fc_1", 1, '{"q":"x"}'), callDone("fc_1", "lookup", 1, '{"q":"x"}'), completed()]).join(""),
+		];
+		let pulled = 0;
+		const body = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				const chunk = chunks[pulled];
+				pulled += 1;
+				if (chunk === undefined) {
+					controller.close();
+					return;
+				}
+				controller.enqueue(encoder.encode(chunk));
+				if (pulled === 1) {
+					source.cancel();
+				}
+			},
+		});
+
+		await h.stream.processStreamingResponse(body, source.token);
+
+		assert.strictEqual(
+			visibleTextOf(h.parts),
+			"partial ",
+			"the frames already read go out, the spacer with them; the token is checked before the next read"
+		);
+		assert.strictEqual(toolCallsOf(h.parts).length, 0, "the pending call is dropped, not flushed");
+		assert.strictEqual(logsNamed(h, "Invalid JSON for tool call").length, 0, "dropped silently");
+		assert.strictEqual(dataPartsOf(h.parts, "usage").length, 0);
+	});
+
+	// The format names the bytes; an absent one is the tool's documented default, png.
+	for (const format of ["png", undefined]) {
+		test(`an image_generation_call item ${format === undefined ? "without a format" : "in png"} becomes one image/png DataPart`, async () => {
+			const h = harness();
+			const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10]);
+
+			await play(h, [imageDone("ig_1", Buffer.from(bytes).toString("base64"), format), completed()]);
+
+			const images = dataPartsOf(h.parts, "image/png");
+			assert.strictEqual(images.length, 1);
+			assert.deepStrictEqual(Array.from(expectDefined(images[0]).data), Array.from(bytes));
+		});
+	}
+
+	test("a megabyte-scale image result decodes into one DataPart instead of overflowing V8's regex stack", async () => {
+		// Guards V8, the extension host's engine: bun's JavaScriptCore decoded this payload with the old regex too, so this
+		// suite is the one that can fail. The quartet regex decodeBase64Strict once used overflowed V8's backtrack stack on
+		// a 4.7 MB image (6.3 million base64 characters, a size the image tool's larger outputs reach) and aborted the reply.
+		const h = harness();
+		const bytes = new Uint8Array(4_721_124);
+		for (let i = 0; i < bytes.length; i += 1) {
+			bytes[i] = i % 251;
+		}
+
+		await play(h, [imageDone("ig_1", Buffer.from(bytes).toString("base64"), "png"), completed()]);
+
+		const images = dataPartsOf(h.parts, "image/png");
+		assert.strictEqual(images.length, 1);
+		assert.strictEqual(expectDefined(images[0]).data.length, bytes.length);
+	});
+
+	test("undecodable, unmapped, or non-string image formats are skipped with one log per request", async () => {
+		const h = harness();
+
+		await play(h, [
+			imageDone("ig_1", "%%%", "png"),
+			imageDone("ig_2", "AAAA", "svg"),
+			{
+				type: "response.output_item.done",
+				output_index: 1,
+				item: { type: "image_generation_call", id: "ig_3", result: "AAAA", output_format: 1 },
+			},
+			completed(),
+		]);
+
+		assert.strictEqual(h.parts.filter((p) => p instanceof FakeDataPart && p.mimeType !== "usage").length, 0);
+		assert.strictEqual(logsNamed(h, "Skipping generated image: undecodable result or unsupported format").length, 1);
+	});
+
+	test("lifecycle events are ignored and counted once, never named", async () => {
+		const h = harness();
+
+		await play(h, [
+			{ type: "response.created", response: { id: "resp_1" } },
+			{ type: "response.in_progress", response: { id: "resp_1" } },
+			{
+				type: "response.output_item.added",
+				output_index: 0,
+				item: { type: "message", id: "msg_1", role: "assistant" },
+			},
+			{ type: "response.content_part.added", item_id: "msg_1", output_index: 0, content_index: 0 },
+			text("hi"),
+			{ type: "response.output_text.done", item_id: "msg_1", output_index: 0, content_index: 0, text: "hi" },
+			{ type: "response.content_part.done", item_id: "msg_1", output_index: 0, content_index: 0 },
+			{ type: "response.output_item.done", output_index: 0, item: { type: "message", id: "msg_1", role: "assistant" } },
+			completed(),
+		]);
+
+		assert.strictEqual(visibleTextOf(h.parts), "hi");
+		assert.deepStrictEqual(
+			logsNamed(h, "Ignoring unhandled Responses events").map((line) => line.data),
+			[{ count: 7 }]
+		);
+		assert.ok(!JSON.stringify(h.logs).includes("response.created"), "event type strings never reach the logs");
+	});
+});
