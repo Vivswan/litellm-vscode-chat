@@ -168,10 +168,12 @@ async function runToolFlow(flow: ConversationFlow): Promise<void> {
 }
 
 /**
- * Registers the flows' tests in the calling suite: the walks, the tool flow, then the route check, which reads every
- * request logged since this function's own setup ran (the proxy forwards a chat body either way, so only the log
- * tells). Hooks run in registration order, so a suite registers its setup first and the route probe's requests stay
- * out of the check; a test the suite registered before calling this runs before the check and is covered by it.
+ * Registers the flows' tests in the calling suite: the walks, the tool flow, then the route check. The check reads the
+ * "Sending chat request" log lines the extension wrote since this function's own setup ran, so every caller pins its
+ * expectedPath against the URL the extension chose, not against what the fake received.
+ *
+ *   hooks run in registration order     -> a suite registers its setup first, and the route probe's requests stay out
+ *   a test registered before this call  -> runs before the check and is covered by it
  */
 export function conversationFlowTests(flow: ConversationFlow): void {
 	let logLinesBefore = 0;

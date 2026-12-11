@@ -312,15 +312,14 @@ function encryptedContentOf(request: ResponsesRequest, item: Extract<OpenItem, {
 
 /**
  * The chat usage keys the Responses usage has names for. The cache counts arrive nested under prompt_tokens_details on
- * OpenAI chunks (cached_tokens, cache_write_tokens) and in LiteLLM's spelling, cache_creation_input_tokens, nested or
- * at the usage root on its Anthropic routes; the extension reads the cache_creation spellings the same way
- * (streaming/usage.ts).
+ * OpenAI chunks (cached_tokens, cache_write_tokens), and LiteLLM's Anthropic routes put cache_creation_input_tokens at
+ * the usage root; the extension reads that spelling nested as well (streaming/usage.ts), so the fake does too. A count
+ * is a finite number, as the extension's reader has it (a literal like 1e999 parses to Infinity and would serialize as
+ * null), and non-negative here; anything else lets the next spelling through.
  */
 function usageOf(chat: Record<string, unknown>): ResponseUsage {
-	const first = (...values: unknown[]): number => {
-		const found = values.find((value) => typeof value === "number");
-		return typeof found === "number" ? found : 0;
-	};
+	const isCount = (value: unknown): value is number => Number.isFinite(value) && (value as number) >= 0;
+	const first = (...values: unknown[]): number => values.find(isCount) ?? 0;
 	const prompt = isRecord(chat.prompt_tokens_details) ? chat.prompt_tokens_details : {};
 	const completion = isRecord(chat.completion_tokens_details) ? chat.completion_tokens_details : {};
 	return {
@@ -729,11 +728,16 @@ function writtenText(chunk: unknown): string {
 	return "";
 }
 
+/** A response still able to carry bytes: neither ended nor destroyed. */
+function isOpen(res: ServerResponse): boolean {
+	return !res.destroyed && !res.writableEnded;
+}
+
 /**
- * Counts a frame's stamps issued the moment that frame is written. The written bytes are matched to the frame they
- * are, never searched for a stamp, so a stamp quoted inside assistant text is text. playScenario owns the pacing and
- * the socket's death, so the writes are watched instead of hooked; a frame the peer's disconnect suppresses issues
- * nothing.
+ * Counts a frame's stamps issued once the write carrying that frame completes: the boolean a write returns is
+ * backpressure as well, so the callback decides. The bytes are matched to the frame they are, never searched for a
+ * stamp, so a stamp quoted inside assistant text is text. playScenario writes each frame as one Buffer argument, so
+ * the callback slot is free.
  */
 function issueOnWrite(
 	res: ServerResponse,
@@ -742,11 +746,29 @@ function issueOnWrite(
 	frameStamps: ReadonlyArray<readonly ReasoningStamp[]>
 ): void {
 	const stampsByFrame = new Map(frames.map((frame, index) => [frame, frameStamps[index] ?? []]));
-	const write = res.write.bind(res) as (...args: unknown[]) => boolean;
-	res.write = ((chunk: unknown, ...rest: unknown[]): boolean => {
-		issue(state, stampsByFrame.get(writtenText(chunk)) ?? []);
-		return write(chunk, ...rest);
+	const write = res.write.bind(res) as (
+		chunk: unknown,
+		callback?: (error: Error | null | undefined) => void
+	) => boolean;
+	res.write = ((chunk: unknown): boolean => {
+		const stamps = stampsByFrame.get(writtenText(chunk)) ?? [];
+		if (stamps.length === 0 || !isOpen(res)) {
+			return write(chunk);
+		}
+		return write(chunk, (error) => {
+			if (!error) {
+				issue(state, stamps);
+			}
+		});
 	}) as typeof res.write;
+}
+
+/** Counts a body's stamps issued once the whole response is handed off; a response dead before it never finishes. */
+function issueOnFinish(res: ServerResponse, state: ResponsesState, stamps: readonly ReasoningStamp[]): void {
+	if (stamps.length === 0 || !isOpen(res)) {
+		return;
+	}
+	res.once("finish", () => issue(state, stamps));
 }
 
 /** The chat scenario the dispatcher chose, as the Responses route answers it. */
@@ -804,8 +826,10 @@ export function responsesReply(scenario: Scenario, request: ResponsesRequest): R
 }
 
 /**
- * Writes the reply to the socket. A stamp counts as issued the moment the bytes carrying it go out, so one the peer
- * never received (an abort's unsent tail, a frame a disconnect suppressed) stays foreign when it comes back.
+ * Writes the reply to the socket. A stamp counts as issued once the bytes carrying it are handed to the socket (the
+ * frame's write callback, the JSON body's finish event), so a stamp whose bytes never left (an abort's unsent tail, a
+ * frame a disconnect suppressed, a reply to a dead socket) stays foreign when it comes back. The guards skip the
+ * registration alone; what a dead response does with the write is the fake's writer's.
  */
 export function playResponses(res: ServerResponse, reply: ResponsesReply, state: ResponsesState): void {
 	switch (reply.type) {
@@ -813,8 +837,8 @@ export function playResponses(res: ServerResponse, reply: ResponsesReply, state:
 			playScenario(res, reply.scenario, false);
 			return;
 		case "json":
+			issueOnFinish(res, state, stampsOf(reply.response.output));
 			sendJson(res, 200, reply.response);
-			issue(state, stampsOf(reply.response.output));
 			return;
 		case "stream":
 			issueOnWrite(res, state, reply.scenario.frames, reply.frameStamps);

@@ -66,10 +66,23 @@ function pacedStampAfterText(first: string): Scenario {
 	};
 }
 
+/** A text reply whose usage trailer carries `cache` beside fixed prompt, completion, and total counts. */
+function cachedReply(cache: Record<string, unknown>): Scenario {
+	return {
+		type: "sse",
+		chunks: [
+			chunk({ role: "assistant", content: "cached" }),
+			chunk({}, "stop"),
+			{ choices: [], usage: { prompt_tokens: 30, completion_tokens: 2, total_tokens: 32, ...cache } },
+		],
+	};
+}
+
 // Hand-authored shapes the built-in library lacks: parallel calls whose argument deltas interleave across chunks (chat
 // allows it), one call's argument deltas interleaved with text, a call the output limit cuts off before its arguments,
 // a reasoning-only stream that aborts, a paced stream whose stamped reasoning item closes two frames in, usage trailers
-// whose cache-write count rides each nested spelling alone, and a finish reason that names an inherited object property.
+// whose cache-write count rides each nested spelling alone or a non-finite nested count beside a root one, and a finish
+// reason that names an inherited object property.
 scenarios.set("interleaved-calls", {
 	type: "sse",
 	chunks: [
@@ -104,38 +117,19 @@ scenarios.set("reasoning-then-drop", {
 	tail: "no-done",
 });
 scenarios.set("paced-stamp-after-text", pacedStampAfterText("first"));
-scenarios.set("usage-cache-write", {
-	type: "sse",
-	chunks: [
-		chunk({ role: "assistant", content: "cached" }),
-		chunk({}, "stop"),
-		{
-			choices: [],
-			usage: {
-				prompt_tokens: 30,
-				completion_tokens: 2,
-				total_tokens: 32,
-				prompt_tokens_details: { cached_tokens: 9, cache_write_tokens: 7 },
-			},
-		},
-	],
-});
-scenarios.set("usage-cache-creation-nested", {
-	type: "sse",
-	chunks: [
-		chunk({ role: "assistant", content: "cached" }),
-		chunk({}, "stop"),
-		{
-			choices: [],
-			usage: {
-				prompt_tokens: 30,
-				completion_tokens: 2,
-				total_tokens: 32,
-				prompt_tokens_details: { cached_tokens: 9, cache_creation_input_tokens: 7 },
-			},
-		},
-	],
-});
+scenarios.set("usage-cache-write", cachedReply({ prompt_tokens_details: { cached_tokens: 9, cache_write_tokens: 7 } }));
+scenarios.set(
+	"usage-cache-creation-nested",
+	cachedReply({ prompt_tokens_details: { cached_tokens: 9, cache_creation_input_tokens: 7 } })
+);
+// A server literal like 1e999 parses to Infinity, which serializes as null; the root count stands in for it.
+scenarios.set(
+	"usage-cache-creation-nonfinite",
+	cachedReply({
+		cache_creation_input_tokens: 7,
+		prompt_tokens_details: { cached_tokens: 9, cache_creation_input_tokens: Number.POSITIVE_INFINITY },
+	})
+);
 scenarios.set("finish-tostring", {
 	type: "sse",
 	chunks: [chunk({ role: "assistant", content: "done" }), chunk({}, "toString")],
@@ -161,9 +155,13 @@ function responsesBody(text: string, extra: Record<string, unknown> = {}): Recor
 	};
 }
 
+/** The socket a reply plays to: live, or destroyed before playback so the reply plays against a dead response. */
+type SocketFate = "live" | "destroyed";
+
 interface Serving {
 	reply: ResponsesReply;
 	state: ResponsesState;
+	socket: SocketFate;
 }
 
 /** The fake's side of one served request: its response, and the moment its socket closed, however it closed. */
@@ -182,6 +180,9 @@ const served: Served[] = [];
 const server = http.createServer((_req, res) => {
 	assert.ok(serving, "a test set what to serve");
 	served.push({ res, closed: once(res, "close").then(() => undefined) });
+	if (serving.socket === "destroyed") {
+		res.destroy();
+	}
 	playResponses(res, serving.reply, serving.state);
 });
 let baseUrl = "";
@@ -201,40 +202,44 @@ afterEach(() => {
 	served.length = 0;
 });
 
-interface Opened {
+interface Prepared {
 	state: ResponsesState;
 	/** The chat scenario the dispatcher chose. */
 	chat: Scenario;
 	/** What the route answers with. */
 	reply: ResponsesReply;
-	/** The peer's side of the socket, body unread. */
-	response: Response;
 	/** The rendering behind the reply, typed against the SDK; an abort never sends its tail. */
 	rendering: ResponsesRendering;
 }
 
-/** The fake's whole Responses path over one body, up to the socket: observe, dispatch, render, play, fetch. */
-async function open(body: Record<string, unknown>, state: ResponsesState): Promise<Opened> {
+interface Opened extends Prepared {
+	/** The peer's side of the socket, body unread. */
+	response: Response;
+}
+
+/** The fake's Responses path over one body up to the socket (observe, dispatch, render), set to play on the next request. */
+function prepare(body: Record<string, unknown>, state: ResponsesState, socket: SocketFate = "live"): Prepared {
 	const request = observeResponsesRequest(state, body);
 	const context: CommandContext = { request: chatRequestOf(body), scenarios };
 	const chat = (dispatchCommand(context) ?? fallbackReply(context)).scenario;
 	const reply = responsesReply(chat, request);
 	const chunks = chat.type === "error" || chat.type === "raw" ? [] : chat.chunks;
 	const rendering = renderResponses(chunks, request);
-	serving = { reply, state };
+	serving = { reply, state, socket };
+	return { state, chat, reply, rendering };
+}
+
+/** The whole path to the peer: prepared, then fetched over the loopback socket. */
+async function open(body: Record<string, unknown>, state: ResponsesState): Promise<Opened> {
+	const prepared = prepare(body, state);
 	// Bun's own fetch: the preload's happy-dom window swaps the global one for a same-origin-checking fetch.
 	const response = await Bun.fetch(baseUrl);
-	return { state, chat, reply, response, rendering };
+	return { ...prepared, response };
 }
 
 function expectBody(response: Response): ReadableStream<Uint8Array> {
 	assert.ok(response.body, "the reply has a body");
 	return response.body;
-}
-
-/** The body as the peer read it, to a clean end; a connection the fake drops rejects, as it would for the extension. */
-async function bodyText(response: Response): Promise<string> {
-	return Buffer.from(await response.arrayBuffer()).toString("utf8");
 }
 
 interface DroppedBody {
@@ -269,17 +274,9 @@ function bodyUntilDrop(response: Response): Promise<DroppedBody> {
 interface Played extends Opened {
 	/** The body as the peer read it. */
 	body: string;
-	/** The body's SSE payloads, read through the extension's own framing and parsed by its own parser. */
+	/** The body's SSE payloads: the chunks the Fetch body delivered, through the extension's framing, each parsed by its parser. */
 	payloads: Record<string, unknown>[];
 	parsed: ReadonlyArray<ResponsesEvent | undefined>;
-}
-
-/** The whole path, the body read to its clean end. */
-async function play(body: Record<string, unknown>, state = createResponsesState()): Promise<Played> {
-	const opened = await open(body, state);
-	const text = await bodyText(opened.response);
-	const payloads = opened.reply.type === "stream" ? await payloadsOf(text) : [];
-	return { ...opened, body: text, payloads, parsed: payloads.map((payload) => parseResponsesEvent(payload)) };
 }
 
 const NEVER_CANCELLED = {
@@ -287,21 +284,26 @@ const NEVER_CANCELLED = {
 	onCancellationRequested: () => ({ dispose() {} }),
 } as vscode.CancellationToken;
 
-/** The body's data payloads through the extension's own SSE framing, each parsed as JSON. */
-async function payloadsOf(body: string): Promise<Record<string, unknown>[]> {
-	const bytes = new TextEncoder().encode(body);
-	const stream = new ReadableStream<Uint8Array>({
-		start(controller) {
-			controller.enqueue(bytes);
-			controller.close();
-		},
-	});
+/** The body's data payloads through the extension's own SSE framing, chunked as the Fetch body delivered them, each parsed as JSON. */
+async function payloadsOf(body: ReadableStream<Uint8Array>): Promise<Record<string, unknown>[]> {
 	const payloads: Record<string, unknown>[] = [];
-	for await (const frame of sseFrames(stream, NEVER_CANCELLED)) {
+	for await (const frame of sseFrames(body, NEVER_CANCELLED)) {
 		assert.strictEqual(frame.kind, "data", "no [DONE] on this route");
 		payloads.push(JSON.parse((frame as { payload: string }).payload) as Record<string, unknown>);
 	}
 	return payloads;
+}
+
+/** The whole path, the body read to its clean end; a stream is teed, one branch the text, the other the framing's. */
+async function play(body: Record<string, unknown>, state = createResponsesState()): Promise<Played> {
+	const opened = await open(body, state);
+	if (opened.reply.type !== "stream") {
+		return { ...opened, body: await opened.response.text(), payloads: [], parsed: [] };
+	}
+	const [textBranch, frameBranch] = expectBody(opened.response).tee();
+	// Bun's own reader: the global Response is happy-dom's under the preload.
+	const [text, payloads] = await Promise.all([Bun.readableStreamToText(textBranch), payloadsOf(frameBranch)]);
+	return { ...opened, body: text, payloads, parsed: payloads.map((payload) => parseResponsesEvent(payload)) };
 }
 
 function typesOf(events: ReadonlyArray<{ type: string }>): string[] {
@@ -522,7 +524,8 @@ describe("fakeStack responses: the event grammar per scenario kind", () => {
 			],
 			tools: [WEATHER_TOOL],
 		});
-		// The conversion boundary: the call and its output keep one id, or the dispatcher would pair nothing.
+		// The conversion keeps the call's id on both the assistant call and the tool message. The dispatcher reads the
+		// last tool message by role, so the summary below is the output reaching it.
 		const messages = chatRequestOf(body).messages as Array<Record<string, unknown>>;
 		const assistant = messages[1] ?? {};
 		const tool = messages[2] ?? {};
@@ -584,6 +587,11 @@ describe("fakeStack responses: the event grammar per scenario kind", () => {
 			cached_tokens: 9,
 			cache_write_tokens: 7,
 		});
+		assert.deepStrictEqual(
+			await cacheDetails("usage-cache-creation-nonfinite"),
+			{ cached_tokens: 9, cache_write_tokens: 7 },
+			"a non-finite nested count falls through to the root count, as the extension's own usage read does"
+		);
 		assert.deepStrictEqual(await cacheDetails("usage-with-cache-tokens"), {
 			cached_tokens: 50,
 			cache_write_tokens: 150,
@@ -671,6 +679,24 @@ describe("fakeStack responses: the encrypted-reasoning round trip", () => {
 		const content = reasoningDone(parsed).encrypted_content;
 		assert.strictEqual(content?.startsWith(ENCRYPTED_REASONING_PREFIX) ?? false, stamped, "the stamp's prefix");
 		assert.strictEqual(state.encryptedReasoningIssued, stamped ? 1 : 0);
+	});
+
+	test.each([
+		{ route: "an SSE stream", extra: {} },
+		{ route: "a JSON reply", extra: { stream: false } },
+	])("a stamp counts only once its bytes went out: $route to a destroyed socket issues nothing", async ({ extra }) => {
+		// A count taken as the frame is handed to write, or as sendJson returns, would count a stamp the peer never saw.
+		const dead = createResponsesState();
+		prepare(responsesBody(`${COMMAND_SIGIL}think:1`, extra), dead, "destroyed");
+		await assert.rejects(Bun.fetch(baseUrl), "the peer's request failed: the socket died before any byte");
+		await lastServed().closed;
+		assert.strictEqual(dead.encryptedReasoningIssued, 0, "a write to a dead socket issues nothing");
+
+		// The control: the same reply over a live socket issues one, and the peer reads it.
+		const live = createResponsesState();
+		const { body } = await play(responsesBody(`${COMMAND_SIGIL}think:1`, extra), live);
+		assert.ok(body.includes(ENCRYPTED_REASONING_PREFIX), "the stamp is in the body that went out");
+		assert.strictEqual(live.encryptedReasoningIssued, 1);
 	});
 
 	test("a stamp counts as issued when its frame goes out, not when the reply is built: a peer that hangs up first never gets one", async () => {
@@ -844,12 +870,6 @@ describe("fakeStack responses: what goes out on the socket", () => {
 		assert.ok(!("output_text" in parsed), "output_text is the SDK's own join, never a wire field");
 	});
 
-	test("a non-streaming reasoning reply issues its stamp with the JSON body", async () => {
-		const { state, body } = await play(responsesBody(`${COMMAND_SIGIL}think:1`, { stream: false }));
-		assert.strictEqual(state.encryptedReasoningIssued, 1);
-		assert.ok(body.includes(ENCRYPTED_REASONING_PREFIX), "the stamp is in the body that went out");
-	});
-
 	test("an abort plays the chunks' frames, then kills the socket without closing the item or the response", async () => {
 		const opened = await open(responsesBody(`${COMMAND_SIGIL}abort:3`), createResponsesState());
 		const { text, dropped } = await bodyUntilDrop(opened.response);
@@ -864,11 +884,19 @@ describe("fakeStack responses: what goes out on the socket", () => {
 		assert.ok(dropped, "the peer's read failed instead of ending");
 	});
 
-	test("a paced stream keeps the chat pacing: the chunk delay per frame, one frame per chunk, each delta in its own", async () => {
-		const { reply, chat } = await play(responsesBody(`${COMMAND_SIGIL}stream:3:50`));
-		assert.strictEqual(streamScenario(reply).frameDelayMs, 50);
-		const frames = frameText(reply);
-		assert.strictEqual(frames.length, chunkCount(chat));
+	test("a paced stream keeps the chat pacing on the wire: the first frame reaches the peer before the fake has ended the response", async () => {
+		// Pins the delayed route's frameDelayMs: without it every frame and the end go out in one tick, before the peer
+		// reads a byte.
+		const opened = await open(responsesBody(`${COMMAND_SIGIL}stream:3:${PACE_MS}`), createResponsesState());
+		const reader = expectBody(opened.response).getReader();
+		const first = await reader.read();
+		assert.ok(first.value, "the first frame arrived");
+		assert.ok(!lastServed().res.writableEnded, "the response is still open when the first frame arrives");
+		const rest = await readRest(reader);
+		assert.ok(!rest.dropped, "the stream ended cleanly");
+		const frames = frameText(opened.reply);
+		assert.strictEqual(new TextDecoder().decode(first.value) + rest.text, frames.join(""), "every frame, in order");
+		assert.strictEqual(frames.length, chunkCount(opened.chat), "one frame per chat chunk");
 		const deltaFrames = frames.map((frame) => frame.split("event: response.output_text.delta\n").length - 1);
 		assert.deepStrictEqual(deltaFrames, [1, 1, 1, 0], "three text chunks, then the stop chunk's frame");
 	});
