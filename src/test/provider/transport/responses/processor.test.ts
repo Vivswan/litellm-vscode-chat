@@ -38,11 +38,25 @@ suite("provider/transport/responses stream decoder", () => {
 		stream: ResponsesStreamProcessor;
 	}
 
-	function harness(hostToolName?: (wireName: string) => string): Harness {
+	interface HarnessOptions {
+		/** The host's name for a wire tool name, as the provider's tool table maps it. */
+		hostToolName?: (wireName: string) => string;
+
+		/** Runs inside the host's progress callback, where a user's stop lands as a cancel while a part is reported. */
+		onPart?: (part: vscode.LanguageModelResponsePart) => void;
+	}
+
+	function harness({ hostToolName, onPart }: HarnessOptions = {}): Harness {
 		const { parts, progress } = collector();
 		const logs: LogLine[] = [];
 		const log = (message: string, data?: unknown) => logs.push({ message, data });
-		const stream = new ResponsesStreamProcessor(idSource(), log, progress, thinkingCtor, dataCtor, { hostToolName });
+		const reporting: vscode.Progress<vscode.LanguageModelResponsePart> = {
+			report: (part) => {
+				progress.report(part);
+				onPart?.(part);
+			},
+		};
+		const stream = new ResponsesStreamProcessor(idSource(), log, reporting, thinkingCtor, dataCtor, { hostToolName });
 		return { parts, logs, stream };
 	}
 
@@ -168,7 +182,7 @@ suite("provider/transport/responses stream decoder", () => {
 	}
 
 	test("text then a function call emits the one-space hint and a tool call under the host's name with the server's call_id", async () => {
-		const h = harness((wireName) => `host_${wireName}`);
+		const h = harness({ hostToolName: (wireName) => `host_${wireName}` });
 
 		await play(h, [
 			text("Checking"),
@@ -1092,13 +1106,90 @@ suite("provider/transport/responses stream decoder", () => {
 
 		assert.strictEqual(
 			visibleTextOf(h.parts),
-			"partial ",
-			"the frames already read go out, the spacer with them; the token is checked before the next read"
+			"",
+			"the frames a read buffered behind the cancel stay undispatched: the token is checked before each one"
 		);
 		assert.strictEqual(toolCallsOf(h.parts).length, 0, "the pending call is dropped, not flushed");
 		assert.strictEqual(logsNamed(h, "Invalid JSON for tool call").length, 0, "dropped silently");
 		assert.strictEqual(dataPartsOf(h.parts, "usage").length, 0);
 	});
+
+	/** The terminal payload alone carries the call, so one read can buffer it behind the text delta. */
+	const TERMINAL_LOOKUP = terminal("response.completed", [{ ...callItem("fc_1", "lookup", ""), status: "completed" }]);
+	const isTextPart = (part: vscode.LanguageModelResponsePart): boolean => part instanceof vscode.LanguageModelTextPart;
+	const isToolCallPart = (part: vscode.LanguageModelResponsePart): boolean =>
+		part instanceof vscode.LanguageModelToolCallPart;
+	// A user's stop lands as a cancel inside the progress callback. One read can buffer the terminal payload behind the
+	// text, and one terminal payload or one EOF flush can settle several calls, so the token is checked before each
+	// dispatch and between settlements, not only before the next read.
+	const cancelsFromCallback: {
+		shape: string;
+		reads: Event[][];
+		cancelOn: (part: vscode.LanguageModelResponsePart) => boolean;
+		text: string;
+		calls: string[];
+	}[] = [
+		{
+			shape: "the text delta, a second delta and the terminal call in the same read",
+			reads: [[text("partial"), text(" more"), TERMINAL_LOOKUP]],
+			cancelOn: isTextPart,
+			text: "partial",
+			calls: [],
+		},
+		{
+			shape: "the text delta, the terminal call in the next read",
+			reads: [[text("partial")], [TERMINAL_LOOKUP]],
+			cancelOn: isTextPart,
+			text: "partial",
+			calls: [],
+		},
+		{
+			shape: "the first of two calls one terminal payload settles",
+			reads: [
+				[terminal("response.completed", [ALPHA_ITEM, { ...callItem("fc_b", "beta", '{"n":2}'), status: "completed" }])],
+			],
+			cancelOn: isToolCallPart,
+			text: "",
+			calls: ["alpha"],
+		},
+		{
+			shape: "the first of two pending calls the EOF flush runs",
+			reads: [
+				[
+					callAdded("fc_a", "alpha", 0),
+					callArgs("fc_a", 0, '{"n":1}'),
+					callAdded("fc_b", "beta", 1),
+					callArgs("fc_b", 1, '{"n":2}'),
+					completed(),
+				],
+			],
+			cancelOn: isToolCallPart,
+			text: "",
+			calls: ["alpha"],
+		},
+	];
+	for (const row of cancelsFromCallback) {
+		test(`a cancel from the progress callback on ${row.shape} lets nothing more reach the host`, async () => {
+			const source = new vscode.CancellationTokenSource();
+			const h = harness({
+				onPart: (part) => {
+					if (row.cancelOn(part)) {
+						source.cancel();
+					}
+				},
+			});
+			const chunks = row.reads.map((events) => sseOf(events).join(""));
+
+			await h.stream.processStreamingResponse(sseStream(chunks), source.token);
+
+			assert.strictEqual(visibleTextOf(h.parts), row.text, "nothing past the part the host cancelled on, no spacer");
+			assert.deepStrictEqual(
+				toolCallsOf(h.parts).map((call) => call.name),
+				row.calls
+			);
+			assert.strictEqual(dataPartsOf(h.parts, "usage").length, 0, "a cancelled request has no trailers");
+		});
+	}
 
 	// The format names the bytes, in the SDK's vocabulary (png, webp, jpeg, gif, svg); an absent one is the tool's
 	// documented default, png. svg rides as image/svg+xml, the mime the chat decoder's image gate admits too. Each row's

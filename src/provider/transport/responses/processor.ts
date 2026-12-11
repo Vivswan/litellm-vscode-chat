@@ -378,6 +378,10 @@ export class ResponsesStreamProcessor {
 		let sawDone = false;
 		try {
 			for await (const frame of sseFrames(responseBody, token)) {
+				// One read can carry many frames, and the host may cancel from a progress callback between two of them.
+				if (token.isCancellationRequested) {
+					break;
+				}
 				if (frame.kind === "done") {
 					sawDone = true;
 					continue;
@@ -397,10 +401,10 @@ export class ResponsesStreamProcessor {
 					this._req.ignoredEvents += 1;
 					continue;
 				}
-				this.processEvent(event);
+				this.processEvent(event, token);
 			}
 			// Inside the try, after the loop: a failed read flushes nothing behind its error.
-			this.finishStream(!token.isCancellationRequested);
+			this.finishStream(token);
 		} finally {
 			this.closeRequest();
 		}
@@ -410,7 +414,7 @@ export class ResponsesStreamProcessor {
 	 * The error events throw the classified transport error, so a stream that dies after the 200 never ends as a silent
 	 * truncation.
 	 */
-	private processEvent(event: ResponsesEvent): void {
+	private processEvent(event: ResponsesEvent, token: vscode.CancellationToken): void {
 		switch (event.type) {
 			case "response.output_item.added":
 				this.itemAdded(event.item, event.output_index);
@@ -450,7 +454,7 @@ export class ResponsesStreamProcessor {
 				break;
 			case "response.completed":
 			case "response.incomplete":
-				this.responseEnded(event.response, event.type === "response.incomplete");
+				this.responseEnded(event.response, event.type === "response.incomplete", token);
 				break;
 			case "response.failed":
 				throw streamErrorFrame({ ...event.response.error, type: "response.failed" });
@@ -496,13 +500,17 @@ export class ResponsesStreamProcessor {
 	/**
 	 * The terminal payload is the full Response: a call whose own done event never came is settled by its output item
 	 * here, as output_item.done would have settled it. The event type says whether the response is incomplete; the
-	 * reason, which a server may omit, says only whether the output limit did it.
+	 * reason, which a server may omit, says only whether the output limit did it. Each settled call reaches the host at
+	 * once, so the host may cancel between two of them.
 	 */
-	private responseEnded(response: TerminalResponse, incomplete: boolean): void {
+	private responseEnded(response: TerminalResponse, incomplete: boolean, token: vscode.CancellationToken): void {
 		if (response.usage !== undefined) {
 			this._parts.retainUsage(chatUsageOf(response.usage));
 		}
 		for (const [index, item] of response.output.entries()) {
+			if (token.isCancellationRequested) {
+				break;
+			}
 			if (item !== undefined) {
 				this.settleTerminalItem(item, index, incomplete);
 			}
@@ -626,22 +634,25 @@ export class ResponsesStreamProcessor {
 	}
 
 	/**
-	 * finishedNormally is false only when the request was cancelled: the open calls are dropped. flushArgsText's
+	 * The open calls flush at EOF unless the request was cancelled. A cancel, before the flush or from a flushed call's
+	 * progress callback, drops the rest in silence: no further part, no end-of-stream error. flushArgsText's
 	 * empty-argument reading applies only to a complete, uncut stream: a call the output limit cut off before any
 	 * argument bytes classifies instead of running with arguments the model never sent.
 	 */
-	private finishStream(finishedNormally: boolean): void {
-		if (!finishedNormally) {
-			return;
-		}
-
+	private finishStream(token: vscode.CancellationToken): void {
 		const { responseCut } = this._req;
 		const emptyArgsAreNoArgs = responseCut !== "output_limit";
 		for (const call of this._req.calls.unfinished()) {
+			if (token.isCancellationRequested) {
+				return;
+			}
 			const argsText = emptyArgsAreNoArgs ? flushArgsText(call.args) : call.args;
 			if (!this.emitCall(call, argsText)) {
 				this.dropCall(argsText.length, responseCut === undefined ? "invalid_json" : "cut");
 			}
+		}
+		if (token.isCancellationRequested) {
+			return;
 		}
 
 		const { cutCalls, invalidJsonCalls } = this._req;
