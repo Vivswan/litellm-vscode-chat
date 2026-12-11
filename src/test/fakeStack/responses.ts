@@ -31,7 +31,7 @@ import type {
 } from "openai/resources/responses/responses";
 import { isRecord } from "../../shared/util/json";
 import type { Scenario } from "../scenarios";
-import { playScenario } from "../scenarios";
+import { playScenario, sendJson } from "../scenarios";
 
 /** Every encrypted_content this fake mints starts with it, so a host-side test can tell the fake's stamp apart. */
 export const ENCRYPTED_REASONING_PREFIX = "fake-encrypted-reasoning:";
@@ -691,12 +691,6 @@ function sseText(events: readonly ResponseStreamEvent[]): string {
 	return latin1(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""));
 }
 
-function jsonScenario(body: unknown): RawScenario {
-	const json = JSON.stringify(body);
-	const headers = { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(json)) };
-	return { type: "raw", statusCode: 200, headers, frames: [latin1(json)], tail: "end" };
-}
-
 function doneItemsOf(events: readonly ResponseStreamEvent[]): ResponseOutputItem[] {
 	return events.flatMap((event) => (event.type === "response.output_item.done" ? [event.item] : []));
 }
@@ -811,7 +805,7 @@ export function playResponses(res: ServerResponse, reply: ResponsesReply, state:
 			playScenario(res, reply.scenario, false);
 			return;
 		case "json":
-			playScenario(res, jsonScenario(reply.response), false);
+			sendJson(res, 200, reply.response);
 			issue(state, stampsOf(reply.response.output));
 			return;
 		case "stream":

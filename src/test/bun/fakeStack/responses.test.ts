@@ -4,8 +4,10 @@ import { once } from "node:events";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
+import type * as vscode from "vscode";
 import type { ResponsesEvent } from "../../../provider/transport/responses/wire";
 import { parseResponsesEvent } from "../../../provider/transport/responses/wire";
+import { sseFrames } from "../../../provider/transport/streaming/sse";
 import type { CommandContext } from "../../fakeStack/commands";
 import { COMMAND_SIGIL, dispatchCommand, fallbackReply } from "../../fakeStack/commands";
 import type { ReasoningStamp, ResponsesRendering, ResponsesReply, ResponsesState } from "../../fakeStack/responses";
@@ -24,8 +26,8 @@ import { BUILTIN_SCENARIOS, collapseChunks } from "../../scenarios";
 
 /**
  * The fake's /v1/responses route is pinned from both sides without docker. Every reply travels over a loopback
- * node:http socket, as the fake server plays it, and the tests read the bytes back through the extension's own event
- * parser, exactly where the decoder acts; the rendering behind the bytes is typed against the
+ * node:http socket, as the fake server plays it, and the tests read the bytes back through the extension's own SSE
+ * framing and event parser, exactly where the decoder acts; the rendering behind the bytes is typed against the
  * installed openai package (an SDK rename fails the typecheck). Drifts this catches: a field the decoder reads that the
  * fake stopped sending, an event order the docker-responses-native leg would then misreport, a rendering that disagrees
  * with the chat route's own collapse of the same chunks, and the encrypted-reasoning round trip the leg asserts through
@@ -260,16 +262,30 @@ interface Played extends Opened {
 async function play(body: Record<string, unknown>, state = createResponsesState()): Promise<Played> {
 	const opened = await open(body, state);
 	const text = await bodyText(opened.response);
-	const payloads = opened.reply.type === "stream" ? payloadsOf(text) : [];
+	const payloads = opened.reply.type === "stream" ? await payloadsOf(text) : [];
 	return { ...opened, body: text, payloads, parsed: payloads.map((payload) => parseResponsesEvent(payload)) };
 }
 
-/** The body's data payloads, each block's data line parsed as JSON. */
-function payloadsOf(body: string): Record<string, unknown>[] {
-	return body
-		.split("\n\n")
-		.filter((block) => block.startsWith("event: "))
-		.map((block) => JSON.parse(block.slice(block.indexOf("\ndata: ") + "\ndata: ".length)) as Record<string, unknown>);
+const NEVER_CANCELLED = {
+	isCancellationRequested: false,
+	onCancellationRequested: () => ({ dispose() {} }),
+} as vscode.CancellationToken;
+
+/** The body's data payloads through the extension's own SSE framing, each parsed as JSON. */
+async function payloadsOf(body: string): Promise<Record<string, unknown>[]> {
+	const bytes = new TextEncoder().encode(body);
+	const stream = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.enqueue(bytes);
+			controller.close();
+		},
+	});
+	const payloads: Record<string, unknown>[] = [];
+	for await (const frame of sseFrames(stream, NEVER_CANCELLED)) {
+		assert.strictEqual(frame.kind, "data", "no [DONE] on this route");
+		payloads.push(JSON.parse((frame as { payload: string }).payload) as Record<string, unknown>);
+	}
+	return payloads;
 }
 
 function typesOf(events: ReadonlyArray<{ type: string }>): string[] {
@@ -787,7 +803,7 @@ describe("fakeStack responses: what goes out on the socket", () => {
 		assert.strictEqual(deltas.join(""), text);
 	});
 
-	test("a non-streaming request gets the complete response object as JSON", async () => {
+	test("a non-streaming request gets the complete response object as JSON, through the shared sendJson", async () => {
 		const { response, body, reply } = await play(responsesBody(`${COMMAND_SIGIL}echo:plain`, { stream: false }));
 		assert.strictEqual(reply.type, "json");
 		assert.strictEqual(response.status, 200);
