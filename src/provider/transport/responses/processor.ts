@@ -14,11 +14,16 @@ import { streamErrorFrame } from "../transportErrors";
 import type { ResponsesEvent, ResponsesOutputItem, ResponsesUsage } from "./wire";
 import { parseResponsesEvent } from "./wire";
 
-/** The image tool's output formats this decoder hands the host, each mapped to the mime stamped on the DataPart. */
+/**
+ * The image tool's output formats (the SDK's vocabulary) this decoder hands the host, each mapped to the mime stamped on
+ * the DataPart. svg rides as the chat decoder admits it: an image/* mime past the safe-mime gate goes out as a part.
+ */
 const IMAGE_FORMAT_MIMES: Readonly<Record<string, string>> = {
 	png: "image/png",
 	jpeg: "image/jpeg",
 	webp: "image/webp",
+	gif: "image/gif",
+	svg: "image/svg+xml",
 };
 
 type FunctionCallItem = Extract<ResponsesOutputItem, { type: "function_call" }>;

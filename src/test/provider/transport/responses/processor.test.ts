@@ -685,15 +685,27 @@ suite("provider/transport/responses stream decoder", () => {
 		assert.strictEqual(dataPartsOf(h.parts, "usage").length, 0);
 	});
 
-	// The format names the bytes; an absent one is the tool's documented default, png.
-	for (const format of ["png", undefined]) {
-		test(`an image_generation_call item ${format === undefined ? "without a format" : "in png"} becomes one image/png DataPart`, async () => {
+	// The format names the bytes, in the SDK's vocabulary (png, webp, jpeg, gif, svg); an absent one is the tool's
+	// documented default, png. svg rides as image/svg+xml, the mime the chat decoder's image gate admits too. Each row's
+	// bytes are its own format's opening; the decoder never sniffs them.
+	const PNG_SIGNATURE = Uint8Array.from([137, 80, 78, 71, 13, 10]);
+	const imageFormats: { format: string | undefined; mime: string; bytes: Uint8Array }[] = [
+		{ format: "png", mime: "image/png", bytes: PNG_SIGNATURE },
+		{ format: undefined, mime: "image/png", bytes: PNG_SIGNATURE },
+		{ format: "gif", mime: "image/gif", bytes: new TextEncoder().encode("GIF89a") },
+		{
+			format: "svg",
+			mime: "image/svg+xml",
+			bytes: new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>"),
+		},
+	];
+	for (const { format, mime, bytes } of imageFormats) {
+		test(`an image_generation_call item ${format === undefined ? "without a format" : `in ${format}`} becomes one ${mime} DataPart`, async () => {
 			const h = harness();
-			const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10]);
 
 			await play(h, [imageDone("ig_1", Buffer.from(bytes).toString("base64"), format), completed()]);
 
-			const images = dataPartsOf(h.parts, "image/png");
+			const images = dataPartsOf(h.parts, mime);
 			assert.strictEqual(images.length, 1);
 			assert.deepStrictEqual(Array.from(expectDefined(images[0]).data), Array.from(bytes));
 		});
@@ -721,7 +733,7 @@ suite("provider/transport/responses stream decoder", () => {
 
 		await play(h, [
 			imageDone("ig_1", "%%%", "png"),
-			imageDone("ig_2", "AAAA", "svg"),
+			imageDone("ig_2", "AAAA", "bmp"),
 			{
 				type: "response.output_item.done",
 				output_index: 1,
