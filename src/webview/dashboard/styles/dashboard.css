@@ -1418,6 +1418,13 @@
 		display: grid;
 		column-gap: 16px;
 	}
+	/* The control and explanation cells ride one wrapper that is transparent to
+	   the row's grid, so both stay the row's own items on every track list. The
+	   wide tier turns it into the one line a boolean row's checkbox and
+	   description share (.setting-row.setting-compact .setting-body, below). */
+	.setting-body {
+		display: contents;
+	}
 	/* The label gutter is ONE FIXED width for every settings surface, declared
 	   here and read by both the track list and the label cell. Not a
 	   max-content track: Features and Settings render the same row anatomy on
@@ -1460,6 +1467,22 @@
 		.setting-actions {
 			grid-column-start: 4;
 			grid-row-start: 1;
+		}
+		/* A boolean row's checkbox and its description share ONE line across the
+		   control and explanation tracks: alone in the 20rem control track, the
+		   checkbox left ~19rem of nothing between it and its sentence. The 8px
+		   gap is the sheet's rhythm unit. */
+		.setting-row.setting-compact .setting-body {
+			display: flex;
+			align-items: baseline;
+			gap: 8px;
+			grid-column: 2 / 4;
+		}
+		.setting-row.setting-compact .setting-control {
+			flex: none;
+		}
+		.setting-row.setting-compact .setting-hint {
+			flex: 1 1 0;
 		}
 	}
 	.setting-title {

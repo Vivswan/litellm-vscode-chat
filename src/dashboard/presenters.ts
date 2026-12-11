@@ -16,6 +16,7 @@ import { DECIMAL_TEXT_PATTERN, parseDecimalText } from "../shared/util/decimalTe
 import type { HeaderScalar } from "../shared/util/headers";
 import { trimHttpWhitespace } from "../shared/util/headers";
 import { nonFiniteNumberPath } from "../shared/util/json";
+import { featureDisplayName } from "./featureNames";
 import type { DashboardServer, DeclaredServerNotice, SettingScope, VerdictRow } from "./viewModels";
 
 /**
@@ -603,80 +604,80 @@ export function booleanSettingPresentation(id: BooleanSettingId): BooleanSetting
 			};
 		case "inlineCompletions.enabled":
 			return {
-				label: l10n.t("Enable inline completions"),
+				label: featureDisplayName("inlineCompletions", "title"),
 				description: l10n.t(
 					"Ghost text suggestions from a LiteLLM model. Requires enabling this and choosing a model below."
 				),
 			};
 		case "commitGeneration.enabled":
 			return {
-				label: l10n.t("Enable commit message generation"),
+				label: featureDisplayName("commitGeneration", "title"),
 				description: l10n.t(
 					"Drafts the commit message from your changes with a LiteLLM model. Requires enabling this and choosing a model below."
 				),
 			};
 		case "prGeneration.enabled":
 			return {
-				label: l10n.t("Enable PR description generation"),
+				label: featureDisplayName("prGeneration", "title"),
 				description: l10n.t(
 					"Drafts PR titles and descriptions from your commits with a LiteLLM model. Requires enabling this and choosing a model below."
 				),
 			};
 		case "consultTool.enabled":
 			return {
-				label: l10n.t("Enable the consult tool"),
+				label: featureDisplayName("consultTool", "title"),
 				description: l10n.t(
 					"Lets a chat agent ask a second LiteLLM model for another opinion. Requires enabling this and choosing a model below."
 				),
 			};
 		case "reviewComments.enabled":
 			return {
-				label: l10n.t("Enable review comments"),
+				label: featureDisplayName("reviewComments", "title"),
 				description: l10n.t("AI review comments on your changes from a LiteLLM model."),
 			};
 		case "agentTools.enabled":
 			return {
-				label: l10n.t("Enable agent tools"),
+				label: featureDisplayName("agentTools", "title"),
 				description: l10n.t(
 					"Gives Copilot's agent tools that read this extension's diagnostics and configuration. Each tool that changes something has its own switch below."
 				),
 			};
 		case "agentTools.setSetting.enabled":
 			return {
-				label: l10n.t("Let the agent change plain settings"),
+				label: l10n.t("Change plain settings"),
 				description: l10n.t(
 					"Timeouts, toggles, feature models, and other scalar settings, through the dashboard's validation. Never servers, model records, or these switches."
 				),
 			};
 		case "agentTools.editModelRecords.enabled":
 			return {
-				label: l10n.t("Let the agent edit model records"),
+				label: l10n.t("Edit model records"),
 				description: l10n.t(
 					"models.capabilities and models.parameters, one matcher key at a time, globally or on a servers entry."
 				),
 			};
 		case "agentTools.saveServer.enabled":
 			return {
-				label: l10n.t("Let the agent add and edit servers"),
+				label: l10n.t("Add and edit servers"),
 				description: l10n.t(
 					"Add, edit, rename, or adopt a servers entry. You type secret values unless the switch below allows the agent to pass them."
 				),
 			};
 		case "agentTools.removeServer.enabled":
 			return {
-				label: l10n.t("Let the agent remove servers"),
+				label: l10n.t("Remove servers"),
 				description: l10n.t("Remove a servers entry or hide an external provider group."),
 			};
 		case "agentTools.runAction.enabled":
 			return {
-				label: l10n.t("Let the agent run actions"),
+				label: l10n.t("Run actions"),
 				description: l10n.t(
 					"Test a stored server's connection, re-sync models, refresh the catalog or usage numbers, or send a fixed probe prompt to a feature's picked model (a billable model request)."
 				),
 			};
 		case "agentTools.secretValues.enabled":
 			return {
-				label: l10n.t("Let the agent pass secret values"),
+				label: l10n.t("Pass secret values"),
 				description: l10n.t(
 					"Off, the agent chooses only where a key is stored and VS Code asks you to type it. On, tool input may carry the key itself."
 				),

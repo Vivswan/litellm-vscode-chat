@@ -7,9 +7,10 @@ import { parseNumberDraft, parseThresholdBox, violatesContract } from "../../../
 import { formatPercentExact } from "../../../../dashboard/spendFormat";
 import { NUMBER_SETTING_IDS, settingRowPage } from "../../../../dashboard/viewModels";
 import { OPENROUTER_MODEL_DIRECTIVE } from "../../../../shared/config/recordResolution";
-import { TOKEN_ESTIMATION_MODES, UI_ACCENTS } from "../../../../shared/config/settingSpec";
+import { BOOLEAN_SETTING_SPECS, TOKEN_ESTIMATION_MODES, UI_ACCENTS } from "../../../../shared/config/settingSpec";
 import { AnnounceOnceScope } from "../../../../webview/dashboard/announceOnce";
 import { App } from "../../../../webview/dashboard/app";
+import { FeaturesSection } from "../../../../webview/dashboard/featuresPage";
 import { settingRowHelp } from "../../../../webview/dashboard/helpText";
 import { SettingsSection } from "../../../../webview/dashboard/settingsPage";
 import { makeSettings } from "../../../dashboardSettingsFixture";
@@ -1560,4 +1561,33 @@ test("a failure whose owning row the filter hides routes to the section-top line
 	expect(withFailure.querySelector("p.error[role='alert']")?.textContent).toContain(
 		"The last change did not apply: the write was refused"
 	);
+});
+
+test("every boolean setting's checkbox keeps an accessible name through its description label, read back on both pages", () => {
+	// What drifts silently: a checkbox whose description stopped being its <label for> still renders and still toggles,
+	// but reads as an unnamed checkbox to assistive tech; happy-dom runs no accessibility audit and the geometry sweep
+	// measures boxes. The status-cluster row (no prose to label it) names the checkbox by its title through aria-label.
+	const settings = makeSettings();
+	const roots = [
+		mount(<SettingsSection settings={settings} models={[]} />),
+		mount(<FeaturesSection settings={settings} models={[]} />),
+	];
+	for (const id of Object.keys(BOOLEAN_SETTING_SPECS)) {
+		const boxes = roots.flatMap((root) => Array.from(root.querySelectorAll(`#setting-${CSS.escape(id)}`)));
+		expect(boxes.length, id).toBe(1);
+		const checkbox = boxes[0];
+		if (!(checkbox instanceof HTMLInputElement) || checkbox.type !== "checkbox") {
+			throw new Error(`${id} is not a checkbox`);
+		}
+		// The compact mark is what the wide tier's merge rule keys on (dashboard.css .setting-row.setting-compact).
+		expect(checkbox.closest(".setting-row")?.classList.contains("setting-compact"), id).toBe(true);
+		// Nonblank on purpose: the accessible-name computation skips a whitespace aria-label, and an empty label names
+		// nothing, so either would leave the checkbox unnamed while still "associated".
+		const labelText = Array.from(checkbox.labels ?? [])
+			.filter((label) => label.closest(".setting-hint") !== null)
+			.map((label) => label.textContent?.trim() ?? "")
+			.join("");
+		const ariaLabel = checkbox.getAttribute("aria-label")?.trim() ?? "";
+		expect(labelText.length > 0 || ariaLabel.length > 0, id).toBe(true);
+	}
 });

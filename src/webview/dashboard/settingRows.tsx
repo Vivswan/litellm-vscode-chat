@@ -296,12 +296,12 @@ export function SettingRow({
 	defaultText?: string | undefined;
 	configuredScope: SettingScope | null;
 	hidden: boolean;
-	/** Extra placement on the description cell - the catalog row widens its status cluster's track with this. */
+	/** Extra classes on the description cell - the catalog row sheds the reading cap for its status cluster with this. */
 	hintClassName?: string | undefined;
 	/**
-	 * A checkbox is compact enough to share the title's line at EVERY stacked width (the sub-560 one-column fallback
-	 * exists for the wide controls). tailwind-merge resolves these against the base template's own sub-560 classes
-	 * (same variant, later input wins).
+	 * A checkbox: compact enough to share the title's line at EVERY stacked width (the sub-560 one-column fallback
+	 * exists for the wide controls), and at the wide tier to share one line with its description instead of holding
+	 * the control track alone (dashboard.css .setting-row.setting-compact).
 	 */
 	compactControl?: boolean;
 	/**
@@ -395,8 +395,8 @@ export function SettingRow({
 				// reads the RUNTIME --accent-hue chain directly: a named utility needs a @theme alias,
 				// and the last one was deleted as orphaned - the bar silently fell back to grey.
 				configuredScope !== null ? "modified border-l-(--accent-hue)" : "border-l-transparent",
-				// A compact control keeps the two-column line at every stacked width (dashboard.css
-				// .setting-row.setting-compact).
+				// A compact control keeps the two-column line at every stacked width and, at the wide tier, shares its
+				// line with the description (dashboard.css .setting-row.setting-compact).
 				compactControl === true && "setting-compact",
 				// The structural mark of a multi-row setting's secondary row; tests pin that exactly the companions
 				// leave their actions slot empty.
@@ -411,80 +411,85 @@ export function SettingRow({
 					{title}
 				</label>
 			)}
-			{/* The stacked bands' corner reserves under the pinned actions ride the band rules in
+			{/* The control and description cells share one wrapper: display: contents at rest, so both stay the row's
+			    own grid items on every tier, and at the wide tier the one flex line a boolean row's checkbox and its
+			    sentence share (dashboard.css .setting-row.setting-compact .setting-body). */}
+			<div className="setting-body">
+				{/* The stacked bands' corner reserves under the pinned actions ride the band rules in
 			    dashboard.css: the control cell on the two-column tiers, the title below 560px. */}
-			{/* min-w-0: a grid item's min-width:auto would let one wide control (a
+				{/* min-w-0: a grid item's min-width:auto would let one wide control (a
 			    select with a long dangling option) inflate the track past a narrow
 			    pane; controls shrink instead, clipping their own text natively. */}
-			<div className="setting-control flex min-w-0 flex-wrap items-center gap-2">{control}</div>
-			{/* The error COVERS the description: while one stands, the live flow leaves the flow and overlays the
+				<div className="setting-control flex min-w-0 flex-wrap items-center gap-2">{control}</div>
+				{/* The error COVERS the description: while one stands, the live flow leaves the flow and overlays the
 			    resting text's invisible aria-hidden twin (dashboard.css .setting-hint), so the cell keeps its height
 			    and no row moves while you type. The covering text joins the SAME inline flow as the row's ONE help
 			    glyph, which trails whichever sentence is visible - the glyph element never remounts across the swap, so
 			    keyboard focus on it survives structurally.
 
 			      the 72ch cap -> is a READING cap inside the growing track, not a second edge */}
-			<div
-				className={cn(
-					"setting-hint relative min-w-0 max-w-[72ch] break-words text-[0.95em] text-muted-foreground",
-					covered && "setting-covered",
-					hintClassName
-				)}
-			>
-				<span className={cn("setting-live", covered && "flex min-w-0 items-start gap-2")}>
-					{/* The .error span holds ONLY the message and keeps the id: aria-describedby reads the referenced
+				<div
+					className={cn(
+						"setting-hint relative min-w-0 max-w-[72ch] break-words text-[0.95em] text-muted-foreground",
+						covered && "setting-covered",
+						hintClassName
+					)}
+				>
+					<span className={cn("setting-live", covered && "flex min-w-0 items-start gap-2")}>
+						{/* The .error span holds ONLY the message and keeps the id: aria-describedby reads the referenced
 					    subtree, and a glyph inside it would ride every announcement of the field's problem. The
 					    write-failure cover is keyed on the seq so a repeat re-mounts and announces afresh (useAlertOnce
 					    dedupes to one announcement per seq); the glyph is its sibling and outlives the remount. */}
-					{errorLine !== undefined ? (
-						<span className="setting-cover flex min-w-0 flex-1 items-center gap-2">
-							<span className="error min-w-0 truncate" id={errorId}>
-								{errorLine}
+						{errorLine !== undefined ? (
+							<span className="setting-cover flex min-w-0 flex-1 items-center gap-2">
+								<span className="error min-w-0 truncate" id={errorId}>
+									{errorLine}
+								</span>
+								{detailsButton}
 							</span>
-							{detailsButton}
-						</span>
-					) : failureText !== undefined && writeFailure !== undefined ? (
-						<span key={writeFailure.seq} className="setting-cover flex min-w-0 flex-1 items-center gap-2">
-							<span className="error min-w-0 truncate" role={writeFailureRole}>
-								{failureText}
+						) : failureText !== undefined && writeFailure !== undefined ? (
+							<span key={writeFailure.seq} className="setting-cover flex min-w-0 flex-1 items-center gap-2">
+								<span className="error min-w-0 truncate" role={writeFailureRole}>
+									{failureText}
+								</span>
+								{detailsButton}
 							</span>
-							{detailsButton}
-						</span>
-					) : notice !== undefined ? (
-						<span className="setting-cover flex min-w-0 flex-1 items-center gap-2">
-							<span className={cn("min-w-0 truncate", coverToneClass)} role="status">
-								{notice.text}
+						) : notice !== undefined ? (
+							<span className="setting-cover flex min-w-0 flex-1 items-center gap-2">
+								<span className={cn("min-w-0 truncate", coverToneClass)} role="status">
+									{notice.text}
+								</span>
+								{detailsButton}
 							</span>
-							{detailsButton}
-						</span>
-					) : (
-						<span className="setting-rest contents">{restingFlow}</span>
-					)}
-					{glyphTrail(title, help)}
-					{covered ? null : trailingNote}
-				</span>
-				{covered ? (
-					<span className="setting-twin" aria-hidden="true">
-						<span className="setting-rest contents">{restingFlow}</span>
-						{glyphTrail(title, help)}
-						{trailingNote}
-					</span>
-				) : null}
-				{covered && detailsOpen && detailText !== undefined ? (
-					// The full selectable text, revealed on request: a deliberate user-initiated height change (never
-					// automatic), so no covered line has to carry an unreadable tail.
-					<div
-						id={detailId}
-						// overflow-wrap:anywhere, not break-words: min-content sizing counts anywhere-breaks, so an
-						// unbroken URL cannot inflate the description track past a narrow pane.
-						className={cn(
-							"setting-detail mt-1 min-w-0 select-text whitespace-pre-wrap [overflow-wrap:anywhere]",
-							coverToneClass
+						) : (
+							<span className="setting-rest contents">{restingFlow}</span>
 						)}
-					>
-						{detailText}
-					</div>
-				) : null}
+						{glyphTrail(title, help)}
+						{covered ? null : trailingNote}
+					</span>
+					{covered ? (
+						<span className="setting-twin" aria-hidden="true">
+							<span className="setting-rest contents">{restingFlow}</span>
+							{glyphTrail(title, help)}
+							{trailingNote}
+						</span>
+					) : null}
+					{covered && detailsOpen && detailText !== undefined ? (
+						// The full selectable text, revealed on request: a deliberate user-initiated height change (never
+						// automatic), so no covered line has to carry an unreadable tail.
+						<div
+							id={detailId}
+							// overflow-wrap:anywhere, not break-words: min-content sizing counts anywhere-breaks, so an
+							// unbroken URL cannot inflate the description track past a narrow pane.
+							className={cn(
+								"setting-detail mt-1 min-w-0 select-text whitespace-pre-wrap [overflow-wrap:anywhere]",
+								coverToneClass
+							)}
+						>
+							{detailText}
+						</div>
+					) : null}
+				</div>
 			</div>
 			{/* The row's one actions slot: Reset then the settings.json jump, always last (the anatomy's fourth track;
 			    placement per band in dashboard.css .setting-actions). gap-4.5 is ink-to-ink (compact buttons hand their
@@ -647,14 +652,8 @@ function BooleanField({
 			configuredScope={configuredScope}
 			hidden={hidden}
 			compactControl
-			// A status cluster is not prose, so it sheds the hint's 72ch measure. Below the models list's 1136px
-			// columnar tier (reused, not minted) the fixed tracks eat too much pane, so the cluster takes the idle
-			// control track too and starts on a line of its own.
-			hintClassName={
-				meta === undefined
-					? undefined
-					: "max-w-none @min-[910px]/pane:@max-[1136px]/pane:col-start-2 @min-[910px]/pane:@max-[1136px]/pane:col-span-2"
-			}
+			// A status cluster is not prose, so it sheds the hint's 72ch measure.
+			hintClassName={meta === undefined ? undefined : "max-w-none"}
 			control={
 				<Checkbox
 					id={inputId}
