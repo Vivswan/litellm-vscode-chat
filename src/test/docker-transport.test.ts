@@ -16,7 +16,15 @@ import {
 	waitForGroupStatus,
 	writeServerEntry,
 } from "./groupApiHelpers";
-import { catalogOff, ensureActivated, extractText, waitForHostModels } from "./hostApiHelpers";
+import {
+	catalogOff,
+	ensureActivated,
+	extractText,
+	modelRoutedTo,
+	requestUrlsAfter,
+	sessionLogLines,
+	waitForHostModels,
+} from "./hostApiHelpers";
 import { expectDefined } from "./pureHelpers";
 
 /**
@@ -68,49 +76,9 @@ async function runToOutcome(model: vscode.LanguageModelChat, text: string): Prom
 	return { parts, error, elapsedMs: Date.now() - started };
 }
 
-/** The urls the "Sending chat request" log lines after `from` name: the one trace of the path each request took. */
-function requestUrlsAfter(lines: readonly string[], from: number): string[] {
-	const marker = "Sending chat request: ";
-	return lines
-		.slice(from)
-		.filter((line) => line.includes(marker))
-		.map((line) => {
-			const payload = JSON.parse(line.slice(line.indexOf(marker) + marker.length)) as { url?: unknown };
-			if (typeof payload.url !== "string") {
-				throw new Error(`a request log line must carry its url: ${line}`);
-			}
-			return payload.url;
-		});
-}
-
 /** The RequestError classifications logged after `from`: the mirrored class and status each rejected request records. */
 function classificationsAfter(lines: readonly string[], from: number): string[] {
 	return lines.slice(from).flatMap((line) => /RequestError\([^)]*\)/.exec(line)?.[0] ?? []);
-}
-
-/**
- * The host ingests a re-served model asynchronously, so a model selected right after its entry was rewritten may still
- * route the old way: probes with an echo until a request's logged url takes `expectedPath`, re-selecting between probes.
- */
-async function modelRoutedTo(
-	select: () => Promise<vscode.LanguageModelChat>,
-	expectedPath: string
-): Promise<vscode.LanguageModelChat> {
-	const deadline = Date.now() + 30000;
-	for (;;) {
-		const candidate = await select();
-		const before = (await sessionLogLines()).length;
-		await runToOutcome(candidate, `${COMMAND_SIGIL}echo:route-probe`);
-		const urls = requestUrlsAfter(await sessionLogLines(), before);
-		if (urls.length > 0 && urls.every((url) => url.endsWith(expectedPath))) {
-			return candidate;
-		}
-		assert.ok(
-			Date.now() < deadline,
-			`timed out waiting for a model routed to ${expectedPath}, last ${JSON.stringify(urls)}`
-		);
-		await new Promise((resolve) => setTimeout(resolve, 500));
-	}
 }
 
 /** A minimal but valid streaming chunk for raw frames; parseChunk needs nothing beyond choices. */
@@ -458,20 +426,6 @@ const PROXY_FORWARDED_STATUS: Readonly<Record<number, number>> = {
 
 /** The wrong-key scenario's credential marker; the secrecy assertions grep for its MARKER suffix. */
 const WRONG_MASTER_KEY = "sk-wrong-master-key-MARKER";
-
-/**
- * Every issue-report log line of this session, through the lossless test tee: unlike the production buffer's 50-entry
- * rolling window it cannot rotate a line out before the secrecy sweep reads it, and it carries every error snapshot's
- * public rendering too.
- */
-async function sessionLogLines(): Promise<string[]> {
-	const batch = (await vscode.commands.executeCommand("litellm._test.getSessionLogs", 0)) as {
-		lines: string[];
-		dropped: number;
-	};
-	assert.strictEqual(batch.dropped, 0, "the session log tee must not have evicted lines");
-	return batch.lines;
-}
 
 function errorMappingSuite(title: string, directMode: boolean): void {
 	suite(title, () => {

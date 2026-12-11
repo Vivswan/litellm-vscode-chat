@@ -17,6 +17,9 @@ import {
 	ensureActivated,
 	extractText,
 	extractToolCalls,
+	modelRoutedTo,
+	requestUrlsAfter,
+	sessionLogLines,
 	waitForHostModels,
 } from "./hostApiHelpers";
 import { expectDefined } from "./pureHelpers";
@@ -153,59 +156,6 @@ suite("Docker LiteLLM multi-turn conversations", () => {
 		return collectStream(response);
 	}
 
-	/** The issue-report lines the extension logged so far, through the lossless test tee. */
-	async function sessionLogLines(): Promise<string[]> {
-		const batch = (await vscode.commands.executeCommand("litellm._test.getSessionLogs", 0)) as {
-			lines: string[];
-			dropped: number;
-		};
-		assert.strictEqual(batch.dropped, 0, "the session log tee must not have evicted lines");
-		return batch.lines;
-	}
-
-	/** The urls the "Sending chat request" log lines after `from` name: the one trace of the path each request took. */
-	function requestUrlsAfter(lines: readonly string[], from: number): string[] {
-		const marker = "Sending chat request: ";
-		return lines
-			.slice(from)
-			.filter((line) => line.includes(marker))
-			.map((line) => {
-				const payload = JSON.parse(line.slice(line.indexOf(marker) + marker.length)) as { url?: unknown };
-				if (typeof payload.url !== "string") {
-					throw new Error(`a request log line must carry its url: ${line}`);
-				}
-				return payload.url;
-			});
-	}
-
-	/**
-	 * The host ingests a re-served model asynchronously, so the model selected right after its entry was rewritten may
-	 * still route the old way: probes with an echo until a request's logged url takes `expectedPath`, re-selecting
-	 * between probes.
-	 */
-	async function playbackModelRoutedTo(expectedPath: string): Promise<vscode.LanguageModelChat> {
-		const deadline = Date.now() + 30000;
-		for (;;) {
-			const candidate = await selectPlaybackModel();
-			const before = (await sessionLogLines()).length;
-			const probe = await candidate.sendRequest(
-				[vscode.LanguageModelChatMessage.User(`${COMMAND_SIGIL}echo:route-probe`)],
-				{},
-				new vscode.CancellationTokenSource().token
-			);
-			await collectStream(probe);
-			const urls = requestUrlsAfter(await sessionLogLines(), before);
-			if (urls.length > 0 && urls.every((url) => url.endsWith(expectedPath))) {
-				return candidate;
-			}
-			assert.ok(
-				Date.now() < deadline,
-				`timed out waiting for ${PLAYBACK_MODEL.alias} to route to ${expectedPath}, last ${JSON.stringify(urls)}`
-			);
-			await new Promise((resolve) => setTimeout(resolve, 500));
-		}
-	}
-
 	async function runGeneratedConversations(): Promise<void> {
 		// scripts/ci/nightly-fuzz-leg.ts parses this line (parseLastFuzzSeedLine) for the replay command.
 		logFuzzSeed(SEED, ITERATIONS, "conversation");
@@ -304,7 +254,7 @@ suite("Docker LiteLLM multi-turn conversations", () => {
 			// The same entry with the playback model's endpoint capability flipped; LiteLLM bridges each Responses
 			// request onto the fake upstream's chat completions (use_chat_completions_api in the stack config).
 			await serveEntry({ models: { capabilities: { [PLAYBACK_MODEL.alias]: { endpoint: "responses" } } } });
-			model = await playbackModelRoutedTo("/v1/responses");
+			model = await modelRoutedTo(selectPlaybackModel, "/v1/responses");
 		});
 
 		conversationTests("/v1/responses");

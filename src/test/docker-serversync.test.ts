@@ -13,7 +13,14 @@ import { COMMAND_SIGIL } from "./fakeStack/commands";
 import { PLAYBACK_MODEL } from "./fakeStack/models";
 import { NO_DISCOVERY_PREFIX, type NoDiscoveryAttemptCounts } from "./fakeStack/noDiscovery";
 import { FAKE_OAUTH_CLIENT_ID, FAKE_OAUTH_CLIENT_SECRET, FAKE_OAUTH_TOKEN_PREFIX } from "./fakeStack/oauth";
-import { catalogOff, collectStream, ensureActivated, extractText, waitForHostModels } from "./hostApiHelpers";
+import {
+	catalogOff,
+	collectStream,
+	ensureActivated,
+	extractText,
+	sessionLogLines,
+	waitForHostModels,
+} from "./hostApiHelpers";
 import { expectDefined } from "./pureHelpers";
 
 /**
@@ -210,19 +217,6 @@ suite("Docker server sync", () => {
 			await new Promise((resolve) => setTimeout(resolve, 200));
 		}
 		throw new Error(`Timeout (${timeoutMs}ms) waiting for ${what}`);
-	}
-
-	/**
-	 * Every issue-report log line of this session, through the lossless test tee: unlike getRecentLogs' rolling
-	 * window, absence here means a line was never logged.
-	 */
-	async function sessionLogLines(): Promise<string[]> {
-		const batch = (await vscode.commands.executeCommand("litellm._test.getSessionLogs", 0)) as {
-			lines: string[];
-			dropped: number;
-		};
-		assert.strictEqual(batch.dropped, 0, "the session log tee must not have evicted lines");
-		return batch.lines;
 	}
 
 	suiteSetup(async function () {
