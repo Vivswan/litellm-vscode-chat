@@ -8,7 +8,7 @@ import { errorLabel } from "../../../shared/util/errorLabel";
 import { tryParseJSONObject } from "../../../shared/util/json";
 import type { AudioBuffer } from "../streaming/media";
 import { audioMimeForFormat, decodeBase64DataUrl, decodeBase64Strict } from "../streaming/media";
-import type { DecodedToolCall, ResponsePartSink, ToolCallIdSource } from "../streaming/partEmitter";
+import type { DecodedToolCall, ToolCallIdSource } from "../streaming/partEmitter";
 import { PartEmitter, toolCallFlushError } from "../streaming/partEmitter";
 import { sseFrames } from "../streaming/sse";
 import { streamErrorFrame } from "../transportErrors";
@@ -61,7 +61,7 @@ export class StreamProcessor {
 	constructor(
 		toolCallIds: ToolCallIdSource,
 		log: (message: string, data?: unknown) => void,
-		progress: ResponsePartSink,
+		progress: vscode.Progress<vscode.LanguageModelResponsePart>,
 		partCtor: ThinkingPartCtor | null | undefined = thinkingPartCtor,
 		dataCtor: DataPartCtor | null | undefined = dataPartCtor,
 		request: RequestFacts = {}

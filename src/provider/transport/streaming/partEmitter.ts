@@ -33,10 +33,6 @@ export interface ToolCallIdSource {
 	next(): number;
 }
 
-export interface ResponsePartSink {
-	report(part: vscode.LanguageModelResponsePart): void;
-}
-
 /** A tool call whose arguments parsed as an object; a provisional inline call qualifies. The id is the server's. */
 export interface DecodedToolCall {
 	id?: string | undefined;
@@ -142,7 +138,7 @@ export class PartEmitter {
 	private _state: EmitterState;
 	private readonly _toolCallIds: ToolCallIdSource;
 	private readonly _log: (message: string, data?: unknown) => void;
-	private readonly _progress: ResponsePartSink;
+	private readonly _progress: vscode.Progress<vscode.LanguageModelResponsePart>;
 	private readonly _thinkingPartCtor: ThinkingPartCtor | undefined;
 	private readonly _dataPartCtor: DataPartCtor | undefined;
 	private readonly _hostToolName: (wireName: string) => string;
@@ -155,7 +151,7 @@ export class PartEmitter {
 	constructor(
 		toolCallIds: ToolCallIdSource,
 		log: (message: string, data?: unknown) => void,
-		progress: ResponsePartSink,
+		progress: vscode.Progress<vscode.LanguageModelResponsePart>,
 		partCtor: ThinkingPartCtor | null | undefined = thinkingPartCtor,
 		dataCtor: DataPartCtor | null | undefined = dataPartCtor,
 		hostToolName: (wireName: string) => string = (wireName) => wireName
@@ -207,8 +203,8 @@ export class PartEmitter {
 
 	/**
 	 * Returns whether the host got the part; otherwise it counts as dropped reasoning. Thinking parts pass through
-	 * as-is: the host merges adjacent thinking parts itself and mints an id when a part has none, so minting ids here
-	 * would only risk colliding with wire ids or the host's thinking-title cache.
+	 * as-is: the host merges adjacent thinking parts itself, so ids minted here would risk colliding with wire ids or
+	 * the host's thinking-title cache.
 	 */
 	emitThinking(thinking: ThinkingContent): boolean {
 		if (!this._thinkingPartCtor) {
