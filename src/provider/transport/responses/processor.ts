@@ -373,12 +373,14 @@ export class ResponsesStreamProcessor {
 		responseBody: ReadableStream<Uint8Array>,
 		token: vscode.CancellationToken
 	): Promise<void> {
+		this._parts.bindCancellation(token);
 		// [DONE] is the chat endpoint's frame; a proxy that sends one here ends nothing, since only EOF finishes. It does
 		// retire the error events, so a straggler cannot fail a reply the user has already watched complete.
 		let sawDone = false;
 		try {
 			for await (const frame of sseFrames(responseBody, token)) {
-				// One read can carry many frames, and the host may cancel from a progress callback between two of them.
+				// A loop exit, not an emission guard (the emitter drops parts itself): the frames a read buffered behind
+				// a cancel stay undispatched.
 				if (token.isCancellationRequested) {
 					break;
 				}
@@ -508,6 +510,7 @@ export class ResponsesStreamProcessor {
 			this._parts.retainUsage(chatUsageOf(response.usage));
 		}
 		for (const [index, item] of response.output.entries()) {
+			// A loop exit, not an emission guard: the items behind a cancel are neither settled nor logged as drops.
 			if (token.isCancellationRequested) {
 				break;
 			}
@@ -635,7 +638,7 @@ export class ResponsesStreamProcessor {
 
 	/**
 	 * The open calls flush at EOF unless the request was cancelled. A cancel, before the flush or from a flushed call's
-	 * progress callback, drops the rest in silence: no further part, no end-of-stream error. flushArgsText's
+	 * progress callback, drops the rest in silence: no further part, no drop log, no end-of-stream error. flushArgsText's
 	 * empty-argument reading applies only when the decoder recorded no cut, a clean EOF included: under any cut, a call
 	 * left without argument bytes classifies instead of running with arguments the model never sent.
 	 */
@@ -643,6 +646,8 @@ export class ResponsesStreamProcessor {
 		const { responseCut } = this._req;
 		const emptyArgsAreNoArgs = responseCut === undefined;
 		for (const call of this._req.calls.unfinished()) {
+			// End-of-stream classification, not an emission guard: the calls behind a cancel are neither flushed nor
+			// logged as drops.
 			if (token.isCancellationRequested) {
 				return;
 			}
@@ -651,6 +656,7 @@ export class ResponsesStreamProcessor {
 				this.dropCall(argsText.length, responseCut === undefined ? "invalid_json" : "cut");
 			}
 		}
+		// End-of-stream classification: a cancelled request raises no flush error and sends no trailer.
 		if (token.isCancellationRequested) {
 			return;
 		}
