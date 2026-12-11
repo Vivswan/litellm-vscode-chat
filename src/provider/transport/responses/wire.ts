@@ -192,7 +192,7 @@ function narrowFailedResponse(raw: unknown): FailedResponse {
  * an output item of another kind (on the added event, any kind but a function call), an annotation that is no URL
  * citation, or a delta with no text. A typeless payload is LiteLLM's error envelope when its `error` is a record, the
  * rule chat/wire.ts applies to the same field.
- *   its leniency rules are the contract -> hand-rolled rather than schema-driven
+ *   hand-rolled like chat/wire.ts -> the two wires read the same way
  */
 export function parseResponsesEvent(raw: unknown): ResponsesEvent | undefined {
 	if (!isRecord(raw)) {

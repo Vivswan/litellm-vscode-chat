@@ -290,8 +290,8 @@ export class ResponsesStreamProcessor {
 		this.endOfStream(!token.isCancellationRequested);
 	}
 
-	/** The one finish, run at EOF. A harness that feeds processEvent directly calls it to mirror the transport loop. */
-	endOfStream(finishedNormally = true): void {
+	/** The one finish, run at EOF: the pending calls flush, then the emitter closes whatever the flush did. */
+	private endOfStream(finishedNormally: boolean): void {
 		try {
 			this.finishStream(finishedNormally);
 		} finally {
@@ -300,45 +300,47 @@ export class ResponsesStreamProcessor {
 	}
 
 	/**
-	 * Returns whether the event put a part of its own out; the tool-call spacer and the trailers are not counted. The
-	 * error events throw the classified transport error instead of returning, so a stream that dies after the 200 never
-	 * ends as a silent truncation.
+	 * The error events throw the classified transport error, so a stream that dies after the 200 never ends as a silent
+	 * truncation.
 	 */
-	processEvent(event: ResponsesEvent): boolean {
+	private processEvent(event: ResponsesEvent): void {
 		switch (event.type) {
 			case "response.output_item.added":
-				return this.itemAdded(event.item, event.output_index);
+				this.itemAdded(event.item, event.output_index);
+				break;
 			case "response.output_item.done":
-				return this.itemDone(event.item, event.output_index);
+				this.itemDone(event.item, event.output_index);
+				break;
 			case "response.function_call_arguments.delta": {
 				const call = this._req.calls.track({ id: event.item_id, index: event.output_index });
 				if (call !== undefined) {
 					call.args += event.delta;
 				}
-				return false;
+				break;
 			}
 			case "response.function_call_arguments.done": {
 				const call = this._req.calls.track({ id: event.item_id, index: event.output_index });
 				if (call !== undefined) {
 					call.args = event.arguments;
 				}
-				return false;
+				break;
 			}
 			case "response.output_text.delta":
 				this._parts.emitText(event.delta);
-				return true;
+				break;
 			case "response.refusal.delta":
 				this._parts.emitRefusal(event.delta);
-				return true;
+				break;
 			case "response.output_text.annotation.added":
 				this._parts.recordSource(event.annotation.url, event.annotation.title);
-				return false;
+				break;
 			case "response.reasoning_summary_text.delta":
 			case "response.reasoning_text.delta":
 				if (event.delta !== "" && event.item_id !== undefined) {
 					this._req.streamedReasoning.add(event.item_id);
 				}
-				return this._parts.emitThinking({ text: event.delta, id: event.item_id });
+				this._parts.emitThinking({ text: event.delta, id: event.item_id });
+				break;
 			case "response.completed":
 			case "response.incomplete":
 				if (event.response.usage !== undefined) {
@@ -347,30 +349,42 @@ export class ResponsesStreamProcessor {
 				if (event.response.incomplete_details?.reason === "max_output_tokens") {
 					this._req.cutByOutputLimit = true;
 				}
-				return false;
+				break;
 			case "response.failed":
 				throw streamErrorFrame({ ...event.response.error, type: "response.failed" });
 			case "error":
 				throw streamErrorFrame({ code: event.code, message: event.message, param: event.param, type: "error" });
 			case "error_envelope":
 				throw streamErrorFrame(event.error);
+			default: {
+				// Exhaustive by construction: a new wire event must land a case here, never fall through unseen.
+				const unhandled: never = event;
+				throw new Error(`unhandled Responses event ${(unhandled as { type: string }).type}`);
+			}
 		}
 	}
 
-	private itemAdded(item: FunctionCallItem, index: number | undefined): boolean {
+	private itemAdded(item: FunctionCallItem, index: number | undefined): void {
 		this._parts.beginToolCalls();
 		this.trackCall(item, index);
-		return false;
 	}
 
-	private itemDone(item: ResponsesOutputItem, index: number | undefined): boolean {
+	private itemDone(item: ResponsesOutputItem, index: number | undefined): void {
 		switch (item.type) {
 			case "function_call":
-				return this.completeCall(item, index);
+				this.completeCall(item, index);
+				break;
 			case "reasoning":
-				return this.completeReasoning(item);
+				this.completeReasoning(item);
+				break;
 			case "image_generation_call":
-				return this.completeImage(item);
+				this.completeImage(item);
+				break;
+			default: {
+				// Exhaustive by construction: a new output item kind must land a case here, never fall through unseen.
+				const unhandled: never = item;
+				throw new Error(`unhandled Responses output item ${(unhandled as { type: string }).type}`);
+			}
 		}
 	}
 
@@ -388,10 +402,10 @@ export class ResponsesStreamProcessor {
 		return call;
 	}
 
-	private completeCall(item: FunctionCallItem, index: number | undefined): boolean {
+	private completeCall(item: FunctionCallItem, index: number | undefined): void {
 		const call = this.trackCall(item, index);
 		if (call === undefined) {
-			return false;
+			return;
 		}
 		this._req.calls.retire(call);
 
@@ -400,23 +414,22 @@ export class ResponsesStreamProcessor {
 			// for the end-of-stream error like a chat call cut under finish_reason "length".
 			this._log("Dropping incomplete tool call", { argsLength: call.args.length });
 			this._req.invalidToolCalls += 1;
-			return false;
+			return;
 		}
-		return this.emitCall(call, flushArgsText(call.args));
+		this.emitCall(call, flushArgsText(call.args));
 	}
 
-	/** Returns whether the call went out; a body that is not a JSON object is counted for the end-of-stream error. */
-	private emitCall(call: PendingCall, argsText: string): boolean {
+	/** A body that is not a JSON object is counted for the end-of-stream error instead of going out. */
+	private emitCall(call: PendingCall, argsText: string): void {
 		const parsed = tryParseJSONObject(argsText);
 		if (!parsed.ok) {
 			// Classification only: the arguments are response text, and so is a server-minted call id.
 			this._log("Invalid JSON for tool call", { argsLength: argsText.length });
 			this._req.invalidToolCalls += 1;
-			return false;
+			return;
 		}
 		this._parts.beginToolCalls();
 		this._parts.emitToolCall({ id: call.callId, name: call.name ?? "unknown_tool", parsedArgs: parsed.value });
-		return true;
 	}
 
 	/**
@@ -424,13 +437,12 @@ export class ResponsesStreamProcessor {
 	 * the stamp shared/conversion/messages.ts reads back, and the stamp needs the item id, so an item without one keeps
 	 * its summary and loses the stamp.
 	 */
-	private completeReasoning(item: ReasoningItem): boolean {
-		let emitted = false;
+	private completeReasoning(item: ReasoningItem): void {
 		const id = item.id === "" ? undefined : item.id;
 
 		if (id !== undefined) {
 			if (this._req.doneReasoning.has(id)) {
-				return false;
+				return;
 			}
 			this._req.doneReasoning.add(id);
 		}
@@ -438,23 +450,20 @@ export class ResponsesStreamProcessor {
 		if (id === undefined || !this._req.streamedReasoning.has(id)) {
 			// Summary entries are separate paragraphs.
 			const summary = item.summary.flatMap((entry) => (entry.text ? [entry.text] : [])).join("\n\n");
-			if (summary !== "" && this._parts.emitThinking({ text: summary, id })) {
-				emitted = true;
+			if (summary !== "") {
+				this._parts.emitThinking({ text: summary, id });
 			}
 		}
 
 		if (id !== undefined && item.encrypted_content) {
 			const stamp: EncryptedReasoningStamp = { type: "reasoning", id, encrypted_content: item.encrypted_content };
-			if (this._parts.emitThinking({ text: "", id, metadata: stamp })) {
-				emitted = true;
-			}
+			this._parts.emitThinking({ text: "", id, metadata: stamp });
 		}
-		return emitted;
 	}
 
-	private completeImage(item: ImageGenerationItem): boolean {
+	private completeImage(item: ImageGenerationItem): void {
 		if (!this._parts.canEmitDataParts()) {
-			return false;
+			return;
 		}
 		const mime = IMAGE_FORMAT_MIMES[item.output_format];
 		const bytes = item.result === undefined ? undefined : decodeBase64Strict(item.result);
@@ -464,9 +473,9 @@ export class ResponsesStreamProcessor {
 				// Classification only: the result and the format are response text.
 				this._log("Skipping generated image: undecodable result or unsupported format");
 			}
-			return false;
+			return;
 		}
-		return this._parts.emitDataPart(bytes, mime);
+		this._parts.emitDataPart(bytes, mime);
 	}
 
 	/**
