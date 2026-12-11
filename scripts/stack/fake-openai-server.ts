@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // The OpenAI-compatible fake backend for the docker LiteLLM stack; the model id routes nothing, so one grammar serves
-// every fake upstream.
+// every fake upstream on both chat routes: /v1/chat/completions as is, /v1/responses rendered as OpenAI's events.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import http from "node:http";
@@ -26,6 +26,13 @@ import {
 	revokeAllTokens,
 } from "../../src/test/fakeStack/oauth";
 import { FAKE_BACKEND_PORT } from "../../src/test/fakeStack/proxyConfig";
+import {
+	chatRequestOf,
+	createResponsesState,
+	observeResponsesRequest,
+	responsesScenario,
+	responsesStats,
+} from "../../src/test/fakeStack/responses";
 import type { Scenario } from "../../src/test/scenarios";
 import {
 	BUILTIN_SCENARIOS,
@@ -47,6 +54,7 @@ let lastRequest: Record<string, unknown> | null = null;
 let lastCompletionRequest: Record<string, unknown> | null = null;
 const oauthState = createOAuthProviderState();
 const noDiscoveryState = createNoDiscoveryState();
+const responsesState = createResponsesState();
 
 interface BoundedBody {
 	body: string;
@@ -99,38 +107,52 @@ function playResult(res: ServerResponse, result: CommandResult, stream: boolean)
 	}, result.firstByteDelayMs);
 }
 
+type ChatRoute = "chat" | "responses";
+
 /**
- * One line per chat completion in the container log, carrying the exact line the grammar dispatched on: the debugging
- * surface for "I typed %help and got the fallback", where a host that appends context after the typed text, or indents
- * it, shows up.
+ * One line per chat request in the container log, carrying the route and the exact line the grammar dispatched on: the
+ * debugging surface for "I typed %help and got the fallback", where a host that appends context after the typed text,
+ * or indents it, shows up.
  */
-function logChatRequest(context: CommandContext, stream: boolean, dispatched: boolean): void {
+function logRequest(route: ChatRoute, context: CommandContext, stream: boolean, dispatched: boolean): void {
 	const rawModel = context.request.model;
 	const model = JSON.stringify(typeof rawModel === "string" ? rawModel.slice(0, 60) : "?");
 	const line = dispatchLine(context);
 	const shown =
 		line === undefined ? "(no user text)" : JSON.stringify(line.length > 200 ? `${line.slice(0, 200)}...` : line);
-	console.log(`chat model=${model} stream=${stream} ${dispatched ? "command" : "fallback"} line=${shown}`);
+	console.log(`${route} model=${model} stream=${stream} ${dispatched ? "command" : "fallback"} line=${shown}`);
 }
 
 /**
- * Verbose exchange logging for the dev launcher: the full inbound messages array and the full outbound reply, one JSON
- * line each so the ./logs/ tee stays greppable. Never enabled by the test orchestrator - the fuzz suites would multiply
- * megabytes into the log.
+ * Verbose exchange logging for the dev launcher: the full inbound messages array (the Responses route's input folded
+ * onto it) and the full outbound reply as played (the Responses route's rendered frames), one JSON line each so the
+ * ./logs/ tee stays greppable. Never enabled by the test orchestrator - the fuzz suites would multiply megabytes into
+ * the log.
  */
-function logChatExchange(context: CommandContext, result: CommandResult, stream: boolean): void {
-	console.log(`chat-request ${JSON.stringify(context.request.messages ?? [])}`);
+function logExchange(route: ChatRoute, context: CommandContext, result: CommandResult, stream: boolean): void {
+	console.log(`${route}-request ${JSON.stringify(context.request.messages ?? [])}`);
 	if (result.scenario.type === "error") {
-		console.log(`chat-response ${JSON.stringify({ status: result.scenario.statusCode, body: result.scenario.body })}`);
+		const body = { status: result.scenario.statusCode, body: result.scenario.body };
+		console.log(`${route}-response ${JSON.stringify(body)}`);
 		return;
 	}
 	if (result.scenario.type === "raw") {
 		// Raw scenarios ARE their bytes; the whole definition is the honest log.
-		console.log(`chat-response ${JSON.stringify(result.scenario)}`);
+		console.log(`${route}-response ${JSON.stringify(result.scenario)}`);
 		return;
 	}
 	const sent = stream ? result.scenario.chunks : collapseChunks(result.scenario.chunks);
-	console.log(`chat-response ${JSON.stringify(sent)}`);
+	console.log(`${route}-response ${JSON.stringify(sent)}`);
+}
+
+/** The body as a JSON object: a non-object parses to an empty one, unparseable JSON to undefined. */
+function parseJsonBody(raw: string): Record<string, unknown> | undefined {
+	try {
+		const parsed: unknown = raw ? JSON.parse(raw) : {};
+		return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+	} catch {
+		return undefined;
+	}
 }
 
 /**
@@ -174,6 +196,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
 
 	if (req.method === "GET" && url.pathname === "/_test/nodiscovery-stats") {
 		return sendJson(res, 200, noDiscoveryStats(noDiscoveryState));
+	}
+
+	if (req.method === "GET" && url.pathname === "/_test/responses-stats") {
+		return sendJson(res, 200, responsesStats(responsesState));
 	}
 
 	// The /authed prefix is the bearer-guarded mirror of every route below: a live token strips the prefix and
@@ -258,12 +284,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
 	}
 
 	if (req.method === "POST" && pathname === "/v1/completions") {
-		const raw = await readBody(req);
-		let body: Record<string, unknown>;
-		try {
-			const parsed: unknown = raw ? JSON.parse(raw) : {};
-			body = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
-		} catch {
+		const body = parseJsonBody(await readBody(req));
+		if (body === undefined) {
 			return sendJson(res, 400, { error: { message: "Invalid JSON" } });
 		}
 		// The completions-side observation point: the docker suites' only proof of what actually reached the wire (no
@@ -292,11 +314,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
 
 	if (req.method === "POST" && pathname === "/v1/chat/completions") {
 		const raw = await readBody(req);
-		let body: Record<string, unknown>;
-		try {
-			const parsed: unknown = raw ? JSON.parse(raw) : {};
-			body = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
-		} catch {
+		const body = parseJsonBody(raw);
+		if (body === undefined) {
 			lastRequest = { _parseError: true, _raw: raw };
 			return sendJson(res, 400, { error: { message: "Invalid JSON" } });
 		}
@@ -306,12 +325,32 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
 		const stream = body.stream === true;
 
 		const command = dispatchCommand(context);
-		logChatRequest(context, stream, command !== undefined);
+		logRequest("chat", context, stream, command !== undefined);
 		const result = command ?? fallbackReply(context);
 		if (VERBOSE) {
-			logChatExchange(context, result, stream);
+			logExchange("chat", context, result, stream);
 		}
 		return playResult(res, result, stream);
+	}
+
+	if (req.method === "POST" && pathname === "/v1/responses") {
+		const body = parseJsonBody(await readBody(req));
+		if (body === undefined) {
+			return sendJson(res, 400, { error: { message: "Invalid JSON" } });
+		}
+
+		// The same dispatcher over the same command library: the input list reads as chat messages, the reply plays
+		// as OpenAI's Responses events (src/test/fakeStack/responses.ts says which chunk fields carry over).
+		const request = observeResponsesRequest(responsesState, body);
+		const context = { request: chatRequestOf(body), scenarios };
+		const command = dispatchCommand(context);
+		logRequest("responses", context, request.stream, command !== undefined);
+		const result = command ?? fallbackReply(context);
+		const played = { ...result, scenario: responsesScenario(result.scenario, request, responsesState) };
+		if (VERBOSE) {
+			logExchange("responses", context, played, request.stream);
+		}
+		return playResult(res, played, request.stream);
 	}
 
 	sendJson(res, 404, { error: { message: "Not found" } });
