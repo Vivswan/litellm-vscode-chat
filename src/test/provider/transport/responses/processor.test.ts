@@ -6,7 +6,7 @@ import type { DataPartCtor } from "../../../../shared/conversion/dataPart";
 import type { ThinkingPartCtor } from "../../../../shared/conversion/thinkingPart";
 import { encryptedReasoningStampSchema } from "../../../../shared/conversion/thinkingPart";
 import { expectDefined } from "../../../pureHelpers";
-import { collector, idSource, sseStream, toolCallsOf, visibleTextOf } from "../chat/streamingHelpers";
+import { collector, eventSequenceOf, idSource, sseStream, toolCallsOf, visibleTextOf } from "../chat/streamingHelpers";
 
 suite("provider/transport/responses stream decoder", () => {
 	class FakeThinkingPart {
@@ -293,10 +293,10 @@ suite("provider/transport/responses stream decoder", () => {
 		assert.deepStrictEqual(
 			toolCallsOf(h.parts).map((call) => [call.callId, call.name, call.input]),
 			[
-				["call_fc_1", "lookup", {}],
 				["call_K", "lookup", { k: 1 }],
+				["call_fc_1", "lookup", {}],
 			],
-			"no phantom unknown_tool call at EOF, and the repeat of the call_id-keyed item is retired"
+			"no phantom unknown_tool call at EOF, and the repeat of the call_id-keyed item is retired; fc_1's status-less done over no arguments waits for EOF"
 		);
 	});
 
@@ -806,6 +806,178 @@ suite("provider/transport/responses stream decoder", () => {
 		assert.strictEqual(toolCallsOf(h.parts).length, 1, "one call, not the terminal item plus the index-only leftovers");
 		assert.deepStrictEqual(expectDefined(toolCallsOf(h.parts)[0]).input, { q: "x" });
 	});
+
+	// The SDK makes a function call's status optional, and a proxy may put in_progress on the done event. Over empty
+	// arguments neither is the server's verdict: the call waits, and the terminal payload's mark on the same item
+	// decides. completed is the verdict, so the call runs on the done event and the terminal mark finds it settled.
+	const doneItemVerdicts: { status: string | undefined; runs: Record<string, unknown> | undefined }[] = [
+		{ status: undefined, runs: undefined },
+		{ status: "in_progress", runs: undefined },
+		{ status: "completed", runs: {} },
+	];
+	for (const { status, runs } of doneItemVerdicts) {
+		const outcome = runs === undefined ? "waits for the verdict and is cut" : "ran on the done event and stays run";
+		test(`a done item with ${status ?? "no status"} over empty arguments, then the terminal item marked incomplete: the call ${outcome}`, async () => {
+			const h = harness();
+			const done: Event = {
+				type: "response.output_item.done",
+				output_index: 0,
+				item: { ...callItem("fc_1", "lookup", ""), ...(status === undefined ? {} : { status }) },
+			};
+			const cut = { ...callItem("fc_1", "lookup", ""), status: "incomplete" };
+			const run = play(h, [
+				callAdded("fc_1", "lookup", 0),
+				done,
+				terminal("response.incomplete", [cut], "max_output_tokens"),
+			]);
+
+			if (runs === undefined) {
+				await assert.rejects(run, /output limit in the middle of a tool call/);
+				assert.strictEqual(
+					toolCallsOf(h.parts).length,
+					0,
+					"the done event settled nothing, so the verdict reached the call"
+				);
+				assert.strictEqual(logsNamed(h, "Dropping incomplete tool call").length, 1);
+				return;
+			}
+			await run;
+			assert.deepStrictEqual(
+				toolCallsOf(h.parts).map((call) => call.input),
+				[runs],
+				"the completed done event ran it; the terminal mark finds the item settled"
+			);
+		});
+	}
+
+	test("a done item still in_progress over parseable arguments, with no terminal verdict on it, runs at EOF, behind the text after it", async () => {
+		const h = harness();
+		const done: Event = {
+			type: "response.output_item.done",
+			output_index: 0,
+			item: { ...callItem("fc_1", "lookup", '{"q":"x"}'), status: "in_progress" },
+		};
+
+		await play(h, [callAdded("fc_1", "lookup", 0), done, text("later"), completed()]);
+
+		assert.deepStrictEqual(
+			eventSequenceOf(h.parts),
+			["text:later ", "tool:lookup"],
+			"the flush ran it after the text, not the done event before it"
+		);
+		assert.deepStrictEqual(expectDefined(toolCallsOf(h.parts)[0]).input, { q: "x" });
+	});
+
+	test("a status-less done item with no key at all, over empty arguments, runs at once: no later event can reach it", async () => {
+		const h = harness();
+		const keylessDone: Event = {
+			type: "response.output_item.done",
+			item: { type: "function_call", name: "lookup", arguments: "" },
+		};
+
+		await play(h, [keylessDone, text("later"), completed()]);
+
+		assert.deepStrictEqual(
+			eventSequenceOf(h.parts),
+			["tool:lookup", "text:later"],
+			"the done item ran it, not the flush"
+		);
+		assert.deepStrictEqual(expectDefined(toolCallsOf(h.parts)[0]).input, {});
+	});
+
+	test("a late repeat of a retired item binds the keys it adds, so a terminal item naming the item by that call_id alone is the same item", async () => {
+		const h = harness();
+		const doneById: Event = {
+			type: "response.output_item.done",
+			item: { type: "function_call", id: "fc_a", name: "alpha", arguments: '{"n":1}' },
+		};
+		const repeatWithCallId: Event = {
+			type: "response.output_item.done",
+			output_index: 1,
+			item: { type: "function_call", id: "fc_a", call_id: "call_a", name: "alpha", arguments: '{"n":1}' },
+		};
+		const terminalByCallId = {
+			type: "function_call",
+			call_id: "call_a",
+			name: "alpha",
+			arguments: '{"n":1}',
+			status: "completed",
+		};
+
+		await play(h, [doneById, repeatWithCallId, terminal("response.completed", [terminalByCallId])]);
+
+		assert.deepStrictEqual(
+			toolCallsOf(h.parts).map((call) => [call.name, call.input]),
+			[["alpha", { n: 1 }]],
+			"one call: the repeat's call_id reaches the retired record, not a fresh one"
+		);
+	});
+
+	// beta's bytes stream under index 0 alone, alpha's identity under index 1, and the terminal array puts alpha at 0.
+	// The position reaches an orphan only for an item the stream never placed: alpha was placed at 1, so the orphan at
+	// 0 is not its and flushes under no name at EOF, since beta's terminal item sits at 1. With beta at 0, it is beta's.
+	const ALPHA_ITEM = { ...callItem("fc_a", "alpha", '{"n":1}'), status: "completed" };
+	const BETA_ITEM = { ...callItem("fc_b", "beta", ""), status: "completed" };
+	const BETA_BYTES_AT_0 = callArgsByIndex(0, '{"n":2}');
+	const orphanBesideIdentity: { shape: string; events: Event[]; calls: [string, Record<string, unknown>][] }[] = [
+		{
+			shape: "alpha still open, terminal [alpha, beta]",
+			events: [BETA_BYTES_AT_0, callAdded("fc_a", "alpha", 1), terminal("response.completed", [ALPHA_ITEM, BETA_ITEM])],
+			calls: [
+				["alpha", { n: 1 }],
+				["beta", {}],
+				["unknown_tool", { n: 2 }],
+			],
+		},
+		{
+			shape: "alpha settled by its done event, terminal [alpha, beta]",
+			events: [
+				BETA_BYTES_AT_0,
+				callAdded("fc_a", "alpha", 1),
+				callDone("fc_a", "alpha", 1, '{"n":1}'),
+				terminal("response.completed", [ALPHA_ITEM, BETA_ITEM]),
+			],
+			calls: [
+				["alpha", { n: 1 }],
+				["beta", {}],
+				["unknown_tool", { n: 2 }],
+			],
+		},
+		{
+			shape: "alpha settled by a done event without an index, placed at 1 by a repeat, terminal [alpha, beta]",
+			events: [
+				BETA_BYTES_AT_0,
+				{ type: "response.output_item.done", item: callItem("fc_a", "alpha", '{"n":1}') },
+				callDone("fc_a", "alpha", 1, '{"n":1}'),
+				terminal("response.completed", [ALPHA_ITEM, BETA_ITEM]),
+			],
+			calls: [
+				["alpha", { n: 1 }],
+				["beta", {}],
+				["unknown_tool", { n: 2 }],
+			],
+		},
+		{
+			shape: "alpha still open, terminal [beta, alpha]",
+			events: [BETA_BYTES_AT_0, callAdded("fc_a", "alpha", 1), terminal("response.completed", [BETA_ITEM, ALPHA_ITEM])],
+			calls: [
+				["beta", { n: 2 }],
+				["alpha", { n: 1 }],
+			],
+		},
+	];
+	for (const row of orphanBesideIdentity) {
+		test(`the orphan at index 0 goes to the terminal item there only when the stream never placed that item: ${row.shape}`, async () => {
+			const h = harness();
+
+			await play(h, row.events);
+
+			assert.deepStrictEqual(
+				toolCallsOf(h.parts).map((call) => [call.name, call.input]),
+				row.calls
+			);
+		});
+	}
 
 	test("each dropped call keeps its cause: the message names the server's cut, the mirror carries every count", async () => {
 		const h = harness();

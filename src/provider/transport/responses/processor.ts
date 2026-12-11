@@ -39,11 +39,69 @@ interface CallKeys {
 	callId?: string | undefined;
 }
 
-/** A function_call item between its first event and its output_item.done. */
+/** A function_call item between its first event and its settlement. */
 interface PendingCall {
+	/** The server's call_id, once an event carried it; the host's tool call rides under it. */
 	callId: string | undefined;
+
+	/** The tool's wire name, once an event carried it. */
 	name: string | undefined;
+
+	/** The argument text so far: deltas appended, a done event's or done item's non-empty string replacing them. */
 	args: string;
+
+	/** Whether a stream event placed the item at an output index; a terminal item elsewhere then claims no orphan. */
+	indexed: boolean;
+}
+
+/** One side of the ledger, its records by item id, output index, and call id: the open side, or the retired side. */
+interface KeyMaps {
+	byId: Map<string, PendingCall>;
+	byIndex: Map<number, PendingCall>;
+	byCallId: Map<string, PendingCall>;
+}
+
+function freshKeyMaps(): KeyMaps {
+	return { byId: new Map(), byIndex: new Map(), byCallId: new Map() };
+}
+
+/** Whether the event named its item at all; one that did not gets a record nothing can reach again. */
+function namesItem({ id, index, callId }: CallKeys): boolean {
+	return id !== undefined || index !== undefined || callId !== undefined;
+}
+
+/** The distinct records the keys reach on one side, in key order. */
+function recordsUnder({ id, index, callId }: CallKeys, side: KeyMaps): PendingCall[] {
+	const reached = [
+		id === undefined ? undefined : side.byId.get(id),
+		index === undefined ? undefined : side.byIndex.get(index),
+		callId === undefined ? undefined : side.byCallId.get(callId),
+	];
+	const distinct: PendingCall[] = [];
+	for (const call of reached) {
+		if (call !== undefined && !distinct.includes(call)) {
+			distinct.push(call);
+		}
+	}
+	return distinct;
+}
+
+function repoint<K>(keys: Map<K, PendingCall>, from: PendingCall, to: PendingCall): void {
+	for (const [key, call] of keys) {
+		if (call === from) {
+			keys.set(key, to);
+		}
+	}
+}
+
+/** The call's keys move from the open map to the retired one, the record with them. */
+function forget<K>(open: Map<K, PendingCall>, retired: Map<K, PendingCall>, call: PendingCall): void {
+	for (const [key, known] of open) {
+		if (known === call) {
+			open.delete(key);
+			retired.set(key, call);
+		}
+	}
 }
 
 interface RequestState {
@@ -69,115 +127,100 @@ interface RequestState {
  * item: open records they reach are joined, or retired together once any of them is retired, so no item emits twice.
  */
 class CallLedger {
-	private readonly _open = new Set<PendingCall>();
-	private readonly _byId = new Map<string, PendingCall>();
-	private readonly _byIndex = new Map<number, PendingCall>();
-	private readonly _byCallId = new Map<string, PendingCall>();
-	private readonly _retiredIds = new Set<string>();
-	private readonly _retiredIndexes = new Set<number>();
-	private readonly _retiredCallIds = new Set<string>();
+	private readonly _unfinished = new Set<PendingCall>();
+	private readonly _open = freshKeyMaps();
+	private readonly _retired = freshKeyMaps();
 
 	/**
 	 * The item's record, created on first sight; undefined once the item is retired. An event with no key at all gets
 	 * a record nothing can reach again: a keyless done item still emits once, keyless argument text goes nowhere.
 	 */
 	track(keys: CallKeys): PendingCall | undefined {
-		const known = this.recordsUnder(keys);
+		const known = recordsUnder(keys, this._open);
 		if (this.isRetired(keys)) {
 			for (const alias of known) {
 				this.retire(alias);
 			}
+			this.bindRetired(keys);
 			return undefined;
 		}
 
-		const call = known[0] ?? { callId: undefined, name: undefined, args: "" };
+		const call = known[0] ?? { callId: undefined, name: undefined, args: "", indexed: false };
 		for (const other of known.slice(1)) {
 			this.join(call, other);
 		}
 
-		const { id, index, callId } = keys;
-		if (id === undefined && index === undefined && callId === undefined) {
+		if (!namesItem(keys)) {
 			return call;
 		}
-		this._open.add(call);
+		this._unfinished.add(call);
+		const { id, index, callId } = keys;
 		if (id !== undefined) {
-			this._byId.set(id, call);
+			this._open.byId.set(id, call);
 		}
 		if (index !== undefined) {
-			this._byIndex.set(index, call);
+			this._open.byIndex.set(index, call);
+			call.indexed = true;
 		}
 		if (callId !== undefined) {
-			this._byCallId.set(callId, call);
+			this._open.byCallId.set(callId, call);
 		}
 		return call;
 	}
 
-	private isRetired({ id, index, callId }: CallKeys): boolean {
-		return (
-			(id !== undefined && this._retiredIds.has(id)) ||
-			(index !== undefined && this._retiredIndexes.has(index)) ||
-			(callId !== undefined && this._retiredCallIds.has(callId))
-		);
+	private isRetired(keys: CallKeys): boolean {
+		return recordsUnder(keys, this._retired).length > 0;
 	}
 
-	/** The distinct open records the keys reach, in key order. */
-	private recordsUnder({ id, index, callId }: CallKeys): PendingCall[] {
-		const reached = [
-			id === undefined ? undefined : this._byId.get(id),
-			index === undefined ? undefined : this._byIndex.get(index),
-			callId === undefined ? undefined : this._byCallId.get(callId),
-		];
-		const distinct: PendingCall[] = [];
-		for (const call of reached) {
-			if (call !== undefined && !distinct.includes(call)) {
-				distinct.push(call);
-			}
+	/**
+	 * A late event naming a retired item: every key it carries binds to the retired record, so a later event under a key
+	 * it added finds the item settled, and an index among them is the item's placement.
+	 */
+	private bindRetired(keys: CallKeys): void {
+		const [retired] = recordsUnder(keys, this._retired);
+		if (retired === undefined) {
+			return;
 		}
-		return distinct;
+		const { id, index, callId } = keys;
+		if (id !== undefined) {
+			this._retired.byId.set(id, retired);
+		}
+		if (index !== undefined) {
+			this._retired.byIndex.set(index, retired);
+			retired.indexed = true;
+		}
+		if (callId !== undefined) {
+			this._retired.byCallId.set(callId, retired);
+		}
 	}
 
 	/** The other's argument text is dropped, on the assumption that no server splits one item's arguments across disjoint keys. */
 	private join(call: PendingCall, other: PendingCall): void {
 		call.callId = call.callId ?? other.callId;
 		call.name = call.name ?? other.name;
-		CallLedger.repoint(this._byId, other, call);
-		CallLedger.repoint(this._byIndex, other, call);
-		CallLedger.repoint(this._byCallId, other, call);
-		this._open.delete(other);
-	}
-
-	private static repoint<K>(keys: Map<K, PendingCall>, from: PendingCall, to: PendingCall): void {
-		for (const [key, call] of keys) {
-			if (call === from) {
-				keys.set(key, to);
-			}
-		}
+		call.indexed = call.indexed || other.indexed;
+		repoint(this._open.byId, other, call);
+		repoint(this._open.byIndex, other, call);
+		repoint(this._open.byCallId, other, call);
+		this._unfinished.delete(other);
 	}
 
 	retire(call: PendingCall): void {
-		this._open.delete(call);
-		CallLedger.forget(this._byId, this._retiredIds, call);
-		CallLedger.forget(this._byIndex, this._retiredIndexes, call);
-		CallLedger.forget(this._byCallId, this._retiredCallIds, call);
-	}
-
-	private static forget<K>(keys: Map<K, PendingCall>, retired: Set<K>, call: PendingCall): void {
-		for (const [key, open] of keys) {
-			if (open === call) {
-				keys.delete(key);
-				retired.add(key);
-			}
-		}
+		this._unfinished.delete(call);
+		forget(this._open.byId, this._retired.byId, call);
+		forget(this._open.byIndex, this._retired.byIndex, call);
+		forget(this._open.byCallId, this._retired.byCallId, call);
 	}
 
 	/**
 	 * The record a terminal output item names. Identity (item id, then call id) decides; the item's position reaches
-	 * only an orphan there, so a terminal array ordered unlike the stream never takes over another item's record. A
-	 * retired identity retires its orphan too: the same item, seen once.
+	 * only an orphan there, and only for an item no stream event placed at an index: one placed elsewhere keeps its own
+	 * record, since the orphan at its terminal position is another item's bytes. A retired identity retires its orphan
+	 * under the same rule: the same item, seen once.
 	 */
 	trackTerminal(keys: CallKeys): PendingCall | undefined {
 		const identity: CallKeys = { id: keys.id, callId: keys.callId };
-		const orphan = keys.index === undefined ? undefined : this.orphanAt(keys.index);
+		const orphan = this.placedAtAnIndex(identity) ? undefined : this.orphanAt(keys.index);
 		if (this.isRetired(identity)) {
 			if (orphan !== undefined) {
 				this.retire(orphan);
@@ -187,13 +230,22 @@ class CallLedger {
 		return this.track(orphan === undefined ? identity : keys);
 	}
 
-	/** The open record at an output index that no item id or call id reaches: argument deltas keyed by the index alone. */
-	private orphanAt(index: number): PendingCall | undefined {
-		const call = this._byIndex.get(index);
+	/** Whether a stream event placed the identity's item, open or retired, at an output index. */
+	private placedAtAnIndex(identity: CallKeys): boolean {
+		const records = [...recordsUnder(identity, this._open), ...recordsUnder(identity, this._retired)];
+		return records.some((call) => call.indexed);
+	}
+
+	/**
+	 * The open record at an output index that no item id or call id reaches: argument deltas keyed by the index alone.
+	 * None for an item without a position.
+	 */
+	private orphanAt(index: number | undefined): PendingCall | undefined {
+		const call = index === undefined ? undefined : this._open.byIndex.get(index);
 		if (call === undefined || call.callId !== undefined) {
 			return undefined;
 		}
-		for (const known of this._byId.values()) {
+		for (const known of this._open.byId.values()) {
 			if (known === call) {
 				return undefined;
 			}
@@ -202,7 +254,7 @@ class CallLedger {
 	}
 
 	unfinished(): PendingCall[] {
-		return Array.from(this._open);
+		return Array.from(this._unfinished);
 	}
 }
 
@@ -217,6 +269,24 @@ function adoptItem(call: PendingCall, item: FunctionCallItem): void {
 	if (item.arguments !== undefined && item.arguments !== "") {
 		call.args = item.arguments;
 	}
+}
+
+type DoneVerdict = "runs" | "cut" | "waits";
+
+/**
+ * What a done item's status settles. completed runs and incomplete is a cut. The SDK makes the status optional: with
+ * none, arguments that already parse are the whole call. A call still in_progress, or status-less over empty or
+ * unfinished arguments, waits for the terminal payload's verdict on the same item, or for the flush at EOF; one no
+ * later event can reach (a keyless item) runs now, since no verdict can come.
+ */
+function doneVerdict(status: string | undefined, args: string, reachable: boolean): DoneVerdict {
+	if (status === "incomplete") {
+		return "cut";
+	}
+	if (status === "completed" || (status === undefined && tryParseJSONObject(args).ok)) {
+		return "runs";
+	}
+	return reachable ? "waits" : "runs";
 }
 
 function freshRequestState(): RequestState {
@@ -445,14 +515,19 @@ export class ResponsesStreamProcessor {
 		}
 	}
 
-	/** A done item's status is the server's verdict on its call: incomplete is a cut, anything else runs. */
+	/** A done item settles its call under doneVerdict; a waiting call keeps its record open for the terminal item. */
 	private completeCall(item: FunctionCallItem, index: number | undefined): void {
-		const call = this._req.calls.track(callKeys(item, index));
+		const keys = callKeys(item, index);
+		const call = this._req.calls.track(keys);
 		if (call === undefined) {
 			return;
 		}
 		adoptItem(call, item);
-		this.settleCall(call, item.status !== "incomplete");
+
+		const verdict = doneVerdict(item.status, call.args, namesItem(keys));
+		if (verdict !== "waits") {
+			this.settleCall(call, verdict === "runs");
+		}
 	}
 
 	/**
