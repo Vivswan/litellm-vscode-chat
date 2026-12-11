@@ -1173,7 +1173,7 @@ suite("provider/request contract", () => {
 			{
 				name: "merged deployments, one undeclared",
 				discovery: infoListing({ max_output_tokens: 32000 }, {}),
-				advertised: 16000,
+				advertised: 32000,
 				wire: 4096,
 			},
 			{
@@ -1193,7 +1193,7 @@ suite("provider/request contract", () => {
 				name: "an aggregate entry, one provider undeclared",
 				model: makeModelInfo({ id: "test-model:fastest" }),
 				discovery: providersListing({ max_output_tokens: 32000 }, {}),
-				advertised: 16000,
+				advertised: 32000,
 				wire: 4096,
 			},
 			{
