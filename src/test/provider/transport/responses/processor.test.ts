@@ -571,19 +571,34 @@ suite("provider/transport/responses stream decoder", () => {
 		assert.strictEqual(logsNamed(h, "Token usage").length, 1, "the emitter closed exactly once");
 	});
 
-	// A pending call with no argument bytes: the empty object on a complete stream, a classified cut under the limit.
-	for (const cut of [false, true]) {
-		test(`a pending call with empty arguments at EOF ${cut ? "classifies under the output limit" : "runs with no arguments"}`, async () => {
+	// Empty argument text stands in for no arguments only on a response that was not cut; under any cut, an unfinished
+	// call with empty text is a cut call. Arguments the model actually sent stand under every end.
+	const pendingCallEnds: [end: string, event: () => Event, args: string, outcome: RegExp | "runs"][] = [
+		[
+			"response.incomplete under content_filter",
+			cutByContentFilter,
+			"",
+			/The server stopped this response in the middle of a tool call/,
+		],
+		["response.incomplete under max_output_tokens", cutByOutputLimit, "", /output limit in the middle of a tool call/],
+		["response.completed", completed, "", "runs"],
+		["response.incomplete under content_filter", cutByContentFilter, '{"q":"x"}', "runs"],
+		["response.incomplete under max_output_tokens", cutByOutputLimit, '{"q":"x"}', "runs"],
+	];
+	for (const [end, event, args, outcome] of pendingCallEnds) {
+		test(`a pending call with arguments ${JSON.stringify(args)} at EOF after ${end} ${outcome === "runs" ? "runs" : "is a cut call, never dispatched"}`, async () => {
 			const h = harness();
-			const run = play(h, [callAdded("fc_1", "lookup", 0), cut ? cutByOutputLimit() : completed()]);
+			const deltas = args === "" ? [] : [callArgs("fc_1", 0, args)];
+			const run = play(h, [callAdded("fc_1", "lookup", 0), ...deltas, event()]);
 
-			if (cut) {
-				await assert.rejects(run, /output limit/);
-				assert.strictEqual(toolCallsOf(h.parts).length, 0);
+			if (outcome !== "runs") {
+				await assert.rejects(run, outcome);
+				assert.strictEqual(toolCallsOf(h.parts).length, 0, "nothing runs with arguments the model never sent");
 				return;
 			}
 			await run;
-			assert.deepStrictEqual(expectDefined(toolCallsOf(h.parts)[0]).input, {});
+			const expected: unknown = args === "" ? {} : JSON.parse(args);
+			assert.deepStrictEqual(expectDefined(toolCallsOf(h.parts)[0]).input, expected, "the model's arguments stand");
 		});
 	}
 

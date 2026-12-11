@@ -110,7 +110,7 @@ interface RequestState {
 	streamedReasoning: Set<string>;
 	/** Reasoning item ids whose output_item.done ran, so a repeat emits neither summary nor stamp again. */
 	doneReasoning: Set<string>;
-	/** The response's own incomplete reason as a cut; the output limit also stops empty arguments reading as none. */
+	/** The response's own incomplete reason as a cut; any cut also stops empty arguments reading as none. */
 	responseCut: ToolCallCut | undefined;
 	/** Calls the server cut, by an item's status or a pending call left unparsable under a cut response. */
 	cutCalls: number;
@@ -636,12 +636,12 @@ export class ResponsesStreamProcessor {
 	/**
 	 * The open calls flush at EOF unless the request was cancelled. A cancel, before the flush or from a flushed call's
 	 * progress callback, drops the rest in silence: no further part, no end-of-stream error. flushArgsText's
-	 * empty-argument reading applies only to a complete, uncut stream: a call the output limit cut off before any
-	 * argument bytes classifies instead of running with arguments the model never sent.
+	 * empty-argument reading applies only when the decoder recorded no cut, a clean EOF included: under any cut, a call
+	 * left without argument bytes classifies instead of running with arguments the model never sent.
 	 */
 	private finishStream(token: vscode.CancellationToken): void {
 		const { responseCut } = this._req;
-		const emptyArgsAreNoArgs = responseCut !== "output_limit";
+		const emptyArgsAreNoArgs = responseCut === undefined;
 		for (const call of this._req.calls.unfinished()) {
 			if (token.isCancellationRequested) {
 				return;
