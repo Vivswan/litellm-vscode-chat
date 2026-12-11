@@ -1871,14 +1871,18 @@ suite("provider/catalog/discovery", () => {
 			}
 		});
 
-		test("a limit some deployment reported is the conservative collapse, and counts as reported", () => {
+		test("a limit some deployment reported is the conservative collapse, and the reported figure alone grounds the server level", () => {
 			const merged = mergeModelDeployments([deployment({ max_output_tokens: 32000 }), deployment({})]);
 			assert.strictEqual(
 				merged.limits.maxOutputTokens,
 				Math.min(32000, CAPABILITY_FLOOR.max_output_tokens),
 				"a floor-filled deployment can still contribute the minimum"
 			);
-			assert.strictEqual(merged.limits.reported.output, true);
+			assert.strictEqual(
+				merged.limits.groundedMaxOutputTokens,
+				32000,
+				"the server level carries the reported figure, never the floor the collapse advertised"
+			);
 			// mapModelInfoEntry grounds context_length in max_tokens, so the reporting deployment reports context too
 			// and the collapse carries it.
 			assert.strictEqual(merged.limits.contextLength, 32000);

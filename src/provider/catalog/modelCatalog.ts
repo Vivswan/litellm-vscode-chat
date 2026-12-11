@@ -47,9 +47,9 @@ export function declaredOutputLimit(
  * The single home of the fallback rules: an unreported limit falls back to the built-in floor (the same FLOOR_*
  * literals the capability walk floors to), a missing input limit derives from context minus output, and the request
  * default is decided here, at the floor fill, so no later layer needs to know which number was a guess. The limit
- * fields are read as-is: discovery narrowed them to positive numbers or undefined at the mapping sites. The input
- * figure comes in two: the advertised budget, and the grounded figure the server level carries, which a floor-derived
- * budget never is.
+ * fields are read as-is: discovery narrowed them to positive numbers or undefined at the mapping sites. The input and
+ * output figures each come in two: the advertised one, and the grounded one the server level carries, which a floor
+ * fill never is.
  */
 export function deriveTokenConstraints(limits: TokenLimitFields | undefined): TokenConstraints {
 	// A record's max_tokens is its output limit: the providers-array shape is not model_info, so no copy of the input
@@ -67,7 +67,8 @@ export function deriveTokenConstraints(limits: TokenLimitFields | undefined): To
 		contextLength,
 		maxInputTokens: groundedMaxInputTokens ?? Math.max(1, contextLength - maxOutputTokens),
 		groundedMaxInputTokens,
-		reported: { context: limits?.context_length !== undefined, output: declaredOutputTokens !== undefined },
+		groundedMaxOutputTokens: declaredOutputTokens,
+		reported: { context: limits?.context_length !== undefined },
 	};
 }
 
@@ -81,25 +82,27 @@ export function deriveListingRowConstraints(limits: TokenLimitFields): TokenCons
 	return { ...constraints, defaultMaxTokens: guessedMaxTokensDefault(constraints.maxOutputTokens) };
 }
 
+function strictestGrounded(figures: readonly (number | undefined)[]): number | undefined {
+	const grounded = figures.filter((value): value is number => value !== undefined);
+	return grounded.length > 0 ? Math.min(...grounded) : undefined;
+}
+
 /**
  * The one home of the min-collapse rule: deployment merging and registration's cheapest/fastest aggregates both
  * advertise through it, so neither can advertise more input than the strictest contributor accepts. The request
  * default collapses the same way, which is how one floor-filled contributor keeps the whole set under the cap. The
- * grounded input figure collapses over the contributors that have one, so the server level never carries a guess and
+ * grounded figures collapse over the contributors that have one, so the server level never carries a floor fill and
  * never exceeds a limit a route stated.
  */
 export function collapseTokenLimits(limits: readonly [TokenConstraints, ...TokenConstraints[]]): TokenConstraints {
-	const grounded = limits.map((c) => c.groundedMaxInputTokens).filter((value): value is number => value !== undefined);
 	return {
 		maxOutputTokens: Math.min(...limits.map((c) => c.maxOutputTokens)),
 		defaultMaxTokens: Math.min(...limits.map((c) => c.defaultMaxTokens)),
 		contextLength: Math.min(...limits.map((c) => c.contextLength)),
 		maxInputTokens: Math.min(...limits.map((c) => c.maxInputTokens)),
-		groundedMaxInputTokens: grounded.length > 0 ? Math.min(...grounded) : undefined,
-		reported: {
-			context: limits.some((c) => c.reported.context),
-			output: limits.some((c) => c.reported.output),
-		},
+		groundedMaxInputTokens: strictestGrounded(limits.map((c) => c.groundedMaxInputTokens)),
+		groundedMaxOutputTokens: strictestGrounded(limits.map((c) => c.groundedMaxOutputTokens)),
+		reported: { context: limits.some((c) => c.reported.context) },
 	};
 }
 
@@ -240,7 +243,7 @@ export function discoveredCapabilityBaseline(input: DiscoveredBaselineInput): Se
 	const values: Partial<ServerCapabilityValues> = {
 		...(reported.context ? { context_length: limits.contextLength } : {}),
 		...(limits.groundedMaxInputTokens !== undefined ? { max_input_tokens: limits.groundedMaxInputTokens } : {}),
-		...(reported.output ? { max_output_tokens: limits.maxOutputTokens } : {}),
+		...(limits.groundedMaxOutputTokens !== undefined ? { max_output_tokens: limits.groundedMaxOutputTokens } : {}),
 		...(toolsReported ? { supports_function_calling: toolCalling } : {}),
 		...(reasoningReported ? { supports_reasoning: reasoning } : {}),
 		...(modalities !== undefined

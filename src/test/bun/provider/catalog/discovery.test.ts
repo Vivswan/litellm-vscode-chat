@@ -456,22 +456,38 @@ describe("the endpoint a deployment's model info selects", () => {
 			"max_input_tokens (utils.py), and a configured model_info overrides either (proxy_server.py): beside " +
 			"max_input_tokens only an equal max_tokens is the copy, any other is an output limit",
 		() => {
-			const guessed: [advertised: number, requestDefault: number] = [
-				FLOOR_MAX_OUTPUT_TOKENS,
-				guessedMaxTokensDefault(FLOOR_MAX_OUTPUT_TOKENS),
+			const rows: [modelInfo: Record<string, unknown>, output: number | undefined][] = [
+				[{ max_tokens: 16384 }, 16384],
+				[{ max_input_tokens: 32768, max_tokens: 2048 }, 2048],
+				[{ max_input_tokens: 65536, max_tokens: 65536 }, undefined],
+				[{ max_input_tokens: 32768, max_tokens: 2048, max_output_tokens: 1024 }, 1024],
 			];
-			const rows: [modelInfo: Record<string, unknown>, advertised: number, requestDefault: number][] = [
-				[{ max_tokens: 16384 }, 16384, 16384],
-				[{ max_input_tokens: 32768, max_tokens: 2048 }, 2048, 2048],
-				[{ max_input_tokens: 65536, max_tokens: 65536 }, ...guessed],
-				[{ max_input_tokens: 32768, max_tokens: 2048, max_output_tokens: 1024 }, 1024, 1024],
-			];
-			for (const [modelInfo, advertised, requestDefault] of rows) {
+			for (const [modelInfo, output] of rows) {
 				const limits = deployment(modelInfo).limits;
-				expect([limits.maxOutputTokens, limits.defaultMaxTokens]).toEqual([advertised, requestDefault]);
-				expect(limits.reported.output).toBe(advertised !== FLOOR_MAX_OUTPUT_TOKENS);
+				expect([limits.maxOutputTokens, limits.defaultMaxTokens, limits.groundedMaxOutputTokens]).toEqual([
+					output ?? FLOOR_MAX_OUTPUT_TOKENS,
+					output ?? guessedMaxTokensDefault(FLOOR_MAX_OUTPUT_TOKENS),
+					output,
+				]);
 			}
 			expect(deployment({ max_input_tokens: 65536, max_tokens: 65536 }).limits.maxInputTokens).toBe(65536);
+		}
+	);
+
+	test(
+		"the server level of a merged pool carries the strictest output limit a deployment reported, never the floor " +
+			"fill the merge collapsed to: a deployment reporting none leaves the figure to the reporting one and keeps " +
+			"the request default under the cap",
+		() => {
+			const unreported = { max_input_tokens: 65536, max_tokens: 65536 };
+			const pool = mergeModelDeployments([
+				deployment(unreported),
+				deployment({ max_input_tokens: 65536, max_output_tokens: 32768 }),
+			]);
+			expect(serverValues(pool).max_output_tokens).toBe(32768);
+			expect(pool.limits.defaultMaxTokens).toBe(guessedMaxTokensDefault(FLOOR_MAX_OUTPUT_TOKENS));
+			const noneReported = mergeModelDeployments([deployment(unreported), deployment({})]);
+			expect(serverValues(noneReported)).not.toHaveProperty("max_output_tokens");
 		}
 	);
 

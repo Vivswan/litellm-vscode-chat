@@ -94,13 +94,13 @@ export interface LiteLLMArchitecture {
 	output_modalities?: string[];
 }
 
-/** Which limits the server grounds; the capability baseline stores a limit only when its flag is on. */
+/** Which limits the server grounds; the capability baseline stores the window only when its flag is on. */
 interface ReportedLimits {
 	readonly context: boolean;
-	readonly output: boolean;
 }
 
 export interface TokenConstraints {
+	/** The strictest output limit, a floor fill included: what registration advertises before the walk. */
 	readonly maxOutputTokens: number;
 
 	/**
@@ -120,6 +120,12 @@ export interface TokenConstraints {
 	 * figure. Undefined when every contributor's budget is a floor-derived guess the walk re-derives.
 	 */
 	readonly groundedMaxInputTokens: number | undefined;
+
+	/**
+	 * The strictest output limit a contributor reported: the server level's figure. Undefined when every contributor's
+	 * is a floor fill, which stays a default below a user fallback.
+	 */
+	readonly groundedMaxOutputTokens: number | undefined;
 
 	readonly reported: ReportedLimits;
 }
