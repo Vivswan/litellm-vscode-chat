@@ -44,19 +44,23 @@ export function declaredOutputLimit(
 }
 
 /**
- * The single home of the fallback rules: an unreported limit falls back to the built-in floor (the same FLOOR_*
- * literals the capability walk floors to), a missing input limit derives from context minus output, and the request
- * default is decided here, at the floor fill, so no later layer needs to know which number was a guess. The limit
- * fields are read as-is: discovery narrowed them to positive numbers or undefined at the mapping sites. The input and
- * output figures each come in two: the advertised one, and the grounded one the server level carries, which a floor
- * fill never is.
+ * The single home of the fallback rules: an unreported output limit falls back to the built-in floor (the same FLOOR_*
+ * literal the capability walk floors to) inside the window the record declares, a missing input limit derives from
+ * context minus output, and the request default is decided here, at the floor fill, so no later layer needs to know
+ * which number was a guess. The limit fields are read as-is: discovery narrowed them to positive numbers or undefined
+ * at the mapping sites. The input and output figures each come in two: the advertised one, and the grounded one the
+ * server level carries, which a floor fill never is.
  */
 export function deriveTokenConstraints(limits: TokenLimitFields | undefined): TokenConstraints {
 	// A record's max_tokens is its output limit: the providers-array shape is not model_info, so no copy of the input
 	// limit hides in it, and the deployment mapping resolved model_info's reading before authoring the record.
 	const declaredOutputTokens = limits?.max_output_tokens ?? limits?.max_tokens;
-	const maxOutputTokens = declaredOutputTokens ?? FLOOR_MAX_OUTPUT_TOKENS;
-	const defaultMaxTokens = declaredOutputTokens ?? guessedMaxTokensDefault(FLOOR_MAX_OUTPUT_TOKENS);
+	// The window a record declares (its context length, else its input limit) bounds the fill, so a guess never
+	// advertises or sends more than the record said it holds.
+	const declaredWindow = limits?.context_length ?? limits?.max_input_tokens;
+	const guessedOutputTokens = Math.min(FLOOR_MAX_OUTPUT_TOKENS, declaredWindow ?? FLOOR_MAX_OUTPUT_TOKENS);
+	const maxOutputTokens = declaredOutputTokens ?? guessedOutputTokens;
+	const defaultMaxTokens = declaredOutputTokens ?? guessedMaxTokensDefault(guessedOutputTokens);
 	const contextLength = limits?.context_length ?? FLOOR_CONTEXT_LENGTH;
 	const inputFromWindow =
 		limits?.context_length === undefined ? undefined : Math.max(1, contextLength - maxOutputTokens);

@@ -17,7 +17,11 @@ import type { TransportFetch } from "../../../../provider/transport/nodeHttpFetc
 import type { BackoffSleep } from "../../../../provider/transport/retry";
 import { retryBudgetMs } from "../../../../provider/transport/retry";
 import { RequestError } from "../../../../provider/transport/transportErrors";
-import { FLOOR_MAX_OUTPUT_TOKENS, guessedMaxTokensDefault } from "../../../../shared/config/capabilityResolution";
+import {
+	FLOOR_CONTEXT_LENGTH,
+	FLOOR_MAX_OUTPUT_TOKENS,
+	guessedMaxTokensDefault,
+} from "../../../../shared/config/capabilityResolution";
 import type { Endpoint } from "../../../../shared/config/endpoints";
 import { DISCOVERY_MAX_RETRIES } from "../../../../shared/config/settingSpec";
 
@@ -408,6 +412,8 @@ describe("the endpoint a deployment's model info selects", () => {
 						},
 						{ id: "equal-route", providers: [{ provider: "mistral", max_input_tokens: 65536, max_tokens: 65536 }] },
 						{ id: "windowed", providers: [{ provider: "mistral", context_length: 16384 }], max_output_tokens: 32768 },
+						{ id: "narrow", providers: [{ provider: "mistral", context_length: 2048 }], max_output_tokens: 32768 },
+						{ id: "narrow-input", providers: [{ provider: "mistral", max_input_tokens: 2048 }] },
 					])
 				)
 			);
@@ -442,12 +448,20 @@ describe("the endpoint a deployment's model info selects", () => {
 			expect([sizedRoute?.maxOutputTokens, sizedRoute?.defaultMaxTokens]).toEqual([2048, 2048]);
 			const [equalRoute] = routesOf("equal-route").map((route) => deriveTokenConstraints(route));
 			expect(equalRoute?.maxOutputTokens).toBe(65536);
-			// An entry-level output limit never meets a route-level window it could exceed: neither the advertised limit
-			// nor the request default passes the window.
-			const [windowed] = routesOf("windowed").map((route) => deriveTokenConstraints(route));
-			expect(windowed?.contextLength).toBe(16384);
-			expect(windowed?.maxOutputTokens).toBeLessThanOrEqual(16384);
-			expect(windowed?.defaultMaxTokens).toBeLessThanOrEqual(16384);
+			// An entry-level output limit never meets a route-level window it could exceed, and the fill under a declared
+			// window (context_length, else max_input_tokens) stays inside it: neither the advertised limit nor the request
+			// default passes the window.
+			const windows: [id: string, window: number, contextLength: number][] = [
+				["windowed", 16384, 16384],
+				["narrow", 2048, 2048],
+				["narrow-input", 2048, FLOOR_CONTEXT_LENGTH],
+			];
+			for (const [id, window, contextLength] of windows) {
+				const [route] = routesOf(id).map((route) => deriveTokenConstraints(route));
+				expect(route?.contextLength).toBe(contextLength);
+				expect(route?.maxOutputTokens).toBeLessThanOrEqual(window);
+				expect(route?.defaultMaxTokens).toBeLessThanOrEqual(window);
+			}
 		}
 	);
 
