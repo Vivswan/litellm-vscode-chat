@@ -578,6 +578,48 @@ describe("the endpoint a deployment's model info selects", () => {
 		}
 	);
 
+	test(
+		"an input budget derived from a guessed output is a guess: the server level carries a reported max_input_tokens " +
+			"or a window minus a REPORTED output, standalone and in a pool, so the walk derives the rest again once " +
+			"overrides and fallbacks have resolved the output",
+		() => {
+			const rows = [
+				[deriveTokenConstraints({ context_length: 8192 }), undefined],
+				[deriveTokenConstraints({ context_length: 8192, max_output_tokens: 6000 }), 2192],
+				[deriveTokenConstraints({ max_input_tokens: 3000 }), 3000],
+				[
+					collapseTokenLimits([
+						deriveTokenConstraints({ context_length: 6000 }),
+						deriveTokenConstraints({ context_length: 20000 }),
+					]),
+					undefined,
+				],
+				[
+					collapseTokenLimits([
+						deriveTokenConstraints({ context_length: 32768 }),
+						deriveTokenConstraints({ context_length: 65536, max_output_tokens: 32000 }),
+					]),
+					768,
+				],
+				[
+					collapseTokenLimits([
+						deriveTokenConstraints({ context_length: 6000 }),
+						deriveTokenConstraints({ context_length: 20000, max_input_tokens: 10000 }),
+					]),
+					10000,
+				],
+			] as const;
+			for (const [limits, grounded] of rows) {
+				expect(limits.groundedMaxInputTokens).toBe(grounded);
+			}
+			// Attach still advertises the derived budget; only the server level leaves it to the walk. In the last pool the
+			// narrow route's guess-derived 3000 is the advertised budget while the wide route's reported 10000 is the
+			// server's; the walk bounds that cap by the narrow window once the output is resolved.
+			expect(deriveTokenConstraints({ context_length: 8192 }).maxInputTokens).toBe(4096);
+			expect(expectParsed(rows[5])[0].maxInputTokens).toBe(3000);
+		}
+	);
+
 	test("the mode filter judges a /v1/models-shaped entry by LiteLLM's top-level mode as it judges a /v1/model/info entry by model_info.mode: embedding entries of either shape drop and count, a responses one registers with its endpoint", async () => {
 		const result = await fetchModels(
 			request(

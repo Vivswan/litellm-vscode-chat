@@ -139,8 +139,8 @@ export interface TokenConstraints {
 	readonly maxInputTokens: number;
 
 	/**
-	 * The strictest input limit the server grounds (reported, or derived from a reported window): the server level's
-	 * figure. Undefined when every contributor's budget is a floor-derived guess the walk re-derives.
+	 * The strictest input limit the server grounds (reported, or a reported window minus a reported output): the server
+	 * level's figure. Undefined when no contributor grounded one, so the walk derives the budget again.
 	 */
 	readonly groundedMaxInputTokens: number | undefined;
 

@@ -90,12 +90,32 @@ function contextLimitOf(declared: number | undefined): ContextLimit {
 }
 
 /**
+ * The input budget a record, or a pool contributor, carries under an output: a reported max_input_tokens as reported,
+ * else the window minus that output. A figure derived from a guess is a guess: the budget is grounded (the server
+ * level's) only when reported, or derived from a reported window and a reported output; otherwise it stays the
+ * advertised budget, and the walk derives it again once overrides and fallbacks have resolved the output.
+ */
+function inputBudgetOf(
+	reported: number | undefined,
+	context: ContextLimit,
+	output: OutputLimit
+): { value: number; grounded: boolean } {
+	if (reported !== undefined) {
+		return { value: reported, grounded: true };
+	}
+	return {
+		value: derivedInputBudget(context.value, output.value),
+		grounded: context.source === "reported" && output.source === "reported",
+	};
+}
+
+/**
  * The single home of the fallback rules: an unreported output limit falls back to the built-in floor (the same FLOOR_*
  * literal the capability walk floors to) under the window the record declares, a missing input limit derives from
  * context minus output, and the request default is decided here, at the fill, so no later layer needs to know which
  * number was a guess. The limit fields are read as-is: discovery narrowed them to positive numbers or undefined at the
  * mapping sites. The output and the context carry their source; the input figure comes in two, the advertised budget
- * and the grounded one the server level carries, which a floor-derived budget never is.
+ * and the grounded one the server level carries, which a budget derived from a guessed output never is.
  */
 export function deriveTokenConstraints(limits: TokenLimitFields | undefined): TokenConstraints {
 	// A record's max_tokens is its output limit: the providers-array shape is not model_info, so no input mirror hides
@@ -105,15 +125,14 @@ export function deriveTokenConstraints(limits: TokenLimitFields | undefined): To
 	const defaultMaxTokens = output.source === "reported" ? output.value : guessedMaxTokensDefault(output.value);
 	const context = contextLimitOf(limits?.context_length);
 	const reportedMaxInputTokens = limits?.max_input_tokens;
-	const derivedMaxInputTokens = derivedInputBudget(context.value, output.value);
-	const inputFromWindow = context.source === "reported" ? derivedMaxInputTokens : undefined;
+	const input = inputBudgetOf(reportedMaxInputTokens, context, output);
 	return {
 		output,
 		defaultMaxTokens,
 		context,
 		reportedMaxInputTokens,
-		maxInputTokens: reportedMaxInputTokens ?? derivedMaxInputTokens,
-		groundedMaxInputTokens: reportedMaxInputTokens ?? inputFromWindow,
+		maxInputTokens: input.value,
+		groundedMaxInputTokens: input.grounded ? input.value : undefined,
 		declaredWindow,
 	};
 }
@@ -164,34 +183,22 @@ function strictestContext(contexts: readonly ContextLimit[]): ContextLimit {
 }
 
 /**
- * A contributor's input budget under the pool's output: reported as reported, else derived again as its window minus
- * that output, the one derivation every record uses, so the pool's input and output fit the window together.
- */
-function poolInput(contributor: TokenConstraints, output: OutputLimit): { value: number; grounded: boolean } {
-	if (contributor.reportedMaxInputTokens !== undefined) {
-		return { value: contributor.reportedMaxInputTokens, grounded: true };
-	}
-	return {
-		value: derivedInputBudget(contributor.context.value, output.value),
-		grounded: contributor.context.source === "reported",
-	};
-}
-
-/**
  * The one home of the min-collapse rule: deployment merging and registration's cheapest/fastest aggregates both
  * advertise through it. The request default collapses to the strictest contributor, floor fills included: one
  * floor-filled contributor keeps the whole set under the cap. The output and the context collapse to the strictest
  * reported figure, the output bounded by the windows of the contributors that reported none, and fall back to the
  * strictest fill only when none reported; the input follows that output. A fill is a guess, not a contributor, so
  * attach and serve agree on the output (an input budget standing in for a window bounds attach alone) and the context,
- * and the server level never carries a guess. The input alone
- * splits: registration advertises the strictest budget, a floor-derived one included, while the server level carries
- * the strictest grounded one, so the walk can serve more input than attach advertised (a 200000 window beside a route
- * stating nothing: 112000, then 184000). Contributors are leaves, never a collapsed result: the collapse is not associative.
+ * and the server level never carries a guess.
+ *
+ * The input alone splits: registration advertises the strictest budget, a floor-derived one included, while the server
+ * level carries the strictest grounded one (reported, or a reported window minus a reported output), so the walk can
+ * serve more input than attach advertised (a 200000 window beside a route stating nothing: 112000, then 184000).
+ * Contributors are leaves, never a collapsed result: the collapse is not associative.
  */
 export function collapseTokenLimits(limits: readonly [TokenConstraints, ...TokenConstraints[]]): TokenConstraints {
 	const output = strictestOutput(limits);
-	const inputs = limits.map((c) => poolInput(c, output));
+	const inputs = limits.map((c) => inputBudgetOf(c.reportedMaxInputTokens, c.context, output));
 	return {
 		output,
 		defaultMaxTokens: Math.min(...limits.map((c) => c.defaultMaxTokens)),
@@ -317,8 +324,8 @@ export interface DiscoveredBaselineInput {
  * VALUES are registration's aggregates exactly as advertised, so a lower-precedence catalog guess never
  * displaces a server minimum, while a field no contributor reported stays absent for the catalog to fill.
  * context_length is the strictest window a contributor reported; a floor guess never reaches the server level.
- * max_input_tokens is the strictest figure the server grounds (reported, or derived from a reported window): a
- * floor-derived budget is the walk's own guess, which a user fallback window must be free to replace.
+ * max_input_tokens is the strictest figure the server grounds (reported, or a reported window minus a reported output):
+ * a budget derived from a guessed output is the walk's own guess, which a user fallback output must be free to resize.
  * max_output_tokens is the reported figure alone, in a pool bounded by the windows of the routes that reported none; a
  * ceiling or a floor fill never reaches the server level, so a user fallback output fills under either.
  */

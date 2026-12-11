@@ -544,7 +544,7 @@ suite("provider/catalog/discovery", () => {
 				assert.deepStrictEqual(
 					[attached.maxInputTokens, attached.maxOutputTokens, entry.maxInputTokens, entry.maxOutputTokens, entry.wire],
 					[half, half, half, half, wire],
-					`: half the window each way at attach and at serve; the request default stays a guess under the cap`
+					`${id}: half the window each way at attach and at serve; the request default stays a guess under the cap`
 				);
 			}
 		});
@@ -656,7 +656,48 @@ suite("provider/catalog/discovery", () => {
 				assert.deepStrictEqual(
 					[attached.maxInputTokens, attached.maxOutputTokens, entry.maxInputTokens, entry.maxOutputTokens, entry.wire],
 					[3000, 3000, 3000, 3000, 3000],
-					`: the prompt and the fill together never pass the 6000 window`
+					`${id}: the prompt and the fill together never pass the 6000 window`
+				);
+			}
+		});
+
+		test("a window-only route's input budget is the walk's to derive: a _fallback output of 6000 under an 8192 window serves 2192 beside it, while a route reporting that output grounds 2192 at the server level", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{ id: "open", providers: [{ provider: "mistral", context_length: 8192 }] },
+							{ id: "paired", providers: [{ provider: "mistral", context_length: 8192, max_output_tokens: 6000 }] },
+						],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			const open = expectDefined(infos.find((info) => info.id === "open:mistral"));
+			assert.ok(open.litellm.serverDeclared.kind === "discovered");
+			assert.deepStrictEqual(
+				open.litellm.serverDeclared.values,
+				{ context_length: 8192 },
+				"nothing reported an input or an output, so the server level carries the window alone"
+			);
+			const paired = expectDefined(infos.find((info) => info.id === "paired:mistral"));
+			assert.ok(paired.litellm.serverDeclared.kind === "discovered");
+			assert.deepStrictEqual(
+				paired.litellm.serverDeclared.values,
+				{ context_length: 8192, max_input_tokens: 2192, max_output_tokens: 6000 },
+				"a window minus a reported output is the server's own figure"
+			);
+			const served = servedLimits(infos, server, { "open*": { _fallback: true, max_output_tokens: 6000 } });
+			for (const id of ["open:mistral", "paired:mistral"]) {
+				const entry = expectDefined(served.find((candidate) => candidate.id === id));
+				assert.deepStrictEqual(
+					[entry.maxInputTokens, entry.maxOutputTokens, entry.wire],
+					[2192, 6000, 6000],
+					`${id}: the input and the output fit the 8192 window together`
 				);
 			}
 		});
