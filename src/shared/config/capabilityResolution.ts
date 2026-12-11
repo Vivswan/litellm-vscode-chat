@@ -543,9 +543,15 @@ export function guessedMaxTokensDefault(limit: number): number {
 	return Math.min(DEFAULT_MAX_TOKENS_CAP, limit);
 }
 
+/** The output guess under a window: half of it, so the derived input keeps the other half; the floor at most. */
+export function guessedOutputLimit(contextLength: number): number {
+	return Math.min(FLOOR_MAX_OUTPUT_TOKENS, Math.floor(contextLength / 2));
+}
+
 /**
  * max_input_tokens has no floor - the context-minus-output derivation is its backstop, and it is total because both
- * inputs are. Only the core fields have floors; every other field resolves open (absent when no level carries it).
+ * inputs are. Only the core fields have floors; every other field resolves open (absent when no level carries it). The
+ * output floor caps the fill: the walk serves the smaller of it and half the resolved window.
  */
 export const CAPABILITY_FLOOR: Readonly<Omit<CapabilityFieldValues, "max_input_tokens">> = {
 	context_length: FLOOR_CONTEXT_LENGTH,
@@ -677,7 +683,12 @@ export function resolveModelCapabilities(input: ResolveModelCapabilitiesInput): 
 		}) as EffectiveCapabilityField<CapabilityFieldValue<K>>;
 
 	const contextLength = coreField("context_length", { level: "floor", value: CAPABILITY_FLOOR.context_length });
-	const maxOutputTokens = coreField("max_output_tokens", { level: "floor", value: CAPABILITY_FLOOR.max_output_tokens });
+	// The floor fill is a guess: at most half the resolved window, so the derived input keeps the other half, and never
+	// more than the floor. A max_tokens above the window is wasted at best and refused by some servers.
+	const maxOutputTokens = coreField("max_output_tokens", {
+		level: "floor",
+		value: guessedOutputLimit(contextLength.value),
+	});
 	const maxInputTokens = coreField("max_input_tokens", {
 		level: "derived",
 		value: Math.max(1, contextLength.value - maxOutputTokens.value),

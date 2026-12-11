@@ -473,7 +473,10 @@ function frozenResolve(input: ResolveModelCapabilitiesInput): {
 	};
 
 	const contextLength = settle("context_length", { level: "floor", value: CAPABILITY_FLOOR.context_length });
-	const maxOutputTokens = settle("max_output_tokens", { level: "floor", value: CAPABILITY_FLOOR.max_output_tokens });
+	const maxOutputTokens = settle("max_output_tokens", {
+		level: "floor",
+		value: Math.min(CAPABILITY_FLOOR.max_output_tokens, Math.floor((contextLength.value as number) / 2)),
+	});
 	const maxInputTokens = settle("max_input_tokens", {
 		level: "derived",
 		value: Math.max(1, (contextLength.value as number) - (maxOutputTokens.value as number)),
@@ -557,13 +560,15 @@ describe("shared/config capabilityResolution properties", () => {
 					}
 				}
 				const { context_length, max_output_tokens, max_input_tokens } = fields;
-				for (const [name, field] of [
-					["context_length", context_length],
-					["max_output_tokens", max_output_tokens],
-				] as const) {
-					if (field.level === "floor") {
-						assert.strictEqual(field.value, CAPABILITY_FLOOR[name]);
-					}
+				if (context_length.level === "floor") {
+					assert.strictEqual(context_length.value, CAPABILITY_FLOOR.context_length);
+				}
+				if (max_output_tokens.level === "floor") {
+					assert.strictEqual(
+						max_output_tokens.value,
+						Math.min(CAPABILITY_FLOOR.max_output_tokens, Math.floor(context_length.value / 2)),
+						"the output floor never passes half the resolved window"
+					);
 				}
 				assert.notStrictEqual(max_input_tokens.level, "floor", "max_input_tokens derives instead of flooring");
 				if (max_input_tokens.level === "derived") {

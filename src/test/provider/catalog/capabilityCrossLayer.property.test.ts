@@ -683,11 +683,12 @@ suite("provider/catalog capability cross-layer properties", () => {
 				};
 
 				const contextLength = settle("context_length", { level: "floor", value: CAPABILITY_FLOOR.context_length });
+				assert.ok(contextLength !== undefined);
 				const maxOutputTokens = settle("max_output_tokens", {
 					level: "floor",
-					value: CAPABILITY_FLOOR.max_output_tokens,
+					value: Math.min(CAPABILITY_FLOOR.max_output_tokens, Math.floor((contextLength.value as number) / 2)),
 				});
-				assert.ok(contextLength !== undefined && maxOutputTokens !== undefined);
+				assert.ok(maxOutputTokens !== undefined);
 				const maxInputTokens = settle("max_input_tokens", {
 					level: "derived",
 					value: Math.max(1, (contextLength.value as number) - (maxOutputTokens.value as number)),

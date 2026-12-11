@@ -8,6 +8,7 @@ import type {
 	CapabilityCatalogLookup,
 	CapabilityFallbackCandidate,
 	CapabilityFieldValues,
+	CapabilityLevel,
 	CatalogLookupResult,
 	DirectiveOutcome,
 	EffectiveCapabilities,
@@ -486,6 +487,41 @@ describe("shared/config capabilityResolution resolveModelCapabilities walk", () 
 		assert.strictEqual(effective.fields.max_output_tokens.value, FLOOR_MAX_OUTPUT_TOKENS);
 		assert.strictEqual(effective.fields.max_input_tokens.value, FLOOR_CONTEXT_LENGTH - FLOOR_MAX_OUTPUT_TOKENS);
 		assert.strictEqual(effective.fields.supports_function_calling.value, CAPABILITY_FLOOR.supports_function_calling);
+	});
+
+	test("a guessed output takes at most half the resolved window, whichever level resolved it, and the request default follows: a 2048 window serves and sends 1024 and leaves 1024 for the prompt", () => {
+		// A route that states only a small window has no output figure at any level, so the fill is the walk's own.
+		const windows: [window: number, input: Partial<ResolveModelCapabilitiesInput>, level: CapabilityLevel][] = [
+			[
+				2048,
+				{ serverDeclared: { kind: "discovered", values: { context_length: 2048 }, defaultMaxTokens: 4096 } },
+				"server",
+			],
+			[4096, { catalog: makeCatalog({ "imp/gpt-4": { context_length: 4096 } }) }, "catalog"],
+			[1024, { globalCapabilities: { "*": { [FALLBACK_DIRECTIVE]: true, context_length: 1024 } } }, "global-fallback"],
+		];
+		for (const [window, input, level] of windows) {
+			const effective = resolve(input);
+			assert.strictEqual(effective.fields.context_length.level, level);
+			assert.deepStrictEqual(
+				[
+					effective.fields.max_output_tokens.value,
+					effective.fields.max_output_tokens.level,
+					effective.fields.max_input_tokens.value,
+					effective.defaultMaxTokens,
+				],
+				[window / 2, "floor", window / 2, window / 2],
+				`: the fill is half the window, the input the other half, the fill sent whole as the request default`
+			);
+		}
+		// A window of twice the floor or more leaves the fill whole and the request default capped.
+		const wide = resolve({
+			serverDeclared: { kind: "discovered", values: { context_length: 200000 }, defaultMaxTokens: 4096 },
+		});
+		assert.deepStrictEqual(
+			[wide.fields.max_output_tokens.value, wide.defaultMaxTokens],
+			[FLOOR_MAX_OUTPUT_TOKENS, 4096]
+		);
 	});
 
 	test("shadowed values stack highest first across the whole walk", () => {

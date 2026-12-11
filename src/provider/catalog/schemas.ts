@@ -102,7 +102,8 @@ interface ReportedLimits {
 /**
  * What an output figure rests on; the server level carries a reported one alone.
  *   reported -> the server's limit, in a pool bounded by the windows its routes declared
- *   ceiling  -> a declared window under the floor fill bounds the fill; no server report, so a user fallback fills
+ *   ceiling  -> a declared window halves the fill (an input budget standing in bounds it whole); no server report, so a
+ *               user fallback fills
  *   guess    -> the built-in floor
  */
 export type OutputLimitSource = "reported" | "ceiling" | "guess";

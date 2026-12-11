@@ -294,7 +294,7 @@ Per field, the highest source that sets it wins - the same walk for every field,
 4. What the server reports - the core and consumed fields only (absent for declared models; a 0/0 input/output cost pair reads as no pricing report at all - [pricing](#pricing))
 5. `_fallback` fields (entry above global, the matching rules within each)
 6. An implicit OpenRouter catalog match
-7. Built-in defaults for the core: tools on, vision/audio/reasoning off, 128000 context, 16000 max output; `max_input_tokens` has no default of its own and instead derives as context length minus max output. Other fields have no default and simply stay absent when nothing above sets them, except `endpoint`, which reads as `chat` when absent
+7. Built-in defaults for the core: tools on, vision/audio/reasoning off, 128000 context, 16000 max output (or half the resolved context when that is smaller, so the input keeps the other half); `max_input_tokens` has no default of its own and instead derives as context length minus max output. Other fields have no default and simply stay absent when nothing above sets them, except `endpoint`, which reads as `chat` when absent
 
 Two consequences worth knowing:
 

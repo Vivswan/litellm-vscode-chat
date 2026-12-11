@@ -4,6 +4,7 @@ import {
 	FLOOR_CONTEXT_LENGTH,
 	FLOOR_MAX_OUTPUT_TOKENS,
 	guessedMaxTokensDefault,
+	guessedOutputLimit,
 } from "../../shared/config/capabilityResolution";
 import type { Endpoint } from "../../shared/config/endpoints";
 import { normalizeCostPerToken, normalizePositiveNumber } from "../../shared/util/numbers";
@@ -51,16 +52,32 @@ export function modelInfoOutputLimit(limits: ModelInfoLimitFields | undefined): 
 }
 
 /**
+ * The bound a fill respects: half a declared context_length, so the derived input keeps the other half; an input budget
+ * standing in for the window bounds the fill whole, since that budget is reported beside it and nothing derives from a
+ * split.
+ */
+function fillBoundOf(limits: TokenLimitFields | undefined): number | undefined {
+	if (limits?.context_length !== undefined) {
+		return guessedOutputLimit(limits.context_length);
+	}
+	return limits?.max_input_tokens;
+}
+
+/**
  * The output fact a record carries, kept apart by what it rests on: the reported limit, bounded by the window the same
- * record declared; else that window when the floor fill would pass it; else the floor. The walk sees the first alone,
+ * record declared; else the fill bound when the floor fill would pass it; else the floor. The walk sees the first alone,
  * so a fallback output a user declares outranks the other two.
  */
-function outputLimitOf(reported: number | undefined, declaredWindow: number | undefined): OutputLimit {
+function outputLimitOf(
+	reported: number | undefined,
+	declaredWindow: number | undefined,
+	fillBound: number | undefined
+): OutputLimit {
 	if (reported !== undefined) {
 		return { value: Math.min(reported, declaredWindow ?? reported), source: "reported" };
 	}
-	if (declaredWindow !== undefined && declaredWindow < FLOOR_MAX_OUTPUT_TOKENS) {
-		return { value: declaredWindow, source: "ceiling" };
+	if (fillBound !== undefined && fillBound < FLOOR_MAX_OUTPUT_TOKENS) {
+		return { value: fillBound, source: "ceiling" };
 	}
 	return { value: FLOOR_MAX_OUTPUT_TOKENS, source: "guess" };
 }
@@ -77,7 +94,7 @@ export function deriveTokenConstraints(limits: TokenLimitFields | undefined): To
 	// A record's max_tokens is its output limit: the providers-array shape is not model_info, so no input mirror hides
 	// in it, and the deployment mapping resolved model_info's reading before authoring the record.
 	const declaredWindow = limits?.context_length ?? limits?.max_input_tokens;
-	const output = outputLimitOf(limits?.max_output_tokens ?? limits?.max_tokens, declaredWindow);
+	const output = outputLimitOf(limits?.max_output_tokens ?? limits?.max_tokens, declaredWindow, fillBoundOf(limits));
 	const defaultMaxTokens = output.source === "reported" ? output.value : guessedMaxTokensDefault(output.value);
 	const contextLength = limits?.context_length ?? FLOOR_CONTEXT_LENGTH;
 	const inputFromWindow = limits?.context_length === undefined ? undefined : Math.max(1, contextLength - output.value);

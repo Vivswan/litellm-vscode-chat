@@ -89,6 +89,7 @@ function servedLimits(
 	});
 	return served.map((info) => ({
 		id: info.id,
+		maxInputTokens: info.maxInputTokens,
 		maxOutputTokens: info.maxOutputTokens,
 		wire: resolveMaxTokens({
 			runtimeMaxTokens: undefined,
@@ -511,6 +512,40 @@ suite("provider/catalog/discovery", () => {
 			for (const id of ["narrow:mistral", "narrow:cheapest"]) {
 				const entry = expectDefined(served.find((candidate) => candidate.id === id));
 				assert.deepStrictEqual([entry.maxOutputTokens, entry.wire], [1024, 1024], `${id}: the fallback fills`);
+			}
+		});
+
+		test("a route declaring only a window, with no user record, serves half the window as the output and the other half as the input, and sends the output under the cap: the walk's floor fill is attach's, so attach and serve agree", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{ id: "narrow", providers: [{ provider: "mistral", context_length: 2048 }] },
+							{ id: "mid", providers: [{ provider: "mistral", context_length: 8192 }] },
+						],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			const served = servedLimits(infos, server);
+			const rows: [id: string, half: number, wire: number][] = [
+				["narrow:mistral", 1024, 1024],
+				["narrow:cheapest", 1024, 1024],
+				["mid:mistral", 4096, 4096],
+				["mid:cheapest", 4096, 4096],
+			];
+			for (const [id, half, wire] of rows) {
+				const attached = expectDefined(infos.find((info) => info.id === id));
+				const entry = expectDefined(served.find((candidate) => candidate.id === id));
+				assert.deepStrictEqual(
+					[attached.maxInputTokens, attached.maxOutputTokens, entry.maxInputTokens, entry.maxOutputTokens, entry.wire],
+					[half, half, half, half, wire],
+					`: half the window each way at attach and at serve; the request default stays a guess under the cap`
+				);
 			}
 		});
 

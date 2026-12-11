@@ -451,10 +451,11 @@ describe("the endpoint a deployment's model info selects", () => {
 			expect(equalRoute?.output.value).toBe(65536);
 			// An entry-level output limit never meets a route-level window it could exceed, and the fill under a declared
 			// window (context_length, else max_input_tokens) stays inside it: neither the advertised limit nor the request
-			// default passes the window. A window under the floor fill is a ceiling, never a server report, so a user
-			// fallback output still fills under it at the walk.
+			// default passes the window. A context_length under twice the floor halves the fill (an input budget standing
+			// in bounds it whole): a ceiling, never a server report, so a user fallback output still fills under it at the
+			// walk.
 			const windows: [id: string, window: number, contextLength: number, source: OutputLimitSource][] = [
-				["windowed", 16384, 16384, "guess"],
+				["windowed", 16384, 16384, "ceiling"],
 				["narrow", 2048, 2048, "ceiling"],
 				["narrow-input", 2048, FLOOR_CONTEXT_LENGTH, "ceiling"],
 			];
