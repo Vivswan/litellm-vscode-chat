@@ -8,7 +8,11 @@ import {
 	parseModelInfoItem,
 } from "../../../../provider/catalog/discovery";
 import type { DiscoveryLog } from "../../../../provider/catalog/discoveryLog";
-import { discoveredCapabilityBaseline, replaysReasoningContent } from "../../../../provider/catalog/modelCatalog";
+import {
+	deriveTokenConstraints,
+	discoveredCapabilityBaseline,
+	replaysReasoningContent,
+} from "../../../../provider/catalog/modelCatalog";
 import type { TransportFetch } from "../../../../provider/transport/nodeHttpFetch";
 import type { BackoffSleep } from "../../../../provider/transport/retry";
 import { retryBudgetMs } from "../../../../provider/transport/retry";
@@ -59,26 +63,40 @@ interface Attempts {
 	models: number;
 }
 
-/** Both discovery endpoints hang for their first `hangs` attempts and answer after; every other route is a 404. */
-function fakeServer(hang: Hang, hangs: number): { transport: TransportFetch; attempts: Attempts } {
+interface Bodies {
+	readonly info: readonly unknown[];
+	readonly models: readonly unknown[];
+}
+
+const ANSWERED_BODIES: Bodies = { info: [{ model_name: "answered", model_info: {} }], models: [{ id: "fallback" }] };
+
+/** Both discovery endpoints hang for their first `hangs` attempts and answer `bodies` after; every other route is a 404. */
+function fakeServer(
+	hang: Hang,
+	hangs: number,
+	bodies: Bodies = ANSWERED_BODIES
+): { transport: TransportFetch; attempts: Attempts } {
 	const attempts: Attempts = { info: 0, models: 0 };
 	const transport: TransportFetch = (url, init) => {
 		const { pathname } = new URL(String(url));
 		if (pathname === "/v1/model/info") {
 			attempts.info += 1;
-			return attempts.info <= hangs
-				? hang(init?.signal)
-				: Promise.resolve(Response.json({ data: [{ model_name: "answered", model_info: {} }] }));
+			return attempts.info <= hangs ? hang(init?.signal) : Promise.resolve(Response.json({ data: bodies.info }));
 		}
 		if (pathname === "/v1/models") {
 			attempts.models += 1;
 			return attempts.models <= hangs
 				? hang(init?.signal)
-				: Promise.resolve(Response.json({ object: "list", data: [{ id: "fallback" }] }));
+				: Promise.resolve(Response.json({ object: "list", data: bodies.models }));
 		}
 		return Promise.resolve(new Response("", { status: 404 }));
 	};
 	return { transport, attempts };
+}
+
+/** A rich listing answered at once, with an empty /v1/models fallback behind it. */
+function richListing(info: readonly unknown[]): TransportFetch {
+	return fakeServer(hangBeforeHeaders, 0, { info, models: [] }).transport;
 }
 
 function request(transport: TransportFetch) {
@@ -292,40 +310,110 @@ describe("the endpoint a deployment's model info selects", () => {
 		expect(serverValues(partlyUnknown)).not.toHaveProperty("endpoint");
 	});
 
-	test("the providers-array shapes read the endpoint from the entry's model_info, never from a provider's own key: an entry without model_info reports nothing, one carrying it reports its mode on either listing, grouped or bare", () => {
-		const noLog = (() => {}) as DiscoveryLog;
-		// The same wiring registration's baselineFor uses: the entry-level endpoint rides the item beside its providers.
-		const entryValues = (raw: Parameters<typeof normalizeModelItem>[0]) => {
-			const item = normalizeModelItem(raw, noLog);
-			const baseline = discoveredCapabilityBaseline({
-				providers: item.shape.kind === "group" ? item.shape.providers : [],
-				endpoint: item.endpoint,
-				limits: deployment({}).limits,
-				modalities: undefined,
-				toolCalling: true,
-				reasoning: true,
-			});
-			return baseline.kind === "discovered" ? baseline.values : {};
-		};
+	test(
+		"the providers-array shapes read the endpoint from the entry's model_info, else from LiteLLM's own top-level mode, " +
+			"never from a provider's own key: an entry with neither reports unknown, one with either reports on the rich " +
+			"listing, grouped or bare",
+		async () => {
+			// The item carries the entry-level endpoint registration's baselineFor forwards; null is unknown.
+			const entryEndpoint = async (entry: Record<string, unknown>) => {
+				const { models } = await fetchModels(request(richListing([entry])));
+				return expectParsed(models[0]).endpoint;
+			};
 
-		expect(
-			entryValues({ id: "thinking", providers: [{ provider: "openai", endpoint: "responses" }, { provider: "azure" }] })
-		).not.toHaveProperty("endpoint");
-		// The registration filter already reads a listing-shaped entry's model_info.mode; the endpoint follows the same field.
-		expect(
-			entryValues({ id: "thinking", providers: [{ provider: "openai" }], model_info: { mode: "responses" } }).endpoint
-		).toBe("responses");
-		// No usable provider leaves the bare shape, which keeps the entry's report all the same.
-		expect(entryValues({ id: "thinking", providers: [], model_info: { mode: "responses" } }).endpoint).toBe(
-			"responses"
+			expect(
+				await entryEndpoint({
+					id: "thinking",
+					providers: [{ provider: "openai", endpoint: "responses" }, { provider: "azure" }],
+				})
+			).toBeNull();
+			// The registration filter already reads a listing-shaped entry's model_info.mode; the endpoint follows the same field.
+			expect(
+				await entryEndpoint({ id: "thinking", providers: [{ provider: "openai" }], model_info: { mode: "responses" } })
+			).toBe("responses");
+			expect(
+				await entryEndpoint({
+					id: "thinking",
+					providers: [{ provider: "openai" }],
+					model_info: { supported_endpoints: ["/v1/chat/completions"] },
+				})
+			).toBe("chat");
+			// LiteLLM's own /v1/models entry (ModelInfoResponse) carries mode at the top level and nests no model_info.
+			expect(await entryEndpoint({ id: "thinking", mode: "responses" })).toBe("responses");
+			// A nested model_info speaks first where a proxy sends both.
+			expect(await entryEndpoint({ id: "thinking", mode: "chat", model_info: { mode: "responses" } })).toBe(
+				"responses"
+			);
+		}
+	);
+
+	test(
+		"LiteLLM's /v1/models entry carries max_input_tokens and max_output_tokens at the top level: a route stating no " +
+			"token limit takes the entry's, one stating any keeps its own four, and a nested model_info speaks first",
+		async () => {
+			const { models } = await fetchModels(
+				request(
+					richListing([
+						{
+							id: "routed",
+							providers: [
+								{ provider: "openai" },
+								{ provider: "azure", max_input_tokens: 100000 },
+								{ provider: "anthropic", max_tokens: 4096 },
+								{ provider: "google", context_length: 32000 },
+							],
+							max_input_tokens: "200000",
+							max_output_tokens: 8192,
+						},
+						{
+							id: "nested",
+							providers: [{ provider: "openai" }],
+							max_input_tokens: 1,
+							model_info: { max_input_tokens: 300000 },
+						},
+						{ id: "windowed", providers: [{ provider: "mistral", context_length: 16384 }], max_output_tokens: 32768 },
+					])
+				)
+			);
+			const routesOf = (id: string) => {
+				const item = expectParsed(models.find((model) => model.id === id));
+				if (item.shape.kind !== "group") {
+					throw new Error("the fixture did not produce a provider group");
+				}
+				return item.shape.providers;
+			};
+			const limitsOf = (id: string) => routesOf(id).map((route) => [route.max_input_tokens, route.max_output_tokens]);
+			expect(limitsOf("routed")).toEqual([
+				[200000, 8192],
+				[100000, undefined],
+				[undefined, undefined],
+				[undefined, undefined],
+			]);
+			// The routes' own numbers reach the derivation untouched: 4096 stays the output limit, 32000 the window.
+			const derived = routesOf("routed").map((route) => deriveTokenConstraints(route));
+			expect(derived[0]?.maxOutputTokens).toBe(8192);
+			expect(derived[2]?.maxOutputTokens).toBe(4096);
+			expect(derived[3]?.contextLength).toBe(32000);
+			expect(limitsOf("nested")).toEqual([[300000, undefined]]);
+			// An entry-level output limit never meets a route-level window it could exceed.
+			const [windowed] = routesOf("windowed").map((route) => deriveTokenConstraints(route));
+			expect(windowed?.contextLength).toBe(16384);
+			expect(windowed?.maxOutputTokens).not.toBe(32768);
+		}
+	);
+
+	test("the mode filter judges a /v1/models-shaped entry by LiteLLM's top-level mode as it judges a /v1/model/info entry by model_info.mode: embedding entries of either shape drop and count, a responses one registers with its endpoint", async () => {
+		const result = await fetchModels(
+			request(
+				richListing([
+					{ id: "embed", mode: "embedding" },
+					{ model_name: "embed-rich", model_info: { mode: "embedding" } },
+					{ id: "talk", mode: "responses" },
+				])
+			)
 		);
-		expect(
-			entryValues({
-				id: "thinking",
-				providers: [{ provider: "openai" }],
-				model_info: { supported_endpoints: ["/v1/chat/completions"] },
-			}).endpoint
-		).toBe("chat");
+		expect(result.models.map((model) => [model.id, model.endpoint])).toEqual([["talk", "responses"]]);
+		expect(result.skippedModeCounts).toEqual({ embedding: 2 });
 	});
 });
 

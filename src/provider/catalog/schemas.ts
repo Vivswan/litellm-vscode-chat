@@ -147,18 +147,6 @@ export function supportsTools(provider: LiteLLMProvider): boolean {
 /** The envelope both listing endpoints answer with; element contents are narrowed per entry below. */
 export const dataEnvelopeSchema = z.looseObject({ data: z.array(z.unknown()) });
 
-/**
- * Element contents stay unvalidated here; provider entries are narrowed individually so one malformed entry drops
- * alone.
- */
-export const rawModelItemSchema = z.looseObject({
-	id: z.string(),
-	providers: z.array(z.unknown()).optional(),
-	architecture: z.unknown().optional(),
-});
-
-export type RawModelItem = z.infer<typeof rawModelItemSchema>;
-
 export const providerEntrySchema = z.looseObject({
 	provider: z.string(),
 });
@@ -221,6 +209,24 @@ const modelInfoFieldsSchema = z.looseObject({
 	...recordFromKeys(WIRE_COST_FIELDS, () => lenientCost),
 });
 
+/**
+ * A /v1/models entry, on either listing. LiteLLM's own (ModelInfoResponse) carries mode and the two token limits at the
+ * top level and nests no model_info; a proxy that nests one speaks through it first. The id and the providers array are
+ * strict, so a malformed one drops the entry; the server-fact fields are lenient, so a malformed value degrades alone,
+ * and provider entries are narrowed individually so one malformed entry drops alone.
+ */
+export const rawModelItemSchema = z.looseObject({
+	id: z.string(),
+	providers: z.array(z.unknown()).optional(),
+	architecture: z.unknown().optional(),
+	model_info: lenient(modelInfoFieldsSchema),
+	mode: lenient(z.string()),
+	max_input_tokens: lenientLimit,
+	max_output_tokens: lenientLimit,
+});
+
+export type RawModelItem = z.infer<typeof rawModelItemSchema>;
+
 /** The transform resolves it once as `modelId` so mapping is total. */
 export const rawModelInfoItemSchema = z
 	.looseObject({
@@ -262,9 +268,3 @@ export type ModelInfoFields = Pick<
 	z.infer<typeof modelInfoFieldsSchema>,
 	keyof (typeof modelInfoFieldsSchema)["shape"]
 >;
-
-/** A listing-shaped entry's model_info through the rich shape's field schema; undefined when it is not an object. */
-export function parseModelInfoFields(value: unknown): ModelInfoFields | undefined {
-	const parsed = modelInfoFieldsSchema.safeParse(value);
-	return parsed.success ? parsed.data : undefined;
-}

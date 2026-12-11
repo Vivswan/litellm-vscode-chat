@@ -43,7 +43,6 @@ import {
 	LONG_CONTEXT_COST_FIELDS,
 	LONG_CONTEXT_COST_PREFIX,
 	modelGroupInfoItemSchema,
-	parseModelInfoFields,
 	providerEntrySchema,
 	rawModelInfoItemSchema,
 	rawModelItemSchema,
@@ -56,8 +55,10 @@ import {
  */
 const UNMAPPED_DEPLOYMENT = { deploymentIsMapped: false } as const;
 
-/** A models-listing item. */
-export function isLiteLLMModelItem(value: unknown): value is RawModelItem {
+/** A models-listing item, by the schema's two strict fields; its lenient fields exist on the parsed output, not on the wire object. */
+export function isLiteLLMModelItem(
+	value: unknown
+): value is { readonly id: string; readonly providers?: readonly unknown[] } {
 	return rawModelItemSchema.safeParse(value).success;
 }
 
@@ -180,11 +181,46 @@ function endpointOf(
 	return mode === "chat" || listsChat ? "chat" : null;
 }
 
+/** A listing entry speaks through a nested model_info first, else through LiteLLM's own top-level field (ModelInfoResponse). */
+function listingMode(raw: RawModelItem): string | undefined {
+	return raw.model_info?.mode ?? raw.mode;
+}
+
+/** The entry-level input and output limits a route stating no limit of its own takes. */
+interface EntryLimits {
+	readonly maxInputTokens: number | undefined;
+	readonly maxOutputTokens: number | undefined;
+}
+
+type RouteLimits = Pick<LiteLLMProvider, "context_length" | "max_tokens" | "max_input_tokens" | "max_output_tokens">;
+
+/**
+ * A route that states any token limit describes itself and keeps its own four fields; only a route stating none takes
+ * the entry's input and output limits, so an entry-level number never meets a route-level window it could exceed.
+ */
+function routeLimits(entry: LiteLLMProvider, entryLimits: EntryLimits): RouteLimits {
+	const own: RouteLimits = {
+		context_length: normalizePositiveNumber(entry.context_length),
+		max_tokens: normalizePositiveNumber(entry.max_tokens),
+		max_input_tokens: normalizePositiveNumber(entry.max_input_tokens),
+		max_output_tokens: normalizePositiveNumber(entry.max_output_tokens),
+	};
+	if (Object.values(own).some((limit) => limit !== undefined)) {
+		return own;
+	}
+	return { ...own, max_input_tokens: entryLimits.maxInputTokens, max_output_tokens: entryLimits.maxOutputTokens };
+}
+
 /** Exported so tests can drive the same /v1/models normalization path production uses. */
 export function normalizeModelItem(raw: RawModelItem, log: DiscoveryLog): LiteLLMModelItem {
-	// An entry's model_info is the server speaking on either listing, a listing-shaped /v1/model/info entry or a
-	// /v1/models entry that carries one; it is read through the rich shape's field schema.
-	const modelInfo = parseModelInfoFields(raw.model_info);
+	const modelInfo = raw.model_info;
+	// The entry's own limits, read where listingMode reads the mode.
+	const entryLimits: EntryLimits = {
+		maxInputTokens:
+			normalizePositiveNumber(modelInfo?.max_input_tokens) ?? normalizePositiveNumber(raw.max_input_tokens),
+		maxOutputTokens:
+			normalizePositiveNumber(modelInfo?.max_output_tokens) ?? normalizePositiveNumber(raw.max_output_tokens),
+	};
 	const providers: LiteLLMProvider[] = [];
 	for (const [index, wire] of (raw.providers ?? []).entries()) {
 		const provider = parseWire(providerEntrySchema, wire);
@@ -194,7 +230,8 @@ export function normalizeModelItem(raw: RawModelItem, log: DiscoveryLog): LiteLL
 			const entry = wire as LiteLLMProvider;
 			// Pass-through entries keep their raw keys.
 			//   the four token limits       -> are narrowed to positive numbers (numeric strings parse, null and junk
-			//                                  degrade to undefined, so downstream reads take the fields as-is)
+			//                                  degrade to undefined, so downstream reads take the fields as-is); a route
+			//                                  stating none takes the entry's input and output limits
 			//   the costs                   -> are authored under the zero-pair rule
 			//   the long-context tier costs -> are synthesized
 			providers.push({
@@ -204,10 +241,7 @@ export function normalizeModelItem(raw: RawModelItem, log: DiscoveryLog): LiteLL
 				replay_reasoning_content: replayRequirementOf(entry.provider),
 				// The entry's model_info selects the endpoint and rides the item; a provider's own key never authors it.
 				endpoint: null,
-				context_length: normalizePositiveNumber(entry.context_length),
-				max_tokens: normalizePositiveNumber(entry.max_tokens),
-				max_input_tokens: normalizePositiveNumber(entry.max_input_tokens),
-				max_output_tokens: normalizePositiveNumber(entry.max_output_tokens),
+				...routeLimits(entry, entryLimits),
 				...serverCostsOf(entry),
 			});
 		} else {
@@ -221,7 +255,7 @@ export function normalizeModelItem(raw: RawModelItem, log: DiscoveryLog): LiteLL
 		// The architecture field is read on the same trust basis as the rest of the entry: shape-checked only where
 		// registration actually consumes it.
 		architecture: raw.architecture as LiteLLMArchitecture | undefined,
-		endpoint: endpointOf(modelInfo?.mode, modelInfo?.supported_endpoints),
+		endpoint: endpointOf(listingMode(raw), modelInfo?.supported_endpoints),
 	};
 }
 
@@ -766,12 +800,11 @@ function narrowModelInfoData(
 			usableEntryCount += 1;
 			// The same two judgments as the rich shape, in the same order: a paused deployment is blocked, never a
 			// skipped mode and never admitted.
-			const modelInfo = isRecord(listing.data.model_info) ? listing.data.model_info : undefined;
-			if (modelInfo?.blocked === true) {
+			if (listing.data.model_info?.blocked === true) {
 				log("Skipping blocked model/info entry", { index });
 				continue;
 			}
-			if (dropsByMode(modelInfo?.mode)) {
+			if (dropsByMode(listingMode(listing.data))) {
 				continue;
 			}
 			slots.push({ kind: "model", model: normalizeModelItem(listing.data, log) });
