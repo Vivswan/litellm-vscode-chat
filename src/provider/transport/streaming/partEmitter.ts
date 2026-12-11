@@ -25,6 +25,9 @@ import { knownUsageCounts, usageDataPartPayload } from "./usage";
 const REASONING_ONLY_RESPONSE_MESSAGE =
 	"The model produced only reasoning output, which this version of VS Code could not display: the LanguageModelThinkingPart API is missing or failed. Update VS Code to a version that supports thinking parts, or use a model that returns final text.";
 
+/** The flush error names the gravest cause with a call behind it: the limit the user can raise, then the server, then the model. */
+const FLUSH_CAUSE_PRECEDENCE: readonly ToolCallFlushCause[] = ["output_limit", "server_cut", "invalid_json"];
+
 /**
  * Shared across concurrent requests, so next() must advance state synchronously: two overlapping streams may
  * interleave calls but can never receive the same ID.
@@ -56,6 +59,18 @@ export interface ThinkingContent {
 	id?: string | undefined;
 	metadata?: unknown;
 }
+
+/**
+ * What stopped a tool call before its arguments were whole: the output limit, or another server-side stop (a content
+ * filter).
+ */
+export type ToolCallCut = "output_limit" | "server_cut";
+
+/** Why the end-of-stream flush dropped a tool call: a cut the server made, or arguments the model itself sent unparsable. */
+export type ToolCallFlushCause = ToolCallCut | "invalid_json";
+
+/** How many tool calls the end-of-stream flush dropped, by cause. */
+export type ToolCallDropCounts = Readonly<Record<ToolCallFlushCause, number>>;
 
 /**
  * Per-request aggregate of reasoning dropped because no thinking part could be built: counts and lengths only, never
@@ -112,41 +127,69 @@ export function flushArgsText(args: string): string {
 	return args.trim() === "" ? "{}" : args;
 }
 
+/** Every dropped call under one cause: the chat decoder's flush, where one finish_reason covers every call. */
+export function dropCountsUnder(cause: ToolCallFlushCause, count: number): ToolCallDropCounts {
+	const counts: Record<ToolCallFlushCause, number> = { output_limit: 0, server_cut: 0, invalid_json: 0 };
+	counts[cause] = count;
+	return counts;
+}
+
 /**
- * The end-of-stream error for tool calls whose arguments never parsed; invalidCount is how many, and cutByOutputLimit
- * says the output limit ended the stream, so the advice points at the limit instead of at the model.
+ * The end-of-stream error for tool calls the flush dropped. The display names one cause and that cause's count; the
+ * English mirror, which the output channel and issue-report buffer record, carries all three counts and nothing else:
+ * tool names and argument snippets are response text.
  */
-export function toolCallFlushError(invalidCount: number, cutByOutputLimit: boolean): MirroredError {
-	// The English mirror is what the output channel and issue-report buffer record: count only - tool names and
-	// argument snippets are response text and must never join it.
-	if (cutByOutputLimit) {
-		const lengthDetail =
-			invalidCount === 1
-				? l10n.t("the output limit cut 1 tool call off mid-arguments")
-				: l10n.t("the output limit cut {0} tool calls off mid-arguments", invalidCount);
-		return localizedError(
-			chatErrorMessage(
-				l10n.t(
-					"The response hit the model's output limit in the middle of a tool call. Raise the model's max output tokens (a models.capabilities override, or max_tokens in models.parameters), or trim the request."
+export function toolCallFlushError(dropped: ToolCallDropCounts): MirroredError {
+	const cause = FLUSH_CAUSE_PRECEDENCE.find((candidate) => dropped[candidate] > 0) ?? "invalid_json";
+	const count = dropped[cause];
+	const counts = `output limit ${dropped.output_limit}, server cut ${dropped.server_cut}, invalid JSON ${dropped.invalid_json}`;
+	switch (cause) {
+		case "output_limit": {
+			const detail =
+				count === 1
+					? l10n.t("the output limit cut 1 tool call off mid-arguments")
+					: l10n.t("the output limit cut {0} tool calls off mid-arguments", count);
+			return localizedError(
+				chatErrorMessage(
+					l10n.t(
+						"The response hit the model's output limit in the middle of a tool call. Raise the model's max output tokens (a models.capabilities override, or max_tokens in models.parameters), or trim the request."
+					),
+					detail
 				),
-				lengthDetail
-			),
-			`Tool call flush failed at end of stream: output limit cut ${invalidCount} tool call(s) mid-arguments`
-		);
+				`Tool call flush failed at end of stream: output limit cut ${count} tool call(s) mid-arguments (${counts})`
+			);
+		}
+		case "server_cut": {
+			const detail =
+				count === 1
+					? l10n.t("the server cut 1 tool call off mid-arguments")
+					: l10n.t("the server cut {0} tool calls off mid-arguments", count);
+			return localizedError(
+				chatErrorMessage(
+					l10n.t(
+						"The server stopped this response in the middle of a tool call (a content filter, or another stop on its side), so it could not be completed. Rephrase the request, or try again."
+					),
+					detail
+				),
+				`Tool call flush failed at end of stream: the server cut ${count} tool call(s) mid-arguments (${counts})`
+			);
+		}
+		case "invalid_json": {
+			const detail =
+				count === 1
+					? l10n.t("1 tool call arrived with arguments that were not valid JSON")
+					: l10n.t("{0} tool calls arrived with arguments that were not valid JSON", count);
+			return localizedError(
+				chatErrorMessage(
+					l10n.t(
+						"The model sent a broken tool call, so this response could not be completed. Trying again usually fixes it."
+					),
+					detail
+				),
+				`Tool call flush failed at end of stream: ${count} tool call(s) with invalid JSON arguments (${counts})`
+			);
+		}
 	}
-	const detail =
-		invalidCount === 1
-			? l10n.t("1 tool call arrived with arguments that were not valid JSON")
-			: l10n.t("{0} tool calls arrived with arguments that were not valid JSON", invalidCount);
-	return localizedError(
-		chatErrorMessage(
-			l10n.t(
-				"The model sent a broken tool call, so this response could not be completed. Trying again usually fixes it."
-			),
-			detail
-		),
-		`Tool call flush failed at end of stream: ${invalidCount} tool call(s) with invalid JSON arguments`
-	);
 }
 
 /**

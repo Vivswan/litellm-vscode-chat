@@ -8,8 +8,8 @@ import { errorLabel } from "../../../shared/util/errorLabel";
 import { tryParseJSONObject } from "../../../shared/util/json";
 import type { AudioBuffer } from "../streaming/media";
 import { audioMimeForFormat, decodeBase64DataUrl, decodeBase64Strict } from "../streaming/media";
-import type { DecodedToolCall, RequestFacts, ToolCallIdSource } from "../streaming/partEmitter";
-import { flushArgsText, PartEmitter, toolCallFlushError } from "../streaming/partEmitter";
+import type { DecodedToolCall, RequestFacts, ToolCallCut, ToolCallIdSource } from "../streaming/partEmitter";
+import { dropCountsUnder, flushArgsText, PartEmitter, toolCallFlushError } from "../streaming/partEmitter";
 import { sseFrames } from "../streaming/sse";
 import { streamErrorFrame } from "../transportErrors";
 import { ToolCallLedger } from "./dedup";
@@ -19,6 +19,15 @@ import { extractThinking } from "./thinking";
 import { type ToolCallSlot, ToolCallSlots } from "./toolCallSlots";
 import type { ChatCompletionChunk, ChunkAudio, ChunkDelta, ChunkSearchResult } from "./wire";
 import { parseChunk } from "./wire";
+
+/**
+ * The finish reasons under which the server, not the model, left a pending call's arguments short. A Map, since the
+ * key is the server's string: a record read would reach Object.prototype ("constructor").
+ */
+const FINISH_REASON_CUTS: ReadonlyMap<string, ToolCallCut> = new Map<string, ToolCallCut>([
+	["length", "output_limit"],
+	["content_filter", "server_cut"],
+]);
 
 interface RequestState {
 	toolCalls: ToolCallSlots;
@@ -389,7 +398,9 @@ export class StreamProcessor {
 	 * of running with arguments the model never sent.
 	 */
 	private finishStream(finishedNormally: boolean): void {
-		const emptyArgsAreNoArgs = finishedNormally && this._req.lastFinishReason !== "length";
+		const { lastFinishReason } = this._req;
+		const cut = lastFinishReason === undefined ? undefined : FINISH_REASON_CUTS.get(lastFinishReason);
+		const emptyArgsAreNoArgs = finishedNormally && cut !== "output_limit";
 		const finalArgsText = (args: string) => (emptyArgsAreNoArgs ? flushArgsText(args) : args);
 		let invalidCount = 0;
 
@@ -444,7 +455,7 @@ export class StreamProcessor {
 		this.flushAudioBuffer();
 
 		if (invalidCount > 0) {
-			throw toolCallFlushError(invalidCount, this._req.lastFinishReason === "length");
+			throw toolCallFlushError(dropCountsUnder(cut ?? "invalid_json", invalidCount));
 		}
 
 		this._parts.finish();

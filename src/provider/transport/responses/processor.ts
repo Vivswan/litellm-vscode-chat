@@ -7,8 +7,8 @@ import { thinkingPartCtor } from "../../../shared/conversion/thinkingPart";
 import { errorLabel } from "../../../shared/util/errorLabel";
 import { tryParseJSONObject } from "../../../shared/util/json";
 import { decodeBase64Strict } from "../streaming/media";
-import type { RequestFacts, ToolCallIdSource } from "../streaming/partEmitter";
-import { flushArgsText, PartEmitter, toolCallFlushError } from "../streaming/partEmitter";
+import type { RequestFacts, ToolCallCut, ToolCallIdSource } from "../streaming/partEmitter";
+import { dropCountsUnder, flushArgsText, PartEmitter, toolCallFlushError } from "../streaming/partEmitter";
 import { sseFrames } from "../streaming/sse";
 import { streamErrorFrame } from "../transportErrors";
 import type { ResponsesEvent, ResponsesOutputItem, ResponsesUsage } from "./wire";
@@ -17,18 +17,20 @@ import { parseResponsesEvent } from "./wire";
 /**
  * The image tool's output formats (the SDK's vocabulary) this decoder hands the host, each mapped to the mime stamped on
  * the DataPart. svg rides as the chat decoder admits it: an image/* mime past the safe-mime gate goes out as a part.
+ * A Map, since the key is the server's string: a record read would reach Object.prototype ("constructor").
  */
-const IMAGE_FORMAT_MIMES: Readonly<Record<string, string>> = {
-	png: "image/png",
-	jpeg: "image/jpeg",
-	webp: "image/webp",
-	gif: "image/gif",
-	svg: "image/svg+xml",
-};
+const IMAGE_FORMAT_MIMES: ReadonlyMap<string, string> = new Map([
+	["png", "image/png"],
+	["jpeg", "image/jpeg"],
+	["webp", "image/webp"],
+	["gif", "image/gif"],
+	["svg", "image/svg+xml"],
+]);
 
 type FunctionCallItem = Extract<ResponsesOutputItem, { type: "function_call" }>;
 type ReasoningItem = Extract<ResponsesOutputItem, { type: "reasoning" }>;
 type ImageGenerationItem = Extract<ResponsesOutputItem, { type: "image_generation_call" }>;
+type TerminalResponse = Extract<ResponsesEvent, { type: "response.completed" }>["response"];
 
 /** The keys an event may name a function_call item by: argument events carry the first two, item events all three. */
 interface CallKeys {
@@ -50,8 +52,12 @@ interface RequestState {
 	streamedReasoning: Set<string>;
 	/** Reasoning item ids whose output_item.done ran, so a repeat emits neither summary nor stamp again. */
 	doneReasoning: Set<string>;
-	invalidToolCalls: number;
-	cutByOutputLimit: boolean;
+	/** The response's own incomplete reason as a cut; the output limit also stops empty arguments reading as none. */
+	responseCut: ToolCallCut | undefined;
+	/** Calls the server cut, by an item's status or a pending call left unparsable under a cut response. */
+	cutCalls: number;
+	/** Calls whose complete arguments were not a JSON object. */
+	invalidJsonCalls: number;
 	ignoredEvents: number;
 	/** One log per request, so a burst of bad items cannot flood the issue-report buffer. */
 	loggedImageSkip: boolean;
@@ -168,8 +174,52 @@ class CallLedger {
 		}
 	}
 
+	/**
+	 * The record a terminal output item names. Identity (item id, then call id) decides; the item's position reaches
+	 * only an orphan there, so a terminal array ordered unlike the stream never takes over another item's record. A
+	 * retired identity retires its orphan too: the same item, seen once.
+	 */
+	trackTerminal(keys: CallKeys): PendingCall | undefined {
+		const identity: CallKeys = { id: keys.id, callId: keys.callId };
+		const orphan = keys.index === undefined ? undefined : this.orphanAt(keys.index);
+		if (this.isRetired(identity)) {
+			if (orphan !== undefined) {
+				this.retire(orphan);
+			}
+			return undefined;
+		}
+		return this.track(orphan === undefined ? identity : keys);
+	}
+
+	/** The open record at an output index that no item id or call id reaches: argument deltas keyed by the index alone. */
+	private orphanAt(index: number): PendingCall | undefined {
+		const call = this._byIndex.get(index);
+		if (call === undefined || call.callId !== undefined) {
+			return undefined;
+		}
+		for (const known of this._byId.values()) {
+			if (known === call) {
+				return undefined;
+			}
+		}
+		return call;
+	}
+
 	unfinished(): PendingCall[] {
 		return Array.from(this._open);
+	}
+}
+
+function callKeys(item: FunctionCallItem, index: number | undefined): CallKeys {
+	return { id: item.id, index, callId: item.call_id };
+}
+
+/** The item's own fields win over what earlier events left; an empty arguments string leaves the deltas standing. */
+function adoptItem(call: PendingCall, item: FunctionCallItem): void {
+	call.callId = item.call_id ?? call.callId;
+	call.name = item.name ?? call.name;
+	if (item.arguments !== undefined && item.arguments !== "") {
+		call.args = item.arguments;
 	}
 }
 
@@ -178,8 +228,9 @@ function freshRequestState(): RequestState {
 		calls: new CallLedger(),
 		streamedReasoning: new Set(),
 		doneReasoning: new Set(),
-		invalidToolCalls: 0,
-		cutByOutputLimit: false,
+		responseCut: undefined,
+		cutCalls: 0,
+		invalidJsonCalls: 0,
 		ignoredEvents: 0,
 		loggedImageSkip: false,
 	};
@@ -343,12 +394,7 @@ export class ResponsesStreamProcessor {
 				break;
 			case "response.completed":
 			case "response.incomplete":
-				if (event.response.usage !== undefined) {
-					this._parts.retainUsage(chatUsageOf(event.response.usage));
-				}
-				if (event.response.incomplete_details?.reason === "max_output_tokens") {
-					this._req.cutByOutputLimit = true;
-				}
+				this.responseEnded(event.response, event.type === "response.incomplete");
 				break;
 			case "response.failed":
 				throw streamErrorFrame({ ...event.response.error, type: "response.failed" });
@@ -366,7 +412,10 @@ export class ResponsesStreamProcessor {
 
 	private itemAdded(item: FunctionCallItem, index: number | undefined): void {
 		this._parts.beginToolCalls();
-		this.trackCall(item, index);
+		const call = this._req.calls.track(callKeys(item, index));
+		if (call !== undefined) {
+			adoptItem(call, item);
+		}
 	}
 
 	private itemDone(item: ResponsesOutputItem, index: number | undefined): void {
@@ -388,48 +437,85 @@ export class ResponsesStreamProcessor {
 		}
 	}
 
-	/** The item's own fields win over what earlier events left; an empty arguments string leaves the deltas standing. */
-	private trackCall(item: FunctionCallItem, index: number | undefined): PendingCall | undefined {
-		const call = this._req.calls.track({ id: item.id, index, callId: item.call_id });
-		if (call === undefined) {
-			return undefined;
+	/**
+	 * The terminal payload is the full Response: a call whose own done event never came is settled by its output item
+	 * here, as output_item.done would have settled it. The event type says whether the response is incomplete; the
+	 * reason, which a server may omit, says only whether the output limit did it.
+	 */
+	private responseEnded(response: TerminalResponse, incomplete: boolean): void {
+		if (response.usage !== undefined) {
+			this._parts.retainUsage(chatUsageOf(response.usage));
 		}
-		call.callId = item.call_id ?? call.callId;
-		call.name = item.name ?? call.name;
-		if (item.arguments !== undefined && item.arguments !== "") {
-			call.args = item.arguments;
+		for (const [index, item] of response.output.entries()) {
+			if (item !== undefined) {
+				this.settleTerminalItem(item, index, incomplete);
+			}
 		}
-		return call;
+
+		if (response.incomplete_details?.reason === "max_output_tokens") {
+			this._req.responseCut = "output_limit";
+		} else if (incomplete) {
+			this._req.responseCut = "server_cut";
+		}
 	}
 
+	/** A done item's status is the server's verdict on its call: incomplete is a cut, anything else runs. */
 	private completeCall(item: FunctionCallItem, index: number | undefined): void {
-		const call = this.trackCall(item, index);
+		const call = this._req.calls.track(callKeys(item, index));
 		if (call === undefined) {
 			return;
 		}
-		this._req.calls.retire(call);
-
-		if (item.status === "incomplete") {
-			// The server cut the call short, so the arguments are not what the model meant to send: never run, counted
-			// for the end-of-stream error like a chat call cut under finish_reason "length".
-			this._log("Dropping incomplete tool call", { argsLength: call.args.length });
-			this._req.invalidToolCalls += 1;
-			return;
-		}
-		this.emitCall(call, flushArgsText(call.args));
+		adoptItem(call, item);
+		this.settleCall(call, item.status !== "incomplete");
 	}
 
-	/** A body that is not a JSON object is counted for the end-of-stream error instead of going out. */
-	private emitCall(call: PendingCall, argsText: string): void {
+	/**
+	 * Only a completed terminal item runs. One still in_progress, one incomplete, or one with no status inside an
+	 * incomplete response is a cut: the server never finished it.
+	 */
+	private settleTerminalItem(item: FunctionCallItem, index: number, responseIncomplete: boolean): void {
+		const call = this._req.calls.trackTerminal(callKeys(item, index));
+		if (call === undefined) {
+			return;
+		}
+		adoptItem(call, item);
+		const whole = item.status === "completed" || (item.status === undefined && !responseIncomplete);
+		this.settleCall(call, whole);
+	}
+
+	/** The record retires either way; a cut call never runs, since its arguments are not what the model meant to send. */
+	private settleCall(call: PendingCall, whole: boolean): void {
+		this._req.calls.retire(call);
+		if (!whole) {
+			this.dropCall(call.args.length, "cut");
+			return;
+		}
+		const argsText = flushArgsText(call.args);
+		if (!this.emitCall(call, argsText)) {
+			this.dropCall(argsText.length, "invalid_json");
+		}
+	}
+
+	/** One log per dropped call, under its cause: a length only, since the arguments and a server-minted id are response text. */
+	private dropCall(argsLength: number, cause: "cut" | "invalid_json"): void {
+		if (cause === "cut") {
+			this._log("Dropping incomplete tool call", { argsLength });
+			this._req.cutCalls += 1;
+			return;
+		}
+		this._log("Invalid JSON for tool call", { argsLength });
+		this._req.invalidJsonCalls += 1;
+	}
+
+	/** False for a body that is not a JSON object; the caller logs and counts the drop under its cause. */
+	private emitCall(call: PendingCall, argsText: string): boolean {
 		const parsed = tryParseJSONObject(argsText);
 		if (!parsed.ok) {
-			// Classification only: the arguments are response text, and so is a server-minted call id.
-			this._log("Invalid JSON for tool call", { argsLength: argsText.length });
-			this._req.invalidToolCalls += 1;
-			return;
+			return false;
 		}
 		this._parts.beginToolCalls();
 		this._parts.emitToolCall({ id: call.callId, name: call.name ?? "unknown_tool", parsedArgs: parsed.value });
+		return true;
 	}
 
 	/**
@@ -465,7 +551,7 @@ export class ResponsesStreamProcessor {
 		if (!this._parts.canEmitDataParts()) {
 			return;
 		}
-		const mime = IMAGE_FORMAT_MIMES[item.output_format];
+		const mime = IMAGE_FORMAT_MIMES.get(item.output_format);
 		const bytes = item.result === undefined ? undefined : decodeBase64Strict(item.result);
 		if (mime === undefined || !isSafeMimeType(mime) || bytes === undefined || bytes.length === 0) {
 			if (!this._req.loggedImageSkip) {
@@ -488,13 +574,20 @@ export class ResponsesStreamProcessor {
 			return;
 		}
 
-		const emptyArgsAreNoArgs = !this._req.cutByOutputLimit;
+		const { responseCut } = this._req;
+		const emptyArgsAreNoArgs = responseCut !== "output_limit";
 		for (const call of this._req.calls.unfinished()) {
-			this.emitCall(call, emptyArgsAreNoArgs ? flushArgsText(call.args) : call.args);
+			const argsText = emptyArgsAreNoArgs ? flushArgsText(call.args) : call.args;
+			if (!this.emitCall(call, argsText)) {
+				this.dropCall(argsText.length, responseCut === undefined ? "invalid_json" : "cut");
+			}
 		}
 
-		if (this._req.invalidToolCalls > 0) {
-			throw toolCallFlushError(this._req.invalidToolCalls, this._req.cutByOutputLimit);
+		const { cutCalls, invalidJsonCalls } = this._req;
+		if (cutCalls + invalidJsonCalls > 0) {
+			// An item cut inside a response that names no reason is still the server's cut.
+			const dropped = { ...dropCountsUnder(responseCut ?? "server_cut", cutCalls), invalid_json: invalidJsonCalls };
+			throw toolCallFlushError(dropped);
 		}
 
 		this._parts.finish();

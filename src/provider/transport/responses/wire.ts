@@ -66,8 +66,13 @@ export type ResponsesUsage = Read<ResponseUsage, "input_tokens" | "output_tokens
 		Read<ResponseUsage.OutputTokensDetails, "reasoning_tokens"> | undefined
 	>;
 
+/**
+ * What the decoder reads off the terminal payload, a full Response: its usage, its incomplete reason, and its output
+ * array's function_call items at their positions (each one's output_index), other kinds left as holes.
+ */
 type ResponseFacts = Within<ResponsesResponse, "usage", ResponsesUsage | undefined> &
-	Within<ResponsesResponse, "incomplete_details", Read<ResponsesResponse.IncompleteDetails, "reason"> | undefined>;
+	Within<ResponsesResponse, "incomplete_details", Read<ResponsesResponse.IncompleteDetails, "reason"> | undefined> &
+	Within<ResponsesResponse, "output", ReadonlyArray<FunctionCallItem | undefined>>;
 
 type FailedResponse = Within<ResponsesResponse, "error", Read<ResponseError, "code" | "message"> | undefined>;
 
@@ -176,9 +181,14 @@ function narrowUsage(raw: unknown): ResponsesUsage | undefined {
 function narrowResponseFacts(raw: unknown): ResponseFacts {
 	const response = isRecord(raw) ? raw : {};
 	const incomplete = isRecord(response.incomplete_details) ? response.incomplete_details : undefined;
+	const output: unknown[] = Array.isArray(response.output) ? response.output : [];
 	return {
 		usage: narrowUsage(response.usage),
 		incomplete_details: incomplete ? { reason: stringField(incomplete, "reason") } : undefined,
+		output: output.map((item) => {
+			const narrowed = narrowItem(item);
+			return narrowed?.type === "function_call" ? narrowed : undefined;
+		}),
 	};
 }
 

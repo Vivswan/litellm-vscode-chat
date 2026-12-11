@@ -154,6 +154,19 @@ suite("provider/transport/responses stream decoder", () => {
 		};
 	}
 
+	/** The stream's end when the server stopped it for a reason other than the limit: a content filter, here. */
+	function cutByContentFilter(): Event {
+		return {
+			type: "response.incomplete",
+			response: {
+				id: "resp_1",
+				status: "incomplete",
+				incomplete_details: { reason: "content_filter" },
+				usage: USAGE,
+			},
+		};
+	}
+
 	test("text then a function call emits the one-space hint and a tool call under the host's name with the server's call_id", async () => {
 		const h = harness((wireName) => `host_${wireName}`);
 
@@ -593,6 +606,236 @@ suite("provider/transport/responses stream decoder", () => {
 		});
 	}
 
+	// An incomplete item under any end but the output limit is the server's cut: the message says so instead of calling
+	// the arguments invalid JSON, which they are not.
+	const serverCutEnds: [string, Event][] = [
+		["response.incomplete under content_filter", cutByContentFilter()],
+		["response.completed", completed()],
+	];
+	for (const [end, event] of serverCutEnds) {
+		test(`a function call whose done item says incomplete, ended by ${end}, reports the server's cut, not invalid JSON`, async () => {
+			const h = harness();
+			const done: Event = {
+				type: "response.output_item.done",
+				output_index: 0,
+				item: { ...callItem("fc_1", "lookup", ""), status: "incomplete" },
+			};
+
+			await assert.rejects(
+				() => play(h, [callAdded("fc_1", "lookup", 0), done, event]),
+				(e: unknown) => {
+					assert.ok(e instanceof Error, `expected an Error, got ${String(e)}`);
+					assert.match(e.message, /^The server stopped this response in the middle of a tool call/);
+					assert.strictEqual(
+						(e as { englishMessage?: string }).englishMessage,
+						"Tool call flush failed at end of stream: the server cut 1 tool call(s) mid-arguments (output limit 0, server cut 1, invalid JSON 0)"
+					);
+					return true;
+				}
+			);
+			assert.strictEqual(toolCallsOf(h.parts).length, 0, "the cut call never reaches the host");
+			assert.strictEqual(logsNamed(h, "Dropping incomplete tool call").length, 1);
+		});
+	}
+
+	test("response.incomplete under content_filter turns an unparsable pending call into the server-cut error, not the output-limit one", async () => {
+		const h = harness();
+
+		await assert.rejects(
+			() => play(h, [callAdded("fc_1", "lookup", 0), callArgs("fc_1", 0, '{"q":"unfin'), cutByContentFilter()]),
+			/The server stopped this response in the middle of a tool call/
+		);
+
+		assert.strictEqual(toolCallsOf(h.parts).length, 0);
+		assert.strictEqual(logsNamed(h, "Dropping incomplete tool call").length, 1, "the drop logs under its cause");
+		assert.strictEqual(logsNamed(h, "Invalid JSON for tool call").length, 0);
+	});
+
+	test("a reasonless response.incomplete still cuts a status-less terminal call: the event type says incomplete", async () => {
+		const h = harness();
+		const item = callItem("fc_1", "lookup", '{"q":"x"}');
+		const end: Event = {
+			type: "response.incomplete",
+			response: { id: "resp_1", status: "incomplete", incomplete_details: null, output: [item], usage: USAGE },
+		};
+
+		await assert.rejects(
+			() => play(h, [callAdded("fc_1", "lookup", 0), end]),
+			/The server stopped this response in the middle of a tool call/
+		);
+
+		assert.strictEqual(toolCallsOf(h.parts).length, 0);
+	});
+
+	/** The terminal event with the Response's output array: the SDK defines the payload as a full Response. */
+	function terminal(type: "response.completed" | "response.incomplete", output: Event[], reason?: string): Event {
+		return {
+			type,
+			response: {
+				id: "resp_1",
+				status: type === "response.completed" ? "completed" : "incomplete",
+				output,
+				...(reason === undefined ? {} : { incomplete_details: { reason } }),
+				usage: USAGE,
+			},
+		};
+	}
+
+	/** A message item ahead of the call, so the call's output_index is 1: the position in the terminal output array. */
+	const MESSAGE_ITEM: Event = { type: "message", id: "msg_1", status: "completed", role: "assistant", content: [] };
+
+	// A proxy can skip the per-item done event; the terminal payload still carries every item with its status, so a
+	// call it marks incomplete never runs, and one it marks completed runs exactly once.
+	const terminalCuts: [reason: string, message: RegExp][] = [
+		["content_filter", /The server stopped this response in the middle of a tool call/],
+		["max_output_tokens", /output limit in the middle of a tool call/],
+	];
+	for (const [reason, message] of terminalCuts) {
+		test(`a call the terminal response.incomplete output marks incomplete under ${reason} is cut, never emitted, with no item-done event`, async () => {
+			const h = harness();
+			const item = { ...callItem("fc_1", "lookup", '{"q":"x"}'), status: "incomplete" };
+
+			await assert.rejects(
+				() =>
+					play(h, [
+						callAdded("fc_1", "lookup", 1),
+						callArgs("fc_1", 1, '{"q":"x"}'),
+						terminal("response.incomplete", [MESSAGE_ITEM, item], reason),
+					]),
+				message
+			);
+
+			assert.strictEqual(toolCallsOf(h.parts).length, 0, "the cut call never reaches the host");
+			assert.strictEqual(logsNamed(h, "Dropping incomplete tool call").length, 1);
+		});
+	}
+
+	// The arguments ride the done event or the terminal item alone, never a delta: without the terminal payload the
+	// no-done case would run the call with {}.
+	for (const itemDoneEventCame of [false, true]) {
+		test(`a call the terminal response.completed output marks completed emits once, ${itemDoneEventCame ? "beside" : "without"} its item-done event`, async () => {
+			const h = harness();
+			const item = { ...callItem("fc_1", "lookup", '{"q":"x"}'), status: "completed" };
+			const done: Event = { type: "response.output_item.done", output_index: 1, item };
+
+			await play(h, [
+				callAdded("fc_1", "lookup", 1),
+				...(itemDoneEventCame ? [done] : []),
+				terminal("response.completed", [MESSAGE_ITEM, item]),
+			]);
+
+			assert.strictEqual(toolCallsOf(h.parts).length, 1);
+			assert.deepStrictEqual(expectDefined(toolCallsOf(h.parts)[0]).input, { q: "x" });
+		});
+	}
+
+	test("a terminal output ordered unlike the stream still emits every completed call: items reconcile by identity, never by a retired index", async () => {
+		const h = harness();
+		const a = { ...callItem("fc_a", "alpha", '{"n":1}'), status: "completed" };
+		const b = { ...callItem("fc_b", "beta", '{"n":2}'), status: "completed" };
+
+		await play(h, [
+			callAdded("fc_a", "alpha", 0),
+			callDone("fc_a", "alpha", 0, '{"n":1}'),
+			callAdded("fc_b", "beta", 1),
+			callArgs("fc_b", 1, '{"n":2}'),
+			terminal("response.completed", [b, a]),
+		]);
+
+		assert.deepStrictEqual(
+			toolCallsOf(h.parts).map((call) => [call.name, call.input]),
+			[
+				["alpha", { n: 1 }],
+				["beta", { n: 2 }],
+			]
+		);
+	});
+
+	test("a terminal-only call beside another call's open index gets its own record: identity decides, the position reaches only an orphan", async () => {
+		const h = harness();
+		const a = { ...callItem("fc_a", "alpha", '{"n":1}'), status: "completed" };
+		const b = { ...callItem("fc_b", "beta", '{"n":2}'), status: "completed" };
+
+		await play(h, [callAdded("fc_a", "alpha", 0), terminal("response.completed", [b, a])]);
+
+		assert.deepStrictEqual(
+			toolCallsOf(h.parts).map((call) => [call.name, call.input]),
+			[
+				["beta", { n: 2 }],
+				["alpha", { n: 1 }],
+			]
+		);
+	});
+
+	test("a terminal item retires the index-only leftovers of a call its done event settled without an index", async () => {
+		const h = harness();
+		const item = { ...callItem("fc_1", "lookup", '{"q":"x"}'), status: "completed" };
+		const doneWithoutIndex: Event = { type: "response.output_item.done", item };
+
+		await play(h, [callArgsByIndex(0, '{"q":"x"}'), doneWithoutIndex, terminal("response.completed", [item])]);
+
+		assert.deepStrictEqual(
+			toolCallsOf(h.parts).map((call) => [call.name, call.input]),
+			[["lookup", { q: "x" }]],
+			"one call, not a second unknown_tool twin from the index-only record"
+		);
+	});
+
+	test("a terminal item still in_progress is a cut: nothing runs, and the output limit names the error", async () => {
+		const h = harness();
+		const item = { ...callItem("fc_1", "lookup", ""), status: "in_progress" };
+
+		await assert.rejects(
+			() =>
+				play(h, [
+					callAdded("fc_1", "lookup", 1),
+					terminal("response.incomplete", [MESSAGE_ITEM, item], "max_output_tokens"),
+				]),
+			/output limit in the middle of a tool call/
+		);
+
+		assert.strictEqual(toolCallsOf(h.parts).length, 0, "no call runs with arguments the model never sent");
+	});
+
+	test("a terminal item settles deltas known by output_index alone: its position in the output array is that index", async () => {
+		const h = harness();
+		const item = { ...callItem("fc_1", "lookup", '{"q":"x"}'), status: "completed" };
+
+		await play(h, [callArgsByIndex(1, '{"q":"x"}'), terminal("response.completed", [MESSAGE_ITEM, item])]);
+
+		assert.strictEqual(toolCallsOf(h.parts).length, 1, "one call, not the terminal item plus the index-only leftovers");
+		assert.deepStrictEqual(expectDefined(toolCallsOf(h.parts)[0]).input, { q: "x" });
+	});
+
+	test("each dropped call keeps its cause: the message names the server's cut, the mirror carries every count", async () => {
+		const h = harness();
+		const broken: Event = {
+			type: "response.output_item.done",
+			output_index: 0,
+			item: { ...callItem("fc_1", "lookup", "{not json"), status: "completed" },
+		};
+		const cut: Event = {
+			type: "response.output_item.done",
+			output_index: 1,
+			item: { ...callItem("fc_2", "lookup", ""), status: "incomplete" },
+		};
+
+		await assert.rejects(
+			() =>
+				play(h, [callAdded("fc_1", "lookup", 0), broken, callAdded("fc_2", "lookup", 1), cut, cutByContentFilter()]),
+			(e: unknown) => {
+				assert.ok(e instanceof Error, `expected an Error, got ${String(e)}`);
+				assert.match(e.message, /the server cut 1 tool call off mid-arguments/);
+				assert.strictEqual(
+					(e as { englishMessage?: string }).englishMessage,
+					"Tool call flush failed at end of stream: the server cut 1 tool call(s) mid-arguments (output limit 0, server cut 1, invalid JSON 1)"
+				);
+				return true;
+			}
+		);
+		assert.strictEqual(toolCallsOf(h.parts).length, 0);
+	});
+
 	test("usage from response.completed reaches the usage trailer under the chat keys", async () => {
 		const h = harness();
 
@@ -734,6 +977,7 @@ suite("provider/transport/responses stream decoder", () => {
 		await play(h, [
 			imageDone("ig_1", "%%%", "png"),
 			imageDone("ig_2", "AAAA", "bmp"),
+			imageDone("ig_4", "AAAA", "constructor"),
 			{
 				type: "response.output_item.done",
 				output_index: 1,

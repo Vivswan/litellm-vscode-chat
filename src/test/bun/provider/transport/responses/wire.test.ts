@@ -190,7 +190,7 @@ describe("provider/transport/responses parseResponsesEvent", () => {
 		{
 			shape: "a completed event with no response object still narrows",
 			raw: { type: "response.completed" },
-			event: { type: "response.completed", response: { usage: undefined, incomplete_details: undefined } },
+			event: { type: "response.completed", response: { usage: undefined, incomplete_details: undefined, output: [] } },
 		},
 		{
 			shape: "a completed event keeps the usage counts and both detail groups",
@@ -217,6 +217,7 @@ describe("provider/transport/responses parseResponsesEvent", () => {
 						output_tokens_details: { reasoning_tokens: 2 },
 					},
 					incomplete_details: undefined,
+					output: [],
 				},
 			},
 		},
@@ -240,6 +241,7 @@ describe("provider/transport/responses parseResponsesEvent", () => {
 						output_tokens_details: undefined,
 					},
 					incomplete_details: { reason: "max_output_tokens" },
+					output: [],
 				},
 			},
 		},
