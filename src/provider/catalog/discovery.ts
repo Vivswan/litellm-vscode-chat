@@ -2,6 +2,7 @@ import * as l10n from "@vscode/l10n";
 import type OpenAI from "openai";
 import { APIConnectionError, APIConnectionTimeoutError, APIError } from "openai";
 import { consumedFieldsOfKind } from "../../shared/config/capabilityResolution";
+import type { Endpoint } from "../../shared/config/endpoints";
 import { CONFIG_SECTION, DISCOVERY_MAX_RETRIES } from "../../shared/config/settingSpec";
 import type { UnservedEndpointEvidence } from "../../shared/errorClassification";
 import type { NonChatMode, SkippedModeCounts } from "../../shared/serverEntry";
@@ -24,7 +25,14 @@ import type { MapErrorContext } from "../transport/transportErrors";
 import { RequestError, timeoutRequestError } from "../transport/transportErrors";
 import type { DiscoveryLog } from "./discoveryLog";
 import { discoveryLineWriter, failureKindOf, parseWire } from "./discoveryLog";
-import { collapseTokenLimits, deriveTokenConstraints, reportedReasoningLevels } from "./modelCatalog";
+import {
+	collapseTokenLimits,
+	deriveListingRowConstraints,
+	deriveTokenConstraints,
+	endpointAcross,
+	modelInfoOutputLimit,
+	reportedReasoningLevels,
+} from "./modelCatalog";
 import { orderedReasoningLevels, resolveSupportedReasoningEfforts } from "./modelConfiguration";
 import type {
 	LiteLLMArchitecture,
@@ -35,6 +43,7 @@ import type {
 	PerTokenCosts,
 	RawModelItem,
 	TokenConstraints,
+	TokenLimitFields,
 } from "./schemas";
 import {
 	dataEnvelopeSchema,
@@ -54,8 +63,10 @@ import {
  */
 const UNMAPPED_DEPLOYMENT = { deploymentIsMapped: false } as const;
 
-/** A models-listing item. */
-export function isLiteLLMModelItem(value: unknown): value is RawModelItem {
+/** A models-listing item, by the schema's two strict fields; its lenient fields exist on the parsed output, not on the wire object. */
+export function isLiteLLMModelItem(
+	value: unknown
+): value is { readonly id: string; readonly providers?: readonly unknown[] } {
 	return rawModelItemSchema.safeParse(value).success;
 }
 
@@ -133,8 +144,102 @@ function replayRequirementOf(providerName: string): boolean | null {
 	return providerName === "deepseek" ? true : null;
 }
 
+/**
+ * LiteLLM reads a supported_endpoints entry the way its endpoint_eligibility module does
+ * (docs/proxy/model_management#reject-chat-calls-on-non-chat-models): case folded, slashes trimmed, then one /openai,
+ * one /v1beta, and one /v1 prefix peeled in that order, then everything through the last colon dropped. So
+ * /openai/v1/responses and a Gemini-style /v1/models/<name>:responses both name Responses, while an Azure deployment
+ * path (/openai/deployments/<name>/chat/completions) or a /v2 prefix names nothing.
+ */
+const CHAT_ENDPOINT_PATH = "/chat/completions";
+const RESPONSES_ENDPOINT_PATH = "/responses";
+const ENDPOINT_PREFIXES = ["/openai", "/v1beta", "/v1"] as const;
+
+/** The chat or Responses path an entry names; undefined for every other entry. */
+function endpointPathOf(entry: string): string | undefined {
+	let path = `/${entry
+		.trim()
+		.replace(/^\/+|\/+$/g, "")
+		.toLowerCase()}`;
+	for (const prefix of ENDPOINT_PREFIXES) {
+		if (path.startsWith(prefix)) {
+			path = path.slice(prefix.length);
+		}
+	}
+
+	const colon = path.lastIndexOf(":");
+	if (colon !== -1) {
+		path = `/${path.slice(colon + 1)}`;
+	}
+
+	return path === CHAT_ENDPOINT_PATH || path === RESPONSES_ENDPOINT_PATH ? path : undefined;
+}
+
+/**
+ * Which endpoint a model_info entry says carries the model's chat requests; null is "unknown". LiteLLM's registry marks
+ * a Responses-native model with mode "responses", and some such entries list a bridged chat route beside
+ * /v1/responses, so the mode decides both ways and the list speaks only for a mode naming neither endpoint.
+ */
+function endpointOf(
+	mode: string | undefined,
+	supportedEndpoints: readonly string[] | null | undefined
+): Endpoint | null {
+	if (mode === "responses") {
+		return "responses";
+	}
+	if (mode === "chat") {
+		return "chat";
+	}
+	const paths = (supportedEndpoints ?? []).map(endpointPathOf);
+	const listsResponses = paths.includes(RESPONSES_ENDPOINT_PATH);
+	const listsChat = paths.includes(CHAT_ENDPOINT_PATH);
+	if (listsResponses && !listsChat) {
+		return "responses";
+	}
+	return listsChat ? "chat" : null;
+}
+
+/** A listing entry speaks through a nested model_info first, else through LiteLLM's own top-level field (ModelInfoResponse). */
+function listingMode(raw: RawModelItem): string | undefined {
+	return raw.model_info?.mode ?? raw.mode;
+}
+
+/** The entry-level limits a route stating none of its own takes; a provider-less entry's own. */
+type EntryLimits = Pick<TokenLimitFields, "max_input_tokens" | "max_output_tokens">;
+
+/**
+ * A listing entry's own limits, read where listingMode reads the mode: a nested model_info first, as the rich listing
+ * reads one, else LiteLLM's own top-level fields.
+ */
+function entryLimitsOf(raw: RawModelItem): EntryLimits {
+	const nested = raw.model_info;
+	return {
+		max_input_tokens:
+			normalizePositiveNumber(nested?.max_input_tokens) ?? normalizePositiveNumber(raw.max_input_tokens),
+		max_output_tokens: modelInfoOutputLimit(nested) ?? normalizePositiveNumber(raw.max_output_tokens),
+	};
+}
+
+/**
+ * A route that states any token limit describes itself and keeps its own four fields; only a route stating none takes
+ * the entry's input and output limits, so an entry-level number never meets a route-level window it could exceed.
+ */
+function routeLimits(entry: LiteLLMProvider, entryLimits: EntryLimits): TokenLimitFields {
+	const own: TokenLimitFields = {
+		context_length: normalizePositiveNumber(entry.context_length),
+		max_tokens: normalizePositiveNumber(entry.max_tokens),
+		max_input_tokens: normalizePositiveNumber(entry.max_input_tokens),
+		max_output_tokens: normalizePositiveNumber(entry.max_output_tokens),
+	};
+	if (Object.values(own).some((limit) => limit !== undefined)) {
+		return own;
+	}
+	return { ...own, ...entryLimits };
+}
+
 /** Exported so tests can drive the same /v1/models normalization path production uses. */
 export function normalizeModelItem(raw: RawModelItem, log: DiscoveryLog): LiteLLMModelItem {
+	const entryLimits = entryLimitsOf(raw);
 	const providers: LiteLLMProvider[] = [];
 	for (const [index, wire] of (raw.providers ?? []).entries()) {
 		const provider = parseWire(providerEntrySchema, wire);
@@ -144,7 +249,8 @@ export function normalizeModelItem(raw: RawModelItem, log: DiscoveryLog): LiteLL
 			const entry = wire as LiteLLMProvider;
 			// Pass-through entries keep their raw keys.
 			//   the four token limits       -> are narrowed to positive numbers (numeric strings parse, null and junk
-			//                                  degrade to undefined, so downstream reads take the fields as-is)
+			//                                  degrade to undefined, so downstream reads take the fields as-is); a route
+			//                                  stating none takes the entry's input and output limits
 			//   the costs                   -> are authored under the zero-pair rule
 			//   the long-context tier costs -> are synthesized
 			providers.push({
@@ -152,10 +258,9 @@ export function normalizeModelItem(raw: RawModelItem, log: DiscoveryLog): LiteLL
 				// null is the one "unknown" a discovery-authored provider carries, on both listing paths.
 				reasoning_effort_levels: resolveSupportedReasoningEfforts(entry, UNMAPPED_DEPLOYMENT) ?? null,
 				replay_reasoning_content: replayRequirementOf(entry.provider),
-				context_length: normalizePositiveNumber(entry.context_length),
-				max_tokens: normalizePositiveNumber(entry.max_tokens),
-				max_input_tokens: normalizePositiveNumber(entry.max_input_tokens),
-				max_output_tokens: normalizePositiveNumber(entry.max_output_tokens),
+				// The entry's model_info selects the endpoint and rides the item; a provider's own key never authors it.
+				endpoint: null,
+				...routeLimits(entry, entryLimits),
 				...serverCostsOf(entry),
 			});
 		} else {
@@ -165,10 +270,15 @@ export function normalizeModelItem(raw: RawModelItem, log: DiscoveryLog): LiteLL
 	const [first, ...rest] = providers;
 	return {
 		id: raw.id,
-		shape: first === undefined ? { kind: "bare" } : { kind: "group", providers: [first, ...rest] },
+		// A provider-less entry is LiteLLM's alias row: its limits ride the shape as a deployment's do; a route's ride the route.
+		shape:
+			first === undefined
+				? { kind: "bare", limits: deriveListingRowConstraints(entryLimits) }
+				: { kind: "group", providers: [first, ...rest] },
 		// The architecture field is read on the same trust basis as the rest of the entry: shape-checked only where
 		// registration actually consumes it.
 		architecture: raw.architecture as LiteLLMArchitecture | undefined,
+		endpoint: endpointOf(listingMode(raw), raw.model_info?.supported_endpoints),
 	};
 }
 
@@ -188,8 +298,7 @@ export function mapModelInfoEntry(item: LiteLLMModelInfoItem): MappedModelInfo {
 	const toolSupport = item.model_info?.supports_function_calling ?? item.model_info?.supports_tool_choice ?? true;
 	const providerName = item.model_info?.litellm_provider ?? "litellm";
 	const maxInputTokens = normalizePositiveNumber(item.model_info?.max_input_tokens);
-	const maxOutputTokens =
-		normalizePositiveNumber(item.model_info?.max_output_tokens) ?? normalizePositiveNumber(item.model_info?.max_tokens);
+	const maxOutputTokens = modelInfoOutputLimit(item.model_info);
 	const maxTokens =
 		normalizePositiveNumber(item.model_info?.max_tokens) ?? normalizePositiveNumber(item.model_info?.max_output_tokens);
 
@@ -197,8 +306,9 @@ export function mapModelInfoEntry(item: LiteLLMModelInfoItem): MappedModelInfo {
 		provider: providerName,
 		status: "ok",
 		supports_tools: toolSupport,
+		// A legacy max_tokens alone is the window too. The record's own max_tokens would read as an output limit, as a
+		// route's does, so model_info's reading lands in max_output_tokens alone.
 		context_length: maxInputTokens ?? maxTokens,
-		max_tokens: maxTokens,
 		max_input_tokens: maxInputTokens,
 		max_output_tokens: maxOutputTokens,
 		supports_prompt_caching: item.model_info?.supports_prompt_caching ?? null,
@@ -206,6 +316,7 @@ export function mapModelInfoEntry(item: LiteLLMModelInfoItem): MappedModelInfo {
 		supports_reasoning: item.model_info?.supports_reasoning ?? null,
 		supports_pdf_input: item.model_info?.supports_pdf_input ?? null,
 		replay_reasoning_content: replayRequirementOf(providerName),
+		endpoint: endpointOf(item.model_info?.mode, item.model_info?.supported_endpoints),
 		supported_openai_params: item.model_info?.supported_openai_params ?? null,
 		reasoning_effort_levels: resolveSupportedReasoningEfforts(item.model_info, UNMAPPED_DEPLOYMENT) ?? null,
 		...serverCostsOf(item.model_info),
@@ -279,6 +390,7 @@ export function mergeModelDeployments(deployments: ModelDeployments): MappedMode
 		supports_reasoning: everyDeploymentSupports(providers.map((p) => p.supports_reasoning)),
 		supports_pdf_input: everyDeploymentSupports(providers.map((p) => p.supports_pdf_input)),
 		replay_reasoning_content: everyDeploymentSupports(providers.map((p) => p.replay_reasoning_content)),
+		endpoint: endpointAcross(providers),
 		supported_openai_params: intersectSupportedParams(providers.map((p) => p.supported_openai_params)),
 		reasoning_effort_levels: reportedReasoningLevels(providers) ?? null,
 		...recordFromKeys(COST_FIELDS, (field) => agreedCost(providers.map((p) => p[field]))),
@@ -711,12 +823,11 @@ function narrowModelInfoData(
 			usableEntryCount += 1;
 			// The same two judgments as the rich shape, in the same order: a paused deployment is blocked, never a
 			// skipped mode and never admitted.
-			const modelInfo = isRecord(listing.data.model_info) ? listing.data.model_info : undefined;
-			if (modelInfo?.blocked === true) {
+			if (listing.data.model_info?.blocked === true) {
 				log("Skipping blocked model/info entry", { index });
 				continue;
 			}
-			if (dropsByMode(modelInfo?.mode)) {
+			if (dropsByMode(listingMode(listing.data))) {
 				continue;
 			}
 			slots.push({ kind: "model", model: normalizeModelItem(listing.data, log) });

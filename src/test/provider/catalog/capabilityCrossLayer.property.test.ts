@@ -52,7 +52,7 @@ import { ModelResolutionTable } from "../../../shared/config/resolutionTable";
 import { getCurrencySymbol } from "../../../shared/config/settings";
 import { fixedHeaderValue } from "../../../shared/util/headers";
 import { resolveFuzzSeed } from "../../fuzzStream";
-import { deploymentShape } from "../../pureHelpers";
+import { bareShape, deploymentShape } from "../../pureHelpers";
 
 const NUM_RUNS = Number(process.env.FUZZ_RUNS) || 200;
 const SEED = resolveFuzzSeed();
@@ -265,6 +265,7 @@ const serverValuesArb: fc.Arbitrary<Partial<ServerCapabilityValues>> = fc
 				supports_pdf_input: fc.boolean(),
 				supports_response_schema: fc.boolean(),
 				supported_openai_params: fc.constantFrom<readonly string[]>([], ["temperature"], ["reasoning_effort"]),
+				endpoint: fc.constantFrom<"chat" | "responses">("chat", "responses"),
 			},
 			{ requiredKeys: [] }
 		),
@@ -299,6 +300,8 @@ function valueForField(name: string): fc.Arbitrary<unknown> {
 			return fc.boolean();
 		case "string-array":
 			return fc.constantFrom<unknown>([], ["temperature"], ["reasoning_effort"]);
+		case "endpoint":
+			return fc.constantFrom<unknown>("chat", "responses");
 		default:
 			return fieldValueArb;
 	}
@@ -465,7 +468,7 @@ const architectureArb = fc.option(fc.record({ input_modalities: fc.subarray(["te
 });
 
 const modelShapeArb = fc.oneof(
-	fc.constant<{ kind: "bare" }>({ kind: "bare" }),
+	fc.constant(bareShape()),
 	providerArb.map((provider) => deploymentShape(provider)),
 	fc.array(providerArb, { minLength: 1, maxLength: 3 }).map((providers) => ({
 		kind: "group" as const,
@@ -521,6 +524,7 @@ function seamProjection(info: PreAttachModelInfo) {
 		supportsPromptCaching: info.litellm.supportsPromptCaching,
 		supportsAudioInput: info.litellm.supportsAudioInput === true,
 		defaultMaxTokens: info.litellm.defaultMaxTokens,
+		endpoint: info.litellm.endpoint,
 		pricing: Object.fromEntries(MODEL_PRICING_KEYS.map((key) => [key, info[key]])),
 	};
 }
@@ -679,15 +683,24 @@ suite("provider/catalog capability cross-layer properties", () => {
 				};
 
 				const contextLength = settle("context_length", { level: "floor", value: CAPABILITY_FLOOR.context_length });
+				assert.ok(contextLength !== undefined);
 				const maxOutputTokens = settle("max_output_tokens", {
 					level: "floor",
-					value: CAPABILITY_FLOOR.max_output_tokens,
+					value: Math.min(CAPABILITY_FLOOR.max_output_tokens, Math.floor((contextLength.value as number) / 2)),
 				});
-				assert.ok(contextLength !== undefined && maxOutputTokens !== undefined);
-				const maxInputTokens = settle("max_input_tokens", {
-					level: "derived",
-					value: Math.max(1, (contextLength.value as number) - (maxOutputTokens.value as number)),
-				});
+				assert.ok(maxOutputTokens !== undefined);
+				const windowBudget = Math.max(1, (contextLength.value as number) - (maxOutputTokens.value as number));
+				const inputCap = settle("max_input_tokens", { level: "derived", value: windowBudget });
+				// A server cap under a server window distinct from it is served as the smaller of the cap and the window
+				// budget.
+				const serverWindow = serverValues.context_length;
+				const maxInputTokens =
+					inputCap !== undefined &&
+					inputCap.level === "server" &&
+					typeof serverWindow === "number" &&
+					serverWindow !== inputCap.value
+						? { ...inputCap, value: Math.min(inputCap.value as number, windowBudget) }
+						: inputCap;
 				const naiveFields: Record<string, EffectiveCapabilityField> = {
 					context_length: contextLength,
 					max_output_tokens: maxOutputTokens,
@@ -765,6 +778,31 @@ suite("provider/catalog capability cross-layer properties", () => {
 				}
 			}),
 			{ numRuns: NUM_RUNS, seed: SEED }
+		);
+	});
+
+	test("the endpoint stamp VS Code receives is the resolved field, not the server baseline: a chat deployment under an entry override of responses hands responses to litellm.endpoint", () => {
+		const items: LiteLLMModelItem[] = [
+			{ id: "gpt-test", shape: deploymentShape({ provider: "openai", status: "ok", endpoint: "chat" }) },
+		];
+		const { infos } = buildModelInfos(items, SERVER, 1, () => {});
+		const [registered] = infos;
+		assert.ok(registered !== undefined);
+		assert.ok(registered.litellm.serverDeclared.kind === "discovered");
+		assert.strictEqual(registered.litellm.serverDeclared.values.endpoint, "chat");
+		assert.strictEqual(registered.litellm.endpoint, "chat");
+
+		const served = applyCapabilityOverrides(infos, SERVER, {
+			globalCapabilities: {},
+			entryCapabilities: { "gpt-test": { endpoint: "responses" } },
+			catalog: EMPTY_CATALOG_LOOKUP,
+			resolution: new ModelResolutionTable(),
+			log: () => {},
+			logAdvisory: () => {},
+		});
+		assert.deepStrictEqual(
+			served.map((info) => info.litellm.endpoint),
+			["responses"]
 		);
 	});
 

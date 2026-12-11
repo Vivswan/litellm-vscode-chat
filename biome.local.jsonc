@@ -336,6 +336,7 @@
 											"**/extension/**",
 											"!**/shared/config/capabilityDisplay",
 											"!**/shared/config/capabilityResolution",
+											"!**/shared/config/endpoints",
 											"!**/shared/config/parameterResolution",
 											"!**/shared/config/recordResolution",
 											"!**/shared/config/settingSpec",

@@ -8,6 +8,7 @@ import type {
 	CapabilityCatalogLookup,
 	CapabilityFallbackCandidate,
 	CapabilityFieldValues,
+	CapabilityLevel,
 	CatalogLookupResult,
 	DirectiveOutcome,
 	EffectiveCapabilities,
@@ -204,6 +205,26 @@ describe("shared/config capabilityResolution parseCapabilityRecord", () => {
 			assert.strictEqual(parsed.fields.supports_pdf_input, undefined, String(value));
 			assert.deepStrictEqual(parsed.diagnostics, [{ kind: "invalid-value", key: "supports_pdf_input" }]);
 		}
+	});
+
+	test("endpoint takes the words chat and responses only: a path, a flag, or another spelling is diagnosed and a lower level wins", () => {
+		const valid = parseCapabilityRecord({ endpoint: "responses" });
+		assert.deepStrictEqual(valid.fields, { endpoint: "responses" });
+		// The docs name endpoint as a field a user writes: it must never come back as an unrecognized-key hint.
+		assert.deepStrictEqual(valid.diagnostics, []);
+		assert.deepStrictEqual(parseCapabilityRecord({ endpoint: "chat" }).fields, { endpoint: "chat" });
+
+		for (const value of ["messages", true, "/v1/responses", "Responses", null]) {
+			const parsed = parseCapabilityRecord({ endpoint: value });
+			assert.strictEqual(parsed.fields.endpoint, undefined, String(value));
+			assert.deepStrictEqual(parsed.diagnostics, [{ kind: "invalid-value", key: "endpoint" }]);
+		}
+
+		const resolved = resolve({
+			globalCapabilities: { "*": { endpoint: "messages" } },
+			serverDeclared: { kind: "discovered", values: { endpoint: "responses" }, defaultMaxTokens: 4096 },
+		});
+		assert.deepStrictEqual(resolved.fields.endpoint, { value: "responses", level: "server", shadowed: [] });
 	});
 
 	test("a leftover _declare key is an unknown underscore key: silently ignored", () => {
@@ -466,6 +487,114 @@ describe("shared/config capabilityResolution resolveModelCapabilities walk", () 
 		assert.strictEqual(effective.fields.max_output_tokens.value, FLOOR_MAX_OUTPUT_TOKENS);
 		assert.strictEqual(effective.fields.max_input_tokens.value, FLOOR_CONTEXT_LENGTH - FLOOR_MAX_OUTPUT_TOKENS);
 		assert.strictEqual(effective.fields.supports_function_calling.value, CAPABILITY_FLOOR.supports_function_calling);
+	});
+
+	test("a guessed output takes at most half the resolved window, whichever level resolved it, and the request default follows: a 2048 window serves and sends 1024 and leaves 1024 for the prompt", () => {
+		// A route that states only a small window has no output figure at any level, so the fill is the walk's own.
+		const windows: [window: number, input: Partial<ResolveModelCapabilitiesInput>, level: CapabilityLevel][] = [
+			[
+				2048,
+				{ serverDeclared: { kind: "discovered", values: { context_length: 2048 }, defaultMaxTokens: 4096 } },
+				"server",
+			],
+			[4096, { catalog: makeCatalog({ "imp/gpt-4": { context_length: 4096 } }) }, "catalog"],
+			[1024, { globalCapabilities: { "*": { [FALLBACK_DIRECTIVE]: true, context_length: 1024 } } }, "global-fallback"],
+		];
+		for (const [window, input, level] of windows) {
+			const effective = resolve(input);
+			assert.strictEqual(effective.fields.context_length.level, level);
+			assert.deepStrictEqual(
+				[
+					effective.fields.max_output_tokens.value,
+					effective.fields.max_output_tokens.level,
+					effective.fields.max_input_tokens.value,
+					effective.defaultMaxTokens,
+				],
+				[window / 2, "floor", window / 2, window / 2],
+				`: the fill is half the window, the input the other half, the fill sent whole as the request default`
+			);
+		}
+		// A window of twice the floor or more leaves the fill whole and the request default capped.
+		const wide = resolve({
+			serverDeclared: { kind: "discovered", values: { context_length: 200000 }, defaultMaxTokens: 4096 },
+		});
+		assert.deepStrictEqual(
+			[wide.fields.max_output_tokens.value, wide.defaultMaxTokens],
+			[FLOOR_MAX_OUTPUT_TOKENS, 4096]
+		);
+	});
+
+	test("a declared window apart from the server's cap bounds the served input at window minus the resolved output: 6000 beside a 10000 cap serves 3000, 1500 under a 4500 fallback; an equal pair and a user cap stand as written", () => {
+		const windowed = { context_length: 6000, max_input_tokens: 10000 };
+		const rows: [
+			name: string,
+			input: Partial<ResolveModelCapabilitiesInput>,
+			served: number,
+			level: CapabilityLevel,
+		][] = [
+			[
+				"the floor fill resolves the output",
+				{ serverDeclared: { kind: "discovered", values: windowed, defaultMaxTokens: 4096 } },
+				3000,
+				"server",
+			],
+			[
+				"a fallback output resolves it",
+				{
+					globalCapabilities: { "*": { [FALLBACK_DIRECTIVE]: true, max_output_tokens: 4500 } },
+					serverDeclared: { kind: "discovered", values: windowed, defaultMaxTokens: 4096 },
+				},
+				1500,
+				"server",
+			],
+			[
+				"a reported output resolves it",
+				{
+					serverDeclared: {
+						kind: "discovered",
+						values: { context_length: 20000, max_input_tokens: 10000, max_output_tokens: 15000 },
+						defaultMaxTokens: 15000,
+					},
+				},
+				5000,
+				"server",
+			],
+			[
+				"a window synthesized from the cap bounds nothing",
+				{
+					serverDeclared: {
+						kind: "discovered",
+						values: { context_length: 128000, max_input_tokens: 128000, max_output_tokens: 16384 },
+						defaultMaxTokens: 16384,
+					},
+				},
+				128000,
+				"server",
+			],
+			[
+				"no window, the cap alone",
+				{ serverDeclared: { kind: "discovered", values: { max_input_tokens: 3000 }, defaultMaxTokens: 4096 } },
+				3000,
+				"server",
+			],
+			[
+				"a user cap is the user's",
+				{
+					globalCapabilities: { "gpt-4": { max_input_tokens: 9000 } },
+					serverDeclared: { kind: "discovered", values: windowed, defaultMaxTokens: 4096 },
+				},
+				9000,
+				"global",
+			],
+		];
+		for (const [name, input, served, level] of rows) {
+			const effective = resolve(input);
+			assert.deepStrictEqual(
+				[effective.fields.max_input_tokens.value, effective.fields.max_input_tokens.level],
+				[served, level],
+				name
+			);
+		}
 	});
 
 	test("shadowed values stack highest first across the whole walk", () => {

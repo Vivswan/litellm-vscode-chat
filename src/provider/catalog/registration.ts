@@ -1,4 +1,6 @@
 import type { LanguageModelChatInformation } from "vscode";
+import type { ServerDeclaredCapabilities } from "../../shared/config/capabilityResolution";
+import { DEFAULT_ENDPOINT, type Endpoint } from "../../shared/config/endpoints";
 import { getCurrencySymbol } from "../../shared/config/settings";
 import type { ServerWithKey } from "../../shared/servers";
 import { normalizeCostPerToken } from "../../shared/util/numbers";
@@ -27,6 +29,11 @@ export interface RegistrationResult {
  */
 function familyFromProvider(provider: LiteLLMProvider): string {
 	return provider.provider.length > 0 ? provider.provider : "litellm";
+}
+
+/** The pre-override stamp: the endpoint the server level holds, else the default an absent value reads as on the request path. */
+function serverEndpoint(baseline: ServerDeclaredCapabilities): Endpoint {
+	return baseline.kind === "discovered" ? (baseline.values.endpoint ?? DEFAULT_ENDPOINT) : DEFAULT_ENDPOINT;
 }
 
 /** VS Code's pricing unit is cost per million tokens; LiteLLM reports cost per token. */
@@ -222,6 +229,7 @@ export function buildModelInfos(
 				reasoning,
 				costs,
 				reasoningEfforts: m.reasoningEfforts,
+				endpoint: m.endpoint,
 			});
 
 		switch (shape.kind) {
@@ -229,6 +237,13 @@ export function buildModelInfos(
 				const provider = shape.provider;
 				const constraints = shape.limits;
 				const exposedId = buildExposedModelId(m.id, server.id, serverCount);
+				const serverDeclared = baselineFor(
+					[provider],
+					constraints,
+					supportsTools(provider),
+					supportsReasoningEffort(provider),
+					provider
+				);
 				return [
 					{
 						...common,
@@ -237,7 +252,7 @@ export function buildModelInfos(
 						tooltip,
 						family: familyFromProvider(provider),
 						maxInputTokens: constraints.maxInputTokens,
-						maxOutputTokens: constraints.maxOutputTokens,
+						maxOutputTokens: constraints.output.value,
 						capabilities: {
 							toolCalling: supportsTools(provider),
 							imageInput: vision,
@@ -250,21 +265,17 @@ export function buildModelInfos(
 							defaultMaxTokens: constraints.defaultMaxTokens,
 							supportsAudioInput: audioInput,
 							replayReasoningContent: replaysReasoningContent([provider]),
-							serverDeclared: baselineFor(
-								[provider],
-								constraints,
-								supportsTools(provider),
-								supportsReasoningEffort(provider),
-								provider
-							),
+							endpoint: serverEndpoint(serverDeclared),
+							serverDeclared,
 						},
 					} satisfies PreAttachModelInfo,
 				];
 			}
 
 			case "bare": {
-				const constraints = deriveTokenConstraints(undefined);
+				const constraints = shape.limits;
 				const exposedId = buildExposedModelId(m.id, server.id, serverCount);
+				const serverDeclared = baselineFor([], constraints, true, false);
 				return [
 					{
 						...common,
@@ -273,7 +284,7 @@ export function buildModelInfos(
 						tooltip,
 						family: "litellm",
 						maxInputTokens: constraints.maxInputTokens,
-						maxOutputTokens: constraints.maxOutputTokens,
+						maxOutputTokens: constraints.output.value,
 						capabilities: {
 							toolCalling: true,
 							imageInput: vision,
@@ -284,7 +295,8 @@ export function buildModelInfos(
 							defaultMaxTokens: constraints.defaultMaxTokens,
 							supportsAudioInput: audioInput,
 							replayReasoningContent: false,
-							serverDeclared: baselineFor([], constraints, true, false),
+							endpoint: serverEndpoint(serverDeclared),
+							serverDeclared,
 						},
 					} satisfies PreAttachModelInfo,
 				];
@@ -298,19 +310,26 @@ export function buildModelInfos(
 
 				if (firstTool !== undefined) {
 					// The aggregates stand for whichever tool-capable provider the proxy routes to, so they advertise
-					// the conservative collapse (the same rule deployment merging applies): never more than the
-					// strictest provider's standalone constraints.
+					// the pool's collapse (the same rule deployment merging applies): the strictest reported figures, an
+					// unreported input budget derived under the merged output.
 					const constraints = collapseTokenLimits([
 						deriveTokenConstraints(firstTool),
 						...restTools.map(deriveTokenConstraints),
 					]);
 					const aggregatePromptCaching = toolProviders.every((p) => p.supports_prompt_caching === true);
+					const aggregateDeclared = baselineFor(
+						toolProviders,
+						constraints,
+						true,
+						toolProviders.every(supportsReasoningEffort)
+					);
 					const aggregateMetadata = {
 						supportsPromptCaching: aggregatePromptCaching,
 						defaultMaxTokens: constraints.defaultMaxTokens,
 						supportsAudioInput: audioInput,
 						replayReasoningContent: replaysReasoningContent(toolProviders),
-						serverDeclared: baselineFor(toolProviders, constraints, true, toolProviders.every(supportsReasoningEffort)),
+						endpoint: serverEndpoint(aggregateDeclared),
+						serverDeclared: aggregateDeclared,
 					};
 					const aggregateConfigurationSchema = configurationSchemaFor(toolProviders, m.reasoningEfforts);
 					const aggregateCapabilities = {
@@ -330,7 +349,7 @@ export function buildModelInfos(
 						tooltip: `LiteLLM via the cheapest provider${serverCount > 1 ? ` on ${server.label}` : ""}`,
 						family: "litellm",
 						maxInputTokens: constraints.maxInputTokens,
-						maxOutputTokens: constraints.maxOutputTokens,
+						maxOutputTokens: constraints.output.value,
 						capabilities: aggregateCapabilities,
 						...aggregateConfigurationSchema,
 						litellm: { rawModelId: cheapestRaw, ...aggregateMetadata },
@@ -343,7 +362,7 @@ export function buildModelInfos(
 						tooltip: `LiteLLM via the fastest provider${serverCount > 1 ? ` on ${server.label}` : ""}`,
 						family: "litellm",
 						maxInputTokens: constraints.maxInputTokens,
-						maxOutputTokens: constraints.maxOutputTokens,
+						maxOutputTokens: constraints.output.value,
 						capabilities: aggregateCapabilities,
 						...aggregateConfigurationSchema,
 						litellm: { rawModelId: fastestRaw, ...aggregateMetadata },
@@ -354,6 +373,7 @@ export function buildModelInfos(
 					const constraints = deriveTokenConstraints(p);
 					const rawId = `${m.id}:${p.provider}`;
 					const exposedId = buildExposedModelId(rawId, server.id, serverCount);
+					const serverDeclared = baselineFor([p], constraints, true, supportsReasoningEffort(p), p);
 					entries.push({
 						...common,
 						id: exposedId,
@@ -361,7 +381,7 @@ export function buildModelInfos(
 						tooltip: `LiteLLM via ${p.provider}${serverCount > 1 ? ` on ${server.label}` : ""}`,
 						family: familyFromProvider(p),
 						maxInputTokens: constraints.maxInputTokens,
-						maxOutputTokens: constraints.maxOutputTokens,
+						maxOutputTokens: constraints.output.value,
 						capabilities: {
 							toolCalling: true,
 							imageInput: vision,
@@ -374,7 +394,8 @@ export function buildModelInfos(
 							defaultMaxTokens: constraints.defaultMaxTokens,
 							supportsAudioInput: audioInput,
 							replayReasoningContent: replaysReasoningContent([p]),
-							serverDeclared: baselineFor([p], constraints, true, supportsReasoningEffort(p), p),
+							endpoint: serverEndpoint(serverDeclared),
+							serverDeclared,
 						},
 					} satisfies PreAttachModelInfo);
 				}
@@ -390,6 +411,7 @@ export function buildModelInfos(
 						...restProviders.map(deriveTokenConstraints),
 					]);
 					const exposedId = buildExposedModelId(m.id, server.id, serverCount);
+					const serverDeclared = baselineFor(providers, constraints, false, providers.every(supportsReasoningEffort));
 					entries.push({
 						...common,
 						id: exposedId,
@@ -397,7 +419,7 @@ export function buildModelInfos(
 						tooltip,
 						family: familyFromProvider(base),
 						maxInputTokens: constraints.maxInputTokens,
-						maxOutputTokens: constraints.maxOutputTokens,
+						maxOutputTokens: constraints.output.value,
 						capabilities: {
 							toolCalling: false,
 							imageInput: vision,
@@ -409,7 +431,8 @@ export function buildModelInfos(
 							defaultMaxTokens: constraints.defaultMaxTokens,
 							supportsAudioInput: audioInput,
 							replayReasoningContent: replaysReasoningContent(providers),
-							serverDeclared: baselineFor(providers, constraints, false, providers.every(supportsReasoningEffort)),
+							endpoint: serverEndpoint(serverDeclared),
+							serverDeclared,
 						},
 					} satisfies PreAttachModelInfo);
 				}

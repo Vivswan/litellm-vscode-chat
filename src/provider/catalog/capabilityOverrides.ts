@@ -18,6 +18,7 @@ import {
 	capabilityField,
 	consumedFieldsOfKind,
 } from "../../shared/config/capabilityResolution";
+import { DEFAULT_ENDPOINT, type Endpoint, isEndpoint } from "../../shared/config/endpoints";
 import type { ModelResolutionTable } from "../../shared/config/resolutionTable";
 import { getCurrencySymbol } from "../../shared/config/settings";
 import type { ServerConfig } from "../../shared/servers";
@@ -96,6 +97,11 @@ function promptCachingFrom(fields: EffectiveCapabilityFields): boolean {
 
 function reasoningReplayFrom(fields: EffectiveCapabilityFields): boolean {
 	return capabilityField(fields, "replay_reasoning_content")?.value === true;
+}
+
+function endpointFrom(fields: EffectiveCapabilityFields): Endpoint {
+	const value = capabilityField(fields, "endpoint")?.value;
+	return isEndpoint(value) ? value : DEFAULT_ENDPOINT;
 }
 
 /**
@@ -190,6 +196,7 @@ export function applyCapabilityOverrides(
 				defaultMaxTokens: effective.defaultMaxTokens,
 				supportsAudioInput: fields.supports_audio_input.value,
 				replayReasoningContent: reasoningReplayFrom(fields),
+				endpoint: endpointFrom(fields),
 			},
 		} satisfies PreAttachModelInfo;
 	});
@@ -260,6 +267,7 @@ export function synthesizeDeclaredModels(
 				defaultMaxTokens: effective.defaultMaxTokens,
 				supportsAudioInput: fields.supports_audio_input.value,
 				replayReasoningContent: reasoningReplayFrom(fields),
+				endpoint: endpointFrom(fields),
 				declared: true,
 				serverDeclared: { kind: "declared" },
 			},

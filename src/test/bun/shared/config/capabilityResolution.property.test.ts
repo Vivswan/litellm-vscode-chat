@@ -98,6 +98,7 @@ const serverValuesArb: fc.Arbitrary<Partial<ServerCapabilityValues>> = fc
 				supports_prompt_caching: fc.boolean(),
 				supports_pdf_input: fc.boolean(),
 				supported_openai_params: fc.constantFrom<readonly string[]>([], ["temperature"], ["tools", "reasoning"]),
+				endpoint: fc.constantFrom<"chat" | "responses">("chat", "responses"),
 			},
 			{ requiredKeys: [] }
 		)
@@ -110,7 +111,8 @@ const fieldValueArb = fc.oneof(
 	{ arbitrary: validNumber, weight: 3 },
 	{ arbitrary: fc.boolean(), weight: 3 },
 	{ arbitrary: fc.constantFrom<unknown>(0, 0.000003, -1, 1.5), weight: 2 },
-	{ arbitrary: fc.constantFrom<unknown>([], ["temperature"], [""], "128k", null, { nested: true }), weight: 2 }
+	{ arbitrary: fc.constantFrom<unknown>([], ["temperature"], [""], "128k", null, { nested: true }), weight: 2 },
+	{ arbitrary: fc.constantFrom<unknown>("chat", "responses"), weight: 1 }
 );
 const recordKeyArb = fc.oneof(
 	{ arbitrary: fc.constantFrom<string>(...FIELD_NAMES), weight: 5 },
@@ -284,7 +286,9 @@ function sanitizeRecord(record: Readonly<Record<string, unknown>>): Record<strin
 						? typeof value === "number" && Number.isFinite(value) && value >= 0
 						: kind === "boolean"
 							? typeof value === "boolean"
-							: Array.isArray(value) && value.every((item) => typeof item === "string" && item.length > 0);
+							: kind === "endpoint"
+								? value === "chat" || value === "responses"
+								: Array.isArray(value) && value.every((item) => typeof item === "string" && item.length > 0);
 			if (valid) {
 				sanitized[key] = value;
 			}
@@ -469,11 +473,19 @@ function frozenResolve(input: ResolveModelCapabilitiesInput): {
 	};
 
 	const contextLength = settle("context_length", { level: "floor", value: CAPABILITY_FLOOR.context_length });
-	const maxOutputTokens = settle("max_output_tokens", { level: "floor", value: CAPABILITY_FLOOR.max_output_tokens });
-	const maxInputTokens = settle("max_input_tokens", {
-		level: "derived",
-		value: Math.max(1, (contextLength.value as number) - (maxOutputTokens.value as number)),
+	const maxOutputTokens = settle("max_output_tokens", {
+		level: "floor",
+		value: Math.min(CAPABILITY_FLOOR.max_output_tokens, Math.floor((contextLength.value as number) / 2)),
 	});
+	const windowBudget = Math.max(1, (contextLength.value as number) - (maxOutputTokens.value as number));
+	const inputCap = settle("max_input_tokens", { level: "derived", value: windowBudget });
+	// A server cap under a server window distinct from it is served as the smaller of the cap and the window budget.
+	const serverWindow =
+		input.serverDeclared.kind === "discovered" ? input.serverDeclared.values.context_length : undefined;
+	const maxInputTokens =
+		inputCap.level === "server" && typeof serverWindow === "number" && serverWindow !== inputCap.value
+			? { ...inputCap, value: Math.min(inputCap.value as number, windowBudget) }
+			: inputCap;
 	const fields: Record<string, EffectiveCapabilityField> = {
 		context_length: contextLength,
 		max_input_tokens: maxInputTokens,
@@ -553,13 +565,15 @@ describe("shared/config capabilityResolution properties", () => {
 					}
 				}
 				const { context_length, max_output_tokens, max_input_tokens } = fields;
-				for (const [name, field] of [
-					["context_length", context_length],
-					["max_output_tokens", max_output_tokens],
-				] as const) {
-					if (field.level === "floor") {
-						assert.strictEqual(field.value, CAPABILITY_FLOOR[name]);
-					}
+				if (context_length.level === "floor") {
+					assert.strictEqual(context_length.value, CAPABILITY_FLOOR.context_length);
+				}
+				if (max_output_tokens.level === "floor") {
+					assert.strictEqual(
+						max_output_tokens.value,
+						Math.min(CAPABILITY_FLOOR.max_output_tokens, Math.floor(context_length.value / 2)),
+						"the output floor never passes half the resolved window"
+					);
 				}
 				assert.notStrictEqual(max_input_tokens.level, "floor", "max_input_tokens derives instead of flooring");
 				if (max_input_tokens.level === "derived") {

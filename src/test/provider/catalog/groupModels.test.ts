@@ -545,6 +545,30 @@ suite("provider/catalog/groupModels", () => {
 			assert.strictEqual(parseModelMetadata(junk).supportsAudioInput, false);
 		});
 
+		test("attachGroup carries the endpoint and parseModelMetadata re-narrows it: absent and junk read chat", () => {
+			const responses = attachGroup(
+				makeModelInfo({
+					litellm: {
+						rawModelId: "test-model",
+						supportsPromptCaching: false,
+						defaultMaxTokens: 4096,
+						endpoint: "responses",
+						serverDeclared: { kind: "discovered", values: {}, defaultMaxTokens: 4096 },
+					},
+				}),
+				identity
+			);
+			assert.strictEqual(responses.litellm.endpoint, "responses", "the metadata rebuild must not drop the endpoint");
+			assert.strictEqual(parseModelMetadata(responses).endpoint, "responses");
+			// Older metadata without the field, and a path or other junk across the host boundary, read as chat.
+			assert.strictEqual(parseModelMetadata(makeModelInfo()).endpoint, "chat");
+			const junk = {
+				...makeModelInfo(),
+				litellm: { supportsPromptCaching: false, defaultMaxTokens: 4096, endpoint: "/v1/responses" },
+			} as unknown as LiteLLMModelInfo;
+			assert.strictEqual(parseModelMetadata(junk).endpoint, "chat");
+		});
+
 		test("the type system refuses a served copy where a pre-attach info belongs", () => {
 			const attached = attachGroup(makeModelInfo(), identity);
 			// The one-token-away mistake the split exists to stop: caching or snapshotting attach(...) output, which

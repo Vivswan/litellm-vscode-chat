@@ -5,12 +5,17 @@
  */
 import * as assert from "node:assert";
 import type { PreAttachModelInfo } from "../provider/catalog/groupModels";
-import { deriveTokenConstraints } from "../provider/catalog/modelCatalog";
+import { deriveListingRowConstraints, deriveTokenConstraints } from "../provider/catalog/modelCatalog";
 import type { LiteLLMProvider, ModelShape } from "../provider/catalog/schemas";
 import { Logger } from "../shared/logger";
 
 export function deploymentShape(provider: LiteLLMProvider): ModelShape {
 	return { kind: "deployment", provider, limits: deriveTokenConstraints(provider) };
+}
+
+/** A provider-less listing entry stating no limits, with the floor fallbacks normalizeModelItem derives for it. */
+export function bareShape(): ModelShape {
+	return { kind: "bare", limits: deriveListingRowConstraints({}) };
 }
 
 /** A Logger over a recording sink: `lines` collects info lines and `ERROR: `-prefixed error lines. */

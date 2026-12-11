@@ -21,6 +21,7 @@ import { resolveFuzzSeed } from "../fuzzStream";
 import { discoveryHandlers, MODEL_INFO_URL, MODELS_URL, mswServer, TEST_BASE_URL, useMsw } from "../mocks/handlers";
 import {
 	assertEndsWith,
+	bareShape,
 	DEFAULT_DISCOVERY_PAYLOAD,
 	deploymentShape,
 	expectDefined,
@@ -598,7 +599,7 @@ suite("provider", () => {
 							cache_creation_input_token_cost: 0.00000375,
 						}),
 					},
-					{ id: "bare", shape: { kind: "bare" } },
+					{ id: "bare", shape: bareShape() },
 					{
 						id: "free",
 						shape: deploymentShape({

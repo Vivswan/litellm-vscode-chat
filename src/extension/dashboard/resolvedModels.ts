@@ -17,6 +17,7 @@ import type {
 	ResolvedParamCell,
 } from "../../dashboard/viewModels";
 import type { ServerModelsSnapshot } from "../../provider/catalog/statusWindow";
+import { bareCapabilityText } from "../../shared/config/capabilityDisplay";
 import type {
 	CapabilityCatalogLookup,
 	ModelCapabilitiesRecord,
@@ -71,6 +72,11 @@ interface WalkModel {
 	readonly entryParameters: ModelParametersRecord | undefined;
 	readonly entryCapabilities: ModelCapabilitiesRecord | undefined;
 	readonly serverDeclared: ServerDeclaredCapabilities;
+}
+
+/** A capability value as the inspector shows it: the endpoint word bare, every other value in its JSON form. */
+function capabilityValueText(name: string, value: unknown): string {
+	return bareCapabilityText(name, value) ?? formatJsonValue(value);
 }
 
 function inheritDisplay(parsed: ParsedRecord): { barrier: boolean; inheritFrom?: string } {
@@ -219,7 +225,10 @@ function buildTree(
 		if (winner !== undefined) {
 			const resolved = resolveLayer(model.id, records);
 			const resolvedText = [...resolved.fields.entries()]
-				.map(([name, field]) => `${name} ${formatJsonValue(field.value)}`)
+				.map(
+					([name, field]) =>
+						`${name} ${kind === "capabilities" ? capabilityValueText(name, field.value) : formatJsonValue(field.value)}`
+				)
 				.join(", ");
 			const leaves = leavesByKey.get(winner.key) ?? [];
 			leaves.push({ id: model.id, resolvedText });
@@ -340,7 +349,7 @@ export function buildResolvedModelsView(query: ResolvedModelsQuery): ResolvedMod
 				: [
 						{
 							name,
-							valueText: formatJsonValue(field.value),
+							valueText: capabilityValueText(name, field.value),
 							level: field.level,
 							...(field.key !== undefined ? { key: field.key } : {}),
 							...(field.inheritedBy !== undefined ? { inheritedBy: field.inheritedBy } : {}),

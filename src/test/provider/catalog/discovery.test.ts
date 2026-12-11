@@ -1,6 +1,8 @@
 import * as assert from "node:assert";
 import { HttpResponse, http } from "msw/http";
 import { delay } from "msw/utils/delay";
+import type { CapabilityOverrideOptions } from "../../../provider/catalog/capabilityOverrides";
+import { applyCapabilityOverrides } from "../../../provider/catalog/capabilityOverrides";
 import {
 	fetchModels,
 	isLiteLLMModelItem,
@@ -10,6 +12,7 @@ import {
 	normalizeModelItem,
 	parseModelInfoItem,
 } from "../../../provider/catalog/discovery";
+import type { PreAttachModelInfo } from "../../../provider/catalog/groupModels";
 import { deriveTokenConstraints } from "../../../provider/catalog/modelCatalog";
 import { reasoningEffortSchema } from "../../../provider/catalog/modelConfiguration";
 import { buildModelInfos } from "../../../provider/catalog/registration";
@@ -21,10 +24,13 @@ import { nodeHttpFetch } from "../../../provider/transport/nodeHttpFetch";
 import type { BackoffSleep } from "../../../provider/transport/retry";
 import { retryBudgetMs } from "../../../provider/transport/retry";
 import { RequestError } from "../../../provider/transport/transportErrors";
-import { CAPABILITY_FLOOR } from "../../../shared/config/capabilityResolution";
+import { EMPTY_CATALOG_LOOKUP } from "../../../shared/config/capabilityResolution";
+import { resolveMaxTokens } from "../../../shared/config/parameterResolution";
+import { ModelResolutionTable } from "../../../shared/config/resolutionTable";
 import { DISCOVERY_MAX_RETRIES } from "../../../shared/config/settingSpec";
 import { publicErrorText } from "../../../shared/logger";
 import type { NonChatMode, SkippedModeCounts } from "../../../shared/serverEntry";
+import type { ServerConfig } from "../../../shared/servers";
 import { fixedHeaderValue } from "../../../shared/util/headers";
 import { sleepUnlessAborted } from "../../../shared/util/timer";
 import {
@@ -62,6 +68,36 @@ function request(log: (message: string, data?: unknown) => void = () => {}, fetc
 		isCancellation: isHostCancellation,
 		sleep: noBackoff,
 	};
+}
+
+/**
+ * The walk and the request default with no catalog and only the given user capabilities: what the discovered figures
+ * serve, alone or under a user record.
+ */
+function servedLimits(
+	infos: readonly PreAttachModelInfo[],
+	server: ServerConfig,
+	globalCapabilities: CapabilityOverrideOptions["globalCapabilities"] = {}
+) {
+	const served = applyCapabilityOverrides(infos, server, {
+		globalCapabilities,
+		entryCapabilities: undefined,
+		catalog: EMPTY_CATALOG_LOOKUP,
+		resolution: new ModelResolutionTable(),
+		log: () => {},
+		logAdvisory: () => {},
+	});
+	return served.map((info) => ({
+		id: info.id,
+		maxInputTokens: info.maxInputTokens,
+		maxOutputTokens: info.maxOutputTokens,
+		wire: resolveMaxTokens({
+			runtimeMaxTokens: undefined,
+			configuredMaxTokens: undefined,
+			maxOutputTokens: info.maxOutputTokens,
+			defaultMaxTokens: info.litellm.defaultMaxTokens,
+		}).value,
+	}));
 }
 
 function logRecorder(): {
@@ -309,6 +345,412 @@ suite("provider/catalog/discovery", () => {
 			assert.deepStrictEqual(result.observedModelInfoKeys, []);
 		});
 
+		test("the /v1/models fallback reads an entry's model_info like the rich listing does, so a Responses-native model found that way registers with the server's endpoint; an entry without model_info registers with none", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [{ id: "plain" }, { id: "sample", model_info: { mode: "responses" } }],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			assert.deepStrictEqual(
+				models.map((m) => [m.id, m.endpoint]),
+				[
+					["plain", null],
+					["sample", "responses"],
+				],
+				"the item carries the entry's own report; null is unknown"
+			);
+
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			const registered = infos.map((info) => {
+				const declared = info.litellm.serverDeclared;
+				assert.ok(declared.kind === "discovered", `${info.id} must keep a discovered server level`);
+				const serverLevel = "endpoint" in declared.values ? declared.values.endpoint : "absent";
+				return [info.id, serverLevel, info.litellm.endpoint];
+			});
+			assert.deepStrictEqual(
+				registered,
+				[
+					["plain", "absent", "chat"],
+					["sample", "responses", "responses"],
+				],
+				"the server level carries a value only where the entry spoke; the stamp reads an absent one as chat"
+			);
+		});
+
+		test("a provider-less /v1/models entry carries its top-level limits into registration: the output limit (LiteLLM's widest deployment) advertised whole, the request default under the cap; an entry without limits keeps the floor fallbacks", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{ id: "plain" },
+							{ id: "sized", max_input_tokens: 32768, max_output_tokens: 2048 },
+							{ id: "wide", max_output_tokens: 32768 },
+						],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			assert.deepStrictEqual(
+				infos.map((info) => [info.id, info.maxInputTokens, info.maxOutputTokens, info.litellm.defaultMaxTokens]),
+				[
+					["plain", 112000, 16000, 4096],
+					["sized", 32768, 2048, 2048],
+					["wide", 95232, 32768, 4096],
+				],
+				"LiteLLM lists the widest output limit behind an alias (_group_token_limit), so the default stays under the cap"
+			);
+			assert.deepStrictEqual(
+				infos.map((info) =>
+					info.litellm.serverDeclared.kind === "discovered" ? info.litellm.serverDeclared.values : {}
+				),
+				[{}, { max_input_tokens: 32768, max_output_tokens: 2048 }, { max_output_tokens: 32768 }],
+				"the server level carries the limits the entry stated; a floor-derived input figure stays the walk's to derive"
+			);
+		});
+
+		test("a providers-array route with max_input_tokens and a distinct max_tokens registers that max_tokens as its output limit and request default, whole above the cap too, with both figures on the server level", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{
+								id: "sized",
+								providers: [{ provider: "mistral", max_input_tokens: 32768, max_tokens: 2048 }],
+								max_output_tokens: 8192,
+							},
+							{ id: "wide", providers: [{ provider: "mistral", max_input_tokens: 32768, max_tokens: 8192 }] },
+						],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			for (const id of ["sized:mistral", "wide:mistral"]) {
+				assert.ok(
+					infos.some((info) => info.id === id),
+					`${id} registers its own entry`
+				);
+			}
+			// The route record is not LiteLLM model_info, so no input mirror hides in it: its max_tokens is its output limit.
+			for (const info of infos) {
+				const output = info.id.startsWith("wide") ? 8192 : 2048;
+				assert.deepStrictEqual(
+					[info.maxInputTokens, info.maxOutputTokens, info.litellm.defaultMaxTokens],
+					[32768, output, output],
+					`${info.id}: the route's own figure, sent whole, never the floor fill under the entry's wider limit`
+				);
+				const declared = info.litellm.serverDeclared;
+				assert.ok(declared.kind === "discovered");
+				assert.deepStrictEqual(
+					[declared.values.max_input_tokens, declared.values.max_output_tokens],
+					[32768, output],
+					`${info.id}: the server level carries the route's two figures`
+				);
+			}
+		});
+
+		test("a pool's aggregates serve the reported output limit bounded by the window of every route that reported no output: a 16384-window route caps a 32768 report at 16384, the server's tightest figure, and the request default stays capped", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{
+								id: "pooled",
+								providers: [
+									{ provider: "narrow", context_length: 16384 },
+									{ provider: "wide", context_length: 65536, max_output_tokens: 32768 },
+								],
+							},
+						],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			const served = servedLimits(infos, server);
+			for (const id of ["pooled:cheapest", "pooled:fastest"]) {
+				const attached = expectDefined(infos.find((info) => info.id === id));
+				const entry = expectDefined(served.find((candidate) => candidate.id === id));
+				assert.deepStrictEqual(
+					[attached.maxOutputTokens, entry.maxOutputTokens, entry.wire],
+					[16384, 16384, 4096],
+					`${id}: attach and serve agree on the bounded report; the unreported route keeps the default capped`
+				);
+			}
+		});
+
+		test("a route declaring only a window keeps the server level free of an output figure, so a user _fallback output under the window still serves and sends: the ceiling bounds the fill, it is no server report", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [{ id: "narrow", providers: [{ provider: "mistral", context_length: 8192 }] }],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			const served = servedLimits(infos, server, { "narrow*": { _fallback: true, max_output_tokens: 1024 } });
+			for (const id of ["narrow:mistral", "narrow:cheapest"]) {
+				const entry = expectDefined(served.find((candidate) => candidate.id === id));
+				assert.deepStrictEqual([entry.maxOutputTokens, entry.wire], [1024, 1024], `${id}: the fallback fills`);
+			}
+		});
+
+		test("a route declaring only a window, with no user record, serves half the window as the output and the other half as the input, and sends the output under the cap: the walk's floor fill is attach's, so attach and serve agree", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{ id: "narrow", providers: [{ provider: "mistral", context_length: 2048 }] },
+							{ id: "mid", providers: [{ provider: "mistral", context_length: 8192 }] },
+						],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			const served = servedLimits(infos, server);
+			const rows: [id: string, half: number, wire: number][] = [
+				["narrow:mistral", 1024, 1024],
+				["narrow:cheapest", 1024, 1024],
+				["mid:mistral", 4096, 4096],
+				["mid:cheapest", 4096, 4096],
+			];
+			for (const [id, half, wire] of rows) {
+				const attached = expectDefined(infos.find((info) => info.id === id));
+				const entry = expectDefined(served.find((candidate) => candidate.id === id));
+				assert.deepStrictEqual(
+					[attached.maxInputTokens, attached.maxOutputTokens, entry.maxInputTokens, entry.maxOutputTokens, entry.wire],
+					[half, half, half, half, wire],
+					`${id}: half the window each way at attach and at serve; the request default stays a guess under the cap`
+				);
+			}
+		});
+
+		test("a reported output limit above the input budget or the declared window is served and sent as reported: the server is right about its own pair, and a window bounds the fill alone", async () => {
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			mswServer.use(
+				...discoveryHandlers({
+					data: [{ model_name: "tight", model_info: { max_input_tokens: 2048, max_output_tokens: 8192 } }],
+				})
+			);
+			const deployments = buildModelInfos((await fetchModels(request())).models, server, 1, () => {}).infos;
+			const tight = expectDefined(deployments.find((info) => info.id === "tight"));
+			const declared = tight.litellm.serverDeclared;
+			assert.ok(declared.kind === "discovered");
+			assert.deepStrictEqual(
+				[declared.values.max_input_tokens, declared.values.max_output_tokens],
+				[2048, 8192],
+				"the server level carries the pair as reported"
+			);
+			const servedTight = expectDefined(servedLimits(deployments, server).find((entry) => entry.id === "tight"));
+			assert.deepStrictEqual(
+				[tight.maxOutputTokens, servedTight.maxOutputTokens, servedTight.wire],
+				[8192, 8192, 8192]
+			);
+
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{ id: "paired", providers: [{ provider: "mistral", context_length: 4096, max_output_tokens: 8192 }] },
+						],
+					})
+				)
+			);
+			const routes = buildModelInfos((await fetchModels(request())).models, server, 1, () => {}).infos;
+			const servedRoutes = servedLimits(routes, server);
+			for (const id of ["paired:mistral", "paired:cheapest"]) {
+				const attached = expectDefined(routes.find((info) => info.id === id));
+				const entry = expectDefined(servedRoutes.find((candidate) => candidate.id === id));
+				assert.deepStrictEqual(
+					[attached.maxOutputTokens, entry.maxOutputTokens, entry.wire],
+					[8192, 8192, 8192],
+					`${id}: the route's own output stands above its window`
+				);
+			}
+		});
+
+		test("a pool's aggregates serve an input budget that fits the merged output inside the tightest window: 32768 minus the 32000 the other route reported, not minus the first route's own 16000 guess", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{
+								id: "pool",
+								providers: [
+									{ provider: "narrow", context_length: 32768 },
+									{ provider: "wide", context_length: 65536, max_output_tokens: 32000 },
+								],
+							},
+						],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			const served = servedLimits(infos, server);
+			for (const id of ["pool:cheapest", "pool:fastest"]) {
+				const attached = expectDefined(infos.find((info) => info.id === id));
+				const entry = expectDefined(served.find((candidate) => candidate.id === id));
+				assert.deepStrictEqual(
+					[attached.maxInputTokens, attached.maxOutputTokens, entry.maxInputTokens, entry.maxOutputTokens, entry.wire],
+					[768, 32000, 768, 32000, 4096],
+					`${id}: input and output fit the 32768 window together at attach and at serve; the default stays capped`
+				);
+			}
+		});
+
+		test("a pool of a window-only route beside an input-only route serves half the window as the output and the input the other route reported: 3000 and 3000 inside the 6000 window at attach and at serve, 3000 on the wire", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{
+								id: "split",
+								providers: [
+									{ provider: "windowed", context_length: 6000 },
+									{ provider: "budgeted", max_input_tokens: 3000 },
+								],
+							},
+						],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			const served = servedLimits(infos, server);
+			for (const id of ["split:cheapest", "split:fastest"]) {
+				const attached = expectDefined(infos.find((info) => info.id === id));
+				const entry = expectDefined(served.find((candidate) => candidate.id === id));
+				assert.deepStrictEqual(
+					[attached.maxInputTokens, attached.maxOutputTokens, entry.maxInputTokens, entry.maxOutputTokens, entry.wire],
+					[3000, 3000, 3000, 3000, 3000],
+					`${id}: the prompt and the fill together never pass the 6000 window`
+				);
+			}
+		});
+
+		test("a window-only route's input budget is the walk's to derive: a _fallback output of 6000 under an 8192 window serves 2192 beside it, while a route reporting that output grounds 2192 at the server level", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{ id: "open", providers: [{ provider: "mistral", context_length: 8192 }] },
+							{ id: "paired", providers: [{ provider: "mistral", context_length: 8192, max_output_tokens: 6000 }] },
+						],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			const open = expectDefined(infos.find((info) => info.id === "open:mistral"));
+			assert.ok(open.litellm.serverDeclared.kind === "discovered");
+			assert.deepStrictEqual(
+				open.litellm.serverDeclared.values,
+				{ context_length: 8192 },
+				"nothing reported an input or an output, so the server level carries the window alone"
+			);
+			const paired = expectDefined(infos.find((info) => info.id === "paired:mistral"));
+			assert.ok(paired.litellm.serverDeclared.kind === "discovered");
+			assert.deepStrictEqual(
+				paired.litellm.serverDeclared.values,
+				{ context_length: 8192, max_input_tokens: 2192, max_output_tokens: 6000 },
+				"a window minus a reported output is the server's own figure"
+			);
+			const served = servedLimits(infos, server, { "open*": { _fallback: true, max_output_tokens: 6000 } });
+			for (const id of ["open:mistral", "paired:mistral"]) {
+				const entry = expectDefined(served.find((candidate) => candidate.id === id));
+				assert.deepStrictEqual(
+					[entry.maxInputTokens, entry.maxOutputTokens, entry.wire],
+					[2192, 6000, 6000],
+					`${id}: the input and the output fit the 8192 window together`
+				);
+			}
+		});
+
+		test("a declared window apart from a route's cap bounds the served input at window minus the resolved output: 6000 pooled with a 20000/10000 route serves 3000 and 3000, 1500 under a 4500 fallback; alone with 15000 out, 5000", async () => {
+			const mixedRoutes = [
+				{ provider: "narrow", context_length: 6000 },
+				{ provider: "wide", context_length: 20000, max_input_tokens: 10000 },
+			];
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{ id: "mixed", providers: mixedRoutes },
+							{ id: "bare", providers: mixedRoutes },
+							{
+								id: "capped",
+								providers: [
+									{ provider: "mistral", context_length: 20000, max_input_tokens: 10000, max_output_tokens: 15000 },
+								],
+							},
+						],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			const bare = expectDefined(infos.find((info) => info.id === "bare:cheapest"));
+			assert.ok(bare.litellm.serverDeclared.kind === "discovered");
+			assert.deepStrictEqual(
+				bare.litellm.serverDeclared.values,
+				{ context_length: 6000, max_input_tokens: 10000 },
+				"the server level carries the narrow window and the wide route's cap; the bound is the walk's"
+			);
+			const served = servedLimits(infos, server, { "mixed*": { _fallback: true, max_output_tokens: 4500 } });
+			const rows: [id: string, input: number, output: number, wire: number][] = [
+				["bare:cheapest", 3000, 3000, 3000],
+				["mixed:cheapest", 1500, 4500, 4500],
+				["capped:mistral", 5000, 15000, 15000],
+			];
+			for (const [id, input, output, wire] of rows) {
+				const entry = expectDefined(served.find((candidate) => candidate.id === id));
+				assert.deepStrictEqual(
+					[entry.maxInputTokens, entry.maxOutputTokens, entry.wire],
+					[input, output, wire],
+					`${id}: the input and the output fit the declared window together`
+				);
+			}
+		});
+
 		test("observedModelInfoKeys is absent on the /v1/models fallback and capped against hostile payloads", async () => {
 			mswServer.use(
 				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
@@ -522,7 +964,7 @@ suite("provider/catalog/discovery", () => {
 			assert.strictEqual(models.length, 1);
 			const model = expectDefined(models[0]);
 			assert.strictEqual(model.id, "bare-model");
-			assert.deepStrictEqual(model.shape, { kind: "bare" });
+			assert.strictEqual(model.shape.kind, "bare");
 			assert.deepStrictEqual(
 				logged.entries.filter((l) => l.message === "Skipping malformed models entry"),
 				[
@@ -975,8 +1417,8 @@ suite("provider/catalog/discovery", () => {
 			assert.strictEqual(model.id, "balanced-model");
 			const { provider, limits } = expectShape(model, "deployment");
 			assert.strictEqual(limits.maxInputTokens, 64000);
-			assert.strictEqual(limits.maxOutputTokens, 8000);
-			assert.strictEqual(limits.contextLength, 64000);
+			assert.strictEqual(limits.output.value, 8000);
+			assert.strictEqual(limits.context.value, 64000);
 			assert.strictEqual(
 				limits.defaultMaxTokens,
 				8000,
@@ -1024,12 +1466,12 @@ suite("provider/catalog/discovery", () => {
 			assert.strictEqual(provider.supports_tools, true, "The blocked deployment must not veto tool support");
 		});
 
-		test("a deployment without an output limit caps the merged model at the built-in floor", async () => {
+		test("a pooled model advertises the output limit its reporting deployment stated at attach and at serve; the deployment that reported none keeps the request default under the cap, never pulling the pool to the floor", async () => {
 			mswServer.use(
 				...discoveryHandlers({
 					data: [
-						{ model_name: "floor-model", model_info: { max_input_tokens: 128000, max_output_tokens: 32000 } },
-						{ model_name: "floor-model", model_info: { max_input_tokens: 128000 } },
+						{ model_name: "pool", model_info: { max_input_tokens: 128000, max_output_tokens: 32000 } },
+						{ model_name: "pool", model_info: { max_input_tokens: 128000 } },
 					],
 				})
 			);
@@ -1038,13 +1480,14 @@ suite("provider/catalog/discovery", () => {
 			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
 			const infos = buildModelInfos(models, server, 1, () => {}).infos;
 
-			const info = expectDefined(infos.find((i) => i.id === "floor-model"));
-			assert.strictEqual(
-				info.maxOutputTokens,
-				CAPABILITY_FLOOR.max_output_tokens,
-				"the floor-filled deployment bounds the merged output limit"
+			const attached = expectDefined(infos.find((i) => i.id === "pool"));
+			const served = expectDefined(servedLimits(infos, server).find((entry) => entry.id === "pool"));
+			assert.deepStrictEqual(
+				[attached.maxOutputTokens, served.maxOutputTokens, served.wire],
+				[32000, 32000, 4096],
+				"the reported figure is advertised whole at both stages; the request default stays capped for the unreported deployment"
 			);
-			assert.strictEqual(info.maxInputTokens, 128000, "the deployments' own input limit is unaffected");
+			assert.strictEqual(attached.maxInputTokens, 128000, "the deployments' own input limit is unaffected");
 		});
 
 		test("401 from /v1/models surfaces as an authentication error, not a network error", async () => {
@@ -1720,23 +2163,12 @@ suite("provider/catalog/discovery", () => {
 
 			const standalone = [a, b].map((d) => d.limits);
 			const constraints = merged.limits;
-			assert.strictEqual(constraints.maxOutputTokens, Math.min(...standalone.map((c) => c.maxOutputTokens)));
-			assert.strictEqual(constraints.contextLength, Math.min(...standalone.map((c) => c.contextLength)));
+			assert.strictEqual(constraints.output.value, Math.min(...standalone.map((c) => c.output.value)));
+			assert.strictEqual(constraints.context.value, Math.min(...standalone.map((c) => c.context.value)));
 			assert.strictEqual(constraints.maxInputTokens, Math.min(...standalone.map((c) => c.maxInputTokens)));
-			assert.strictEqual(constraints.maxOutputTokens, 8000);
-			assert.strictEqual(constraints.contextLength, 8000);
+			assert.strictEqual(constraints.output.value, 8000);
+			assert.strictEqual(constraints.context.value, 8000);
 			assert.strictEqual(constraints.maxInputTokens, 1);
-		});
-
-		test("a deployment without any output limit contributes the built-in floor, not another's value", () => {
-			const limited = deployment({ max_output_tokens: 32000, max_input_tokens: 128000 });
-			const unlimited = deployment({ max_input_tokens: 128000 });
-			const merged = mergeModelDeployments([limited, unlimited]);
-			assert.strictEqual(
-				merged.limits.maxOutputTokens,
-				CAPABILITY_FLOOR.max_output_tokens,
-				"standalone, the second deployment would advertise the floor output limit; the merge must not exceed it"
-			);
 		});
 
 		test("limits no deployment reported stay off the baseline, so lower walk levels can fill them", () => {
@@ -1759,18 +2191,23 @@ suite("provider/catalog/discovery", () => {
 			}
 		});
 
-		test("a limit some deployment reported is the conservative collapse, and counts as reported", () => {
+		test("a limit one deployment reported outranks another's floor fill in the collapse, for the output and for the context window alike: the server level carries the reported window, never the floor guess of the deployment that reported none", () => {
 			const merged = mergeModelDeployments([deployment({ max_output_tokens: 32000 }), deployment({})]);
-			assert.strictEqual(
-				merged.limits.maxOutputTokens,
-				Math.min(32000, CAPABILITY_FLOOR.max_output_tokens),
-				"a floor-filled deployment can still contribute the minimum"
-			);
-			assert.strictEqual(merged.limits.reported.output, true);
+			assert.strictEqual(merged.limits.output.value, 32000, "a floor fill is a guess, not a contributor");
 			// mapModelInfoEntry grounds context_length in max_tokens, so the reporting deployment reports context too
 			// and the collapse carries it.
-			assert.strictEqual(merged.limits.contextLength, 32000);
-			assert.strictEqual(merged.limits.reported.context, true);
+			assert.deepStrictEqual(merged.limits.context, { value: 32000, source: "reported" });
+
+			const windowed = mergeModelDeployments([deployment({ max_input_tokens: 200000 }), deployment({})]);
+			const { infos } = buildModelInfos(
+				[{ id: "balanced", shape: { kind: "deployment", provider: windowed.provider, limits: windowed.limits } }],
+				{ id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("k") },
+				1,
+				() => {}
+			);
+			const declared = expectDefined(infos[0]).litellm.serverDeclared;
+			assert.ok(declared.kind === "discovered");
+			assert.strictEqual(declared.values.context_length, 200000, "the one reported window, not the 128000 floor");
 		});
 
 		test("tool support holds only when every deployment supports it", () => {

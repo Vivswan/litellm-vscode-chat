@@ -303,8 +303,10 @@ describe("dashboard/recordDraft", () => {
 						newParamRow("supports_prompt_caching", "1"),
 						newParamRow("supported_openai_params", '["temperature", "top_p"]'),
 						newParamRow("long_context_input_cost_per_token", '"free"'),
+						newParamRow("endpoint", '"messages"'),
 					],
 				},
+				{ prefix: "gpt-5", params: [newParamRow("endpoint", '"responses"')] },
 			]);
 			assert.ok(parse.ok, "invalid consumed values never block");
 			const rows = parse.issues[0]?.rows ?? [];
@@ -314,6 +316,8 @@ describe("dashboard/recordDraft", () => {
 			assert.ok(rows[3]?.hint?.includes("ignored"), "a non-boolean flag hints");
 			assert.strictEqual(rows[4]?.hint, undefined, "a list of non-empty strings is valid");
 			assert.ok(rows[5]?.hint?.includes("ignored"), "a string cost hints");
+			assert.ok(rows[6]?.hint?.includes('takes "chat" or "responses"'), "a word outside the endpoint vocabulary hints");
+			assert.strictEqual(parse.issues[1]?.rows[0]?.hint, undefined, "an endpoint word is valid");
 			// The values are kept verbatim either way: the setting is lenient and the resolver diagnoses at resolution,
 			// exactly like unknown keys.
 			assert.deepStrictEqual(parse.value["gpt-4"], {
@@ -323,7 +327,9 @@ describe("dashboard/recordDraft", () => {
 				supports_prompt_caching: 1,
 				supported_openai_params: ["temperature", "top_p"],
 				long_context_input_cost_per_token: "free",
+				endpoint: "messages",
 			});
+			assert.deepStrictEqual(parse.value["gpt-5"], { endpoint: "responses" });
 		});
 
 		test("string-array consumed fields: [] is valid, empty strings and non-strings hint", () => {

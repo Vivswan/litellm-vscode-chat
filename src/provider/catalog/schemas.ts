@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { CostCapabilityField } from "../../shared/config/capabilityResolution";
 import { consumedFieldsOfKind } from "../../shared/config/capabilityResolution";
+import type { Endpoint } from "../../shared/config/endpoints";
 import { recordFromKeys } from "../../shared/util/json";
 
 /**
@@ -71,6 +72,8 @@ export interface LiteLLMProvider extends PerTokenCosts {
 	 * null is "unknown".
 	 */
 	replay_reasoning_content?: boolean | null | undefined;
+	/** Authored by discovery from mode and supported_endpoints, never passed through raw; null is "unknown". */
+	endpoint?: Endpoint | null | undefined;
 	supported_openai_params?: string[] | null | undefined;
 	/**
 	 * Authored by discovery, never passed through raw: modelConfiguration's mirror of LiteLLM's resolver over this
@@ -80,39 +83,79 @@ export interface LiteLLMProvider extends PerTokenCosts {
 	reasoning_effort_levels?: string[] | null | undefined;
 }
 
+/** The four token-limit fields as discovery narrows them, on a route entry or a listing entry alike. */
+export type TokenLimitFields = Pick<
+	LiteLLMProvider,
+	"context_length" | "max_tokens" | "max_input_tokens" | "max_output_tokens"
+>;
+
 export interface LiteLLMArchitecture {
 	input_modalities?: string[];
 	output_modalities?: string[];
 }
 
-/** Which limits some contributor reported; the capability baseline stores a limit only when its flag is on. */
-interface ReportedLimits {
-	readonly context: boolean;
-	readonly input: boolean;
-	readonly output: boolean;
-	/** Any of the three: the input limit is server-grounded whenever anything numeric was reported. */
-	readonly any: boolean;
+/**
+ * What a limit figure rests on; the server level carries a reported one alone.
+ *   reported -> the server's figure as reported; a pooled output is bounded by the windows of the routes that reported
+ *               none
+ *   ceiling  -> a declared window halves the output fill (an input budget standing in bounds it whole); no server
+ *               report, so a user fallback fills
+ *   guess    -> the built-in floor
+ */
+export type LimitSource = "reported" | "ceiling" | "guess";
+
+export interface TokenLimit<Source extends LimitSource = LimitSource> {
+	readonly value: number;
+	readonly source: Source;
 }
 
+/** The output limit: reported, a ceiling under a declared window, or the floor guess. */
+export type OutputLimit = TokenLimit;
+
+/** The context window: reported, or the floor guess; nothing declared bounds a window. */
+export type ContextLimit = TokenLimit<"reported" | "guess">;
+
 export interface TokenConstraints {
-	readonly maxOutputTokens: number;
+	/** The output limit registration advertises, with what it rests on. */
+	readonly output: OutputLimit;
+
 	/**
-	 * The request's max_tokens when nothing configures one. A declared limit is sent whole; a floor fill is a guess, so
-	 * requests stay under DEFAULT_MAX_TOKENS_CAP while the advertised limit keeps the floor.
+	 * The request's max_tokens when nothing configures one. A reported limit is sent whole; a ceiling or a floor fill
+	 * is a guess, so requests stay under DEFAULT_MAX_TOKENS_CAP while the advertised limit keeps the fill, and so is a
+	 * provider-less listing row's limit, the widest behind the name.
 	 */
 	readonly defaultMaxTokens: number;
-	readonly contextLength: number;
+
+	/** The context window, with what it rests on; a pool keeps the strictest reported one, else the guess. */
+	readonly context: ContextLimit;
+
+	/** The input limit the server reported, the strictest in a pool; undefined when none did. */
+	readonly reportedMaxInputTokens: number | undefined;
+
+	/**
+	 * The strictest input budget, a floor-derived guess included: what registration advertises before the walk. In a
+	 * pool an unreported budget derives again as the contributor's window minus the merged output.
+	 */
 	readonly maxInputTokens: number;
-	readonly reported: ReportedLimits;
+
+	/**
+	 * The strictest input limit the server grounds (reported, or a reported window minus a reported output): the server
+	 * level's figure. Undefined when no contributor grounded one, so the walk derives the budget again.
+	 */
+	readonly groundedMaxInputTokens: number | undefined;
+
+	/** The window the record declared (context_length, else max_input_tokens); it bounds a fill, never a report. */
+	readonly declaredWindow: number | undefined;
 }
 
 /**
  * A merged deployment set's provider is the deployments' flag and cost merge; its limits are the collapse of every
- * deployment's own, which that merged record cannot express, so they ride beside it.
+ * deployment's own, which that merged record cannot express, so they ride beside it. A bare entry has no provider at
+ * all, so its own limits ride the shape the same way.
  */
 export type ModelShape =
 	| { readonly kind: "deployment"; readonly provider: LiteLLMProvider; readonly limits: TokenConstraints }
-	| { readonly kind: "bare" }
+	| { readonly kind: "bare"; readonly limits: TokenConstraints }
 	| { readonly kind: "group"; readonly providers: readonly [LiteLLMProvider, ...LiteLLMProvider[]] };
 
 export interface LiteLLMModelItem {
@@ -126,6 +169,11 @@ export interface LiteLLMModelItem {
 	 * reasoning_effort_levels then decide).
 	 */
 	reasoningEfforts?: readonly string[] | null | undefined;
+	/**
+	 * The endpoint the entry's own model_info selects, carried on the item so the providers-array shapes, the bare one
+	 * included, keep it; the deployment shape's provider carries its own instead. Null is "unknown".
+	 */
+	endpoint?: Endpoint | null | undefined;
 }
 
 /**
@@ -138,18 +186,6 @@ export function supportsTools(provider: LiteLLMProvider): boolean {
 
 /** The envelope both listing endpoints answer with; element contents are narrowed per entry below. */
 export const dataEnvelopeSchema = z.looseObject({ data: z.array(z.unknown()) });
-
-/**
- * Element contents stay unvalidated here; provider entries are narrowed individually so one malformed entry drops
- * alone.
- */
-export const rawModelItemSchema = z.looseObject({
-	id: z.string(),
-	providers: z.array(z.unknown()).optional(),
-	architecture: z.unknown().optional(),
-});
-
-export type RawModelItem = z.infer<typeof rawModelItemSchema>;
 
 export const providerEntrySchema = z.looseObject({
 	provider: z.string(),
@@ -176,6 +212,14 @@ const lenientLimit = lenient(z.union([z.number(), z.string()]).nullable());
  * are read dynamically from the loose pass-through, so they carry no declarations here.
  */
 const lenientCost = lenient(z.number().nullable());
+/** The members of a wire string list, with per-element leniency: a non-string member drops alone instead of degrading the list to unknown. */
+const stringMembers = z
+	.array(z.unknown())
+	.transform((items) => items.filter((item): item is string => typeof item === "string"));
+/** A string list, or null meaning unknown. */
+const lenientStringList = lenient(stringMembers.nullable());
+/** LiteLLM's eligibility reader wraps a bare string into a one-element list (endpoint_eligibility.py), so one path reads as a list of one. */
+const lenientPathList = lenient(z.union([z.string().transform((path) => [path]), stringMembers]).nullable());
 
 const modelInfoFieldsSchema = z.looseObject({
 	id: lenient(z.string()),
@@ -200,15 +244,29 @@ const modelInfoFieldsSchema = z.looseObject({
 	supports_pdf_input: lenientFlag,
 	supports_audio_input: lenientFlag,
 	supports_audio_output: lenientFlag,
-	// Per-element leniency: a non-string member drops alone instead of degrading the whole list to unknown.
-	supported_openai_params: lenient(
-		z
-			.array(z.unknown())
-			.transform((params) => params.filter((param): param is string => typeof param === "string"))
-			.nullable()
-	),
+	supported_openai_params: lenientStringList,
+	/** The endpoints a deployment advertises, e.g. ["/v1/responses"], a bridged route included; the endpoint capability reads it. */
+	supported_endpoints: lenientPathList,
 	...recordFromKeys(WIRE_COST_FIELDS, () => lenientCost),
 });
+
+/**
+ * A /v1/models entry, on either listing. LiteLLM's own (ModelInfoResponse) carries mode and the two token limits at the
+ * top level and nests no model_info; a proxy that nests one speaks through it first. The id and the providers array are
+ * strict, so a malformed one drops the entry; the server-fact fields are lenient, so a malformed value degrades alone,
+ * and provider entries are narrowed individually so one malformed entry drops alone.
+ */
+export const rawModelItemSchema = z.looseObject({
+	id: z.string(),
+	providers: z.array(z.unknown()).optional(),
+	architecture: z.unknown().optional(),
+	model_info: lenient(modelInfoFieldsSchema),
+	mode: lenient(z.string()),
+	max_input_tokens: lenientLimit,
+	max_output_tokens: lenientLimit,
+});
+
+export type RawModelItem = z.infer<typeof rawModelItemSchema>;
 
 /** The transform resolves it once as `modelId` so mapping is total. */
 export const rawModelInfoItemSchema = z
@@ -240,12 +298,7 @@ export type LiteLLMModelInfoItem = z.infer<typeof rawModelInfoItemSchema>;
  */
 export const modelGroupInfoItemSchema = z.looseObject({
 	model_group: z.string(),
-	supported_reasoning_efforts: lenient(
-		z
-			.array(z.unknown())
-			.transform((levels) => levels.filter((level): level is string => typeof level === "string"))
-			.nullable()
-	),
+	supported_reasoning_efforts: lenientStringList,
 });
 
 /**

@@ -28,7 +28,8 @@ import { fallbackWord, flagDirectivesFor, forceWord, inheritableWord } from "./r
 import {
 	CatalogPicker,
 	capabilityControlKind,
-	capabilityValueKind,
+	capabilitySeedText,
+	EndpointSelect,
 	InheritableFlag,
 	numberInputProps,
 	SuggestInput,
@@ -348,6 +349,13 @@ export function FieldChipPopover({
 					/>
 					{l10n.t("supported")}
 				</label>
+			) : valueKind === "endpoint" ? (
+				<EndpointSelect
+					value={row.valueText}
+					disabled={disabled}
+					ariaLabel={l10n.t('Value for "{0}"', key)}
+					onValue={patchValue}
+				/>
 			) : valueKind === "catalog-id" ? (
 				<CatalogPicker value={row.valueText} disabled={disabled} invalid={valueInvalid} onValue={patchValue} />
 			) : (
@@ -488,12 +496,12 @@ export function AddFieldPopover({
 	const numberProps = valueKind === "number" || valueKind === "cost" ? numberInputProps(valueKind) : undefined;
 	const setKeyAndSeed = (nextKey: string) => {
 		setKey(nextKey);
-		if (
-			kind === "caps" &&
-			capabilityValueKind(resolvedFieldName(kind, nextKey)) === "boolean" &&
-			trimHttpWhitespace(valueText).length === 0
-		) {
-			setValueText("true");
+		const seed =
+			kind === "caps" && trimHttpWhitespace(valueText).length === 0
+				? capabilitySeedText(resolvedFieldName(kind, nextKey))
+				: undefined;
+		if (seed !== undefined) {
+			setValueText(seed);
 		}
 	};
 	// What the group's directive rows would already mark on the candidate once its row lands (simulated with a probe
@@ -548,6 +556,13 @@ export function AddFieldPopover({
 					/>
 					{l10n.t("supported")}
 				</label>
+			) : valueKind === "endpoint" ? (
+				<EndpointSelect
+					value={valueText}
+					disabled={disabled}
+					ariaLabel={l10n.t("New field value")}
+					onValue={setValueText}
+				/>
 			) : valueKind === "catalog-id" ? (
 				<CatalogPicker value={valueText} disabled={disabled} invalid={false} onValue={setValueText} />
 			) : (

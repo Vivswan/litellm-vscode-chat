@@ -7,6 +7,7 @@
  */
 
 import { trimHttpWhitespace } from "../util/headers";
+import { type Endpoint, isEndpoint } from "./endpoints";
 import type { ModelRecordMap } from "./modelMatcher";
 import { DEFAULT_MAX_TOKENS_CAP } from "./parameterResolution";
 import type { ParsedRecord, RecordChainResolution, RecordDiagnostic, RecordLayer } from "./recordResolution";
@@ -46,15 +47,18 @@ export type BooleanCapabilityField = Exclude<CapabilityFieldName, NumberCapabili
 
 /**
  * The value kinds the consumed vocabulary validates: "number" is a positive integer, "cost" a finite non-negative
- * number (zero is how "free" is written), "string-array" an array of non-empty strings (empty is valid).
+ * number (zero is how "free" is written), "string-array" an array of non-empty strings (empty is valid), "endpoint" one
+ * of the ENDPOINTS words.
  */
-export type CapabilityValueKind = "number" | "boolean" | "cost" | "string-array";
+export type CapabilityValueKind = "number" | "boolean" | "cost" | "string-array" | "endpoint";
 
 type ValueOfKind<Kind extends CapabilityValueKind> = Kind extends "number" | "cost"
 	? number
 	: Kind extends "boolean"
 		? boolean
-		: readonly string[];
+		: Kind extends "endpoint"
+			? Endpoint
+			: readonly string[];
 
 type CapabilityFieldValue<K extends CapabilityFieldName> = ValueOfKind<(typeof CAPABILITY_FIELDS)[K]>;
 
@@ -89,6 +93,7 @@ export const CONSUMED_CAPABILITY_FIELDS = {
 	replay_reasoning_content: "boolean",
 	supported_openai_params: "string-array",
 	reasoning_effort_levels: "string-array",
+	endpoint: "endpoint",
 } as const satisfies Record<string, CapabilityValueKind>;
 
 export type ConsumedCapabilityField = keyof typeof CONSUMED_CAPABILITY_FIELDS;
@@ -134,6 +139,8 @@ export function isValidConsumedCapabilityValue(kind: CapabilityValueKind, value:
 			return typeof value === "boolean";
 		case "string-array":
 			return Array.isArray(value) && value.every((item) => typeof item === "string" && item.length > 0);
+		case "endpoint":
+			return isEndpoint(value);
 	}
 }
 
@@ -536,9 +543,20 @@ export function guessedMaxTokensDefault(limit: number): number {
 	return Math.min(DEFAULT_MAX_TOKENS_CAP, limit);
 }
 
+/** The output guess under a window: half of it, so the derived input keeps the other half; the floor at most. */
+export function guessedOutputLimit(contextLength: number): number {
+	return Math.min(FLOOR_MAX_OUTPUT_TOKENS, Math.floor(contextLength / 2));
+}
+
+/** The input budget a window leaves beside an output limit: the one derivation the walk, a record, and a pool share. */
+export function derivedInputBudget(contextLength: number, maxOutputTokens: number): number {
+	return Math.max(1, contextLength - maxOutputTokens);
+}
+
 /**
  * max_input_tokens has no floor - the context-minus-output derivation is its backstop, and it is total because both
- * inputs are. Only the core fields have floors; every other field resolves open (absent when no level carries it).
+ * inputs are. Only the core fields have floors; every other field resolves open (absent when no level carries it). The
+ * output floor caps the fill: the walk serves the smaller of it and half the resolved window.
  */
 export const CAPABILITY_FLOOR: Readonly<Omit<CapabilityFieldValues, "max_input_tokens">> = {
 	context_length: FLOOR_CONTEXT_LENGTH,
@@ -637,6 +655,25 @@ export function isUserSetLevel(level: CapabilityLevel): boolean {
 	return LEVEL_IS_USER_SET[level];
 }
 
+/**
+ * A context_length distinct from the input cap is a route's own statement of a shared window (the OpenAI and Anthropic
+ * shape), the bound on input plus output, so the server's cap is served as the smaller of the cap and the window minus
+ * the resolved output, known only here, after overrides and fallbacks. LiteLLM's model_info shape publishes no whole
+ * window: discovery synthesizes context_length from the cap, so the pair is equal and the cap stands as reported,
+ * whichever way the provider counts. A cap the user wrote stands as written.
+ */
+function boundedByDeclaredWindow(
+	input: EffectiveCapabilityField<number>,
+	serverValues: Readonly<Record<string, CapabilityJsonValue | undefined>>,
+	windowBudget: number
+): EffectiveCapabilityField<number> {
+	const window = capabilityField(serverValues, "context_length");
+	if (input.level !== "server" || typeof window !== "number" || window === input.value) {
+		return input;
+	}
+	return { ...input, value: Math.min(input.value, windowBudget) };
+}
+
 export function resolveModelCapabilities(input: ResolveModelCapabilitiesInput): EffectiveCapabilities {
 	const overrides = resolveCapabilityOverrides(input);
 	const serverValues: Readonly<Record<string, CapabilityJsonValue | undefined>> =
@@ -670,11 +707,18 @@ export function resolveModelCapabilities(input: ResolveModelCapabilitiesInput): 
 		}) as EffectiveCapabilityField<CapabilityFieldValue<K>>;
 
 	const contextLength = coreField("context_length", { level: "floor", value: CAPABILITY_FLOOR.context_length });
-	const maxOutputTokens = coreField("max_output_tokens", { level: "floor", value: CAPABILITY_FLOOR.max_output_tokens });
-	const maxInputTokens = coreField("max_input_tokens", {
-		level: "derived",
-		value: Math.max(1, contextLength.value - maxOutputTokens.value),
+	// The floor fill is a guess: at most half the resolved window, so the derived input keeps the other half, and never
+	// more than the floor. A max_tokens above the window is wasted at best and refused by some servers.
+	const maxOutputTokens = coreField("max_output_tokens", {
+		level: "floor",
+		value: guessedOutputLimit(contextLength.value),
 	});
+	const windowBudget = derivedInputBudget(contextLength.value, maxOutputTokens.value);
+	const maxInputTokens = boundedByDeclaredWindow(
+		coreField("max_input_tokens", { level: "derived", value: windowBudget }),
+		serverValues,
+		windowBudget
+	);
 	const booleanField = (name: BooleanCapabilityField): EffectiveCapabilityField<boolean> =>
 		coreField(name, { level: "floor", value: CAPABILITY_FLOOR[name] });
 

@@ -21,6 +21,7 @@ import { capabilityList } from "../../dashboard/modelFilters";
 import { formatJsonValue } from "../../dashboard/presenters";
 import type { DashboardModel } from "../../dashboard/viewModels";
 import {
+	bareCapabilityText,
 	COST_CAPABILITY_FIELDS,
 	capabilityDisplayLabel,
 	costUnitLabel,
@@ -37,7 +38,7 @@ import type {
 	EffectiveCapabilityField,
 	ShadowedCapabilityValue,
 } from "../../shared/config/capabilityResolution";
-import { capabilityField, isUserSetLevel } from "../../shared/config/capabilityResolution";
+import { CONSUMED_CAPABILITY_FIELDS, capabilityField, isUserSetLevel } from "../../shared/config/capabilityResolution";
 import type {
 	EffectiveParameterRow,
 	ParameterDiagnostic,
@@ -170,23 +171,14 @@ function maxTokensParts(maxTokens: ProjectedMaxTokens): {
 	}
 }
 
-const FIELD_ORDER: readonly string[] = [
-	"context_length",
-	"max_input_tokens",
-	"max_output_tokens",
-	"supports_function_calling",
-	"supports_vision",
-	"supports_reasoning",
-	"supports_audio_input",
-];
-
-const CONSUMED_BOOLEAN_ORDER: readonly string[] = [
-	"supports_prompt_caching",
-	"supports_pdf_input",
-	"supports_response_schema",
-];
-
-const CONSUMED_LIST_ORDER: readonly string[] = ["reasoning_effort_levels"];
+/**
+ * The resolution table's rows in vocabulary order: the core seven, then every consumed field the table owns. The cost
+ * fields render under Pricing and supported_openai_params in its own block; a name the vocabulary does not carry lands
+ * under Other fields.
+ */
+const TABLE_FIELD_ORDER: readonly string[] = Object.keys(CONSUMED_CAPABILITY_FIELDS).filter(
+	(name) => !isCostCapabilityField(name) && name !== "supported_openai_params"
+);
 
 /**
  * PAIRED WITH the .res-col-value share in dashboard.css: move one and this moves too, or values clip with no
@@ -275,7 +267,7 @@ function formatValue(name: string, value: CapabilityJsonValue, currencySymbol: s
 		// A user-written empty list (no levels) falls through to its JSON form rather than a blank cell.
 		return value.join(", ");
 	}
-	return JSON.stringify(value) ?? "";
+	return bareCapabilityText(name, value) ?? formatJsonValue(value);
 }
 
 /** <del> alone carries the semantics unevenly across screen readers, so the row opens with a clipped word. */
@@ -771,9 +763,7 @@ export function ModelInspector({
 	// Object.keys reads own properties only, and per-name reads go through capabilityField: a field named "toString"
 	// must read from the bag, never Object.prototype.
 	const present = new Set(caps === undefined ? [] : Object.keys(caps.fields));
-	const capabilityNames = [...FIELD_ORDER, ...CONSUMED_BOOLEAN_ORDER, ...CONSUMED_LIST_ORDER].filter((name) =>
-		present.has(name)
-	);
+	const capabilityNames = TABLE_FIELD_ORDER.filter((name) => present.has(name));
 	const pricingNames = COST_CAPABILITY_FIELDS.filter((name) => present.has(name));
 	const sectioned = new Set([...capabilityNames, ...pricingNames, "supported_openai_params"]);
 	const extraNames = [...present].filter((name) => !sectioned.has(name)).sort();

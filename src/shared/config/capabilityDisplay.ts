@@ -6,7 +6,7 @@
 import * as l10n from "@vscode/l10n";
 import { trimHttpWhitespace } from "../util/headers";
 import type { ConsumedCapabilityField, CostCapabilityField } from "./capabilityResolution";
-import { consumedFieldsOfKind } from "./capabilityResolution";
+import { consumedFieldKind, consumedFieldsOfKind } from "./capabilityResolution";
 
 const COST_FIELD_DISPLAY_RANK = {
 	input_cost_per_token: 0,
@@ -42,6 +42,14 @@ export function isTokenCapabilityField(name: string): boolean {
 }
 
 /**
+ * The endpoint word renders bare on every surface (the inspector, the Resolved models view): JSON quotes would read
+ * as a user-typed string. Undefined for every other value, which keeps its surface's JSON form.
+ */
+export function bareCapabilityText(name: string, value: unknown): string | undefined {
+	return consumedFieldKind(name) === "endpoint" && typeof value === "string" ? value : undefined;
+}
+
+/**
  * Every consumed field's display label as a thunk, so the text resolves at call time (no module-level localized
  * constants).
  */
@@ -59,6 +67,7 @@ const CAPABILITY_DISPLAY_LABELS: Readonly<Record<ConsumedCapabilityField, () => 
 	replay_reasoning_content: () => l10n.t("Reasoning replay"),
 	supported_openai_params: () => l10n.t("Supported parameters"),
 	reasoning_effort_levels: () => l10n.t("Reasoning effort levels"),
+	endpoint: () => l10n.t("Endpoint"),
 	input_cost_per_token: () => l10n.t({ message: "Input", comment: ["Pricing row label: cost of input tokens"] }),
 	output_cost_per_token: () => l10n.t({ message: "Output", comment: ["Pricing row label: cost of output tokens"] }),
 	cache_read_input_token_cost: () =>
