@@ -853,3 +853,15 @@ export function assemble(events: FuzzEvent[]): AssembledStream {
 	}
 	return { chunks, expectedText, expectedToolCalls, expectedThinking, spacerInserted: hintInserted };
 }
+
+/**
+ * The oracle's text under the Responses decoder's spacer rule. Both decoders space once between assistant text and the
+ * first tool call: the chat decoder as a call's frames arrive, the Responses decoder also as a call dispatches
+ * (processor.test.ts pins the flush behind the text). The servers these suites face, the fake's renderer and LiteLLM's
+ * bridge, close a call after the text (its done event at the stream's end, or the terminal payload), so a stream whose
+ * text follows every call's opening ends on the spacer.
+ */
+export function responsesExpectedText(assembled: AssembledStream): string {
+	const trailing = assembled.expectedToolCalls.length > 0 && assembled.expectedText !== "" && !assembled.spacerInserted;
+	return trailing ? `${assembled.expectedText} ` : assembled.expectedText;
+}
