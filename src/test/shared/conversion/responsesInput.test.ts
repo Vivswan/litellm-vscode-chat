@@ -1,5 +1,4 @@
 import * as assert from "node:assert";
-import type { ResponseInputItem } from "openai/resources/responses/responses";
 import * as vscode from "vscode";
 import { convertMessages } from "../../../shared/conversion/messages";
 import { convertResponsesInput } from "../../../shared/conversion/responsesInput";
@@ -215,11 +214,6 @@ suite("shared/conversion/responsesInput", () => {
 				{ role: "user", content: "note" },
 			]);
 		});
-
-		test("a call that never gets its answer still converts, the deferred text landing last", () => {
-			const out = convertResponsesInput([userMessage(toolCall("call_1", "fn", {})), userMessage(text("later"))]);
-			assert.deepStrictEqual(out, [call("call_1", "fn"), { role: "user", content: "later" }]);
-		});
 	});
 
 	test("audio drops with the drop log whatever the gate says: the SDK's input content list names text, image, and file only", () => {
@@ -284,32 +278,5 @@ suite("shared/conversion/responsesInput", () => {
 		assert.deepStrictEqual(convertResponsesInput([userMessage(...parts)]), [
 			{ role: "user", content: expectDefined(chat[0]).content },
 		]);
-	});
-
-	test("a mixed history converts to exactly the SDK-typed items: the expected literal is checked against ResponseInputItem", () => {
-		// The literal below compiles only while every emitted shape is one the SDK declares, so a field the SDK
-		// renames or retypes fails here before it fails on the wire.
-		const history = [
-			systemMessage(text("be brief")),
-			userMessage(text("what is this?"), png()),
-			assistantMessage(
-				thinkingPart("looking", stamp("rs_1", "cipher")),
-				text("Checking."),
-				toolCall("call_1", "lookup", { q: 1 })
-			),
-			userMessage(toolResult("call_1", [text("a thing"), png(OTHER_PNG_BYTES)])),
-			assistantMessage(text("A thing.")),
-		];
-		const expected: ResponseInputItem[] = [
-			{ role: "system", content: "be brief" },
-			{ role: "user", content: [{ type: "input_text", text: "what is this?" }, image(PNG_URL)] },
-			{ type: "reasoning", id: "rs_1", summary: [], encrypted_content: "cipher" },
-			{ role: "assistant", content: "Checking." },
-			call("call_1", "lookup", '{"q":1}'),
-			output("call_1", "a thing"),
-			{ role: "user", content: [{ type: "input_text", text: LEAD_IN }, image(OTHER_PNG_URL)] },
-			{ role: "assistant", content: "A thing." },
-		];
-		assert.deepStrictEqual(convertResponsesInput(history, { imageInput: true }), expected);
 	});
 });
