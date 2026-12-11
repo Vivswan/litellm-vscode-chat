@@ -257,16 +257,21 @@ describe("the endpoint a deployment's model info selects", () => {
 		}
 	});
 
-	test("LiteLLM reads a supported_endpoints entry under its /v1, /v1beta, or /openai prefix, case aside and a trailing slash aside (docs/proxy/model_management#reject-chat-calls-on-non-chat-models): the derivation matches those spellings, so a list naming both endpoints under mixed prefixes reads chat", () => {
-		const cases: readonly [paths: readonly string[], endpoint: Endpoint][] = [
-			[["/v1/responses", "/openai/chat/completions"], "chat"],
-			[["/OPENAI/v1/responses/"], "responses"],
-			[["/v1beta/chat/completions"], "chat"],
-		];
-		expect(cases.map(([paths]) => serverValues(deployment({ supported_endpoints: [...paths] })).endpoint)).toEqual(
-			cases.map(([, endpoint]) => endpoint)
-		);
-	});
+	test(
+		"LiteLLM reads a supported_endpoints entry under its /v1, /v1beta, or /openai prefix, case aside and a " +
+			"trailing slash aside (docs/proxy/model_management#reject-chat-calls-on-non-chat-models): the derivation " +
+			"matches those spellings, so a list naming both endpoints under mixed prefixes reads chat",
+		() => {
+			const cases: readonly [paths: readonly string[], endpoint: Endpoint][] = [
+				[["/v1/responses", "/openai/chat/completions"], "chat"],
+				[["/OPENAI/v1/responses/"], "responses"],
+				[["/v1beta/chat/completions"], "chat"],
+			];
+			expect(cases.map(([paths]) => serverValues(deployment({ supported_endpoints: [...paths] })).endpoint)).toEqual(
+				cases.map(([, endpoint]) => endpoint)
+			);
+		}
+	);
 
 	test("a model_name load-balanced over a responses and a chat deployment merges to chat; all-responses deployments merge to responses; a responses deployment beside an unknown one reports nothing", () => {
 		const mixed = mergeModelDeployments([deployment({ mode: "responses" }), deployment({ mode: "chat" })]);
