@@ -160,10 +160,7 @@ function endpointPathOf(entry: string): string | undefined {
 /**
  * Which endpoint a model_info entry says carries the model's chat requests; null is "unknown". LiteLLM's registry marks
  * a Responses-native model with mode "responses", and some such entries list a bridged chat route beside
- * /v1/responses, so the mode decides first.
- *   mode "responses"                       -> responses
- *   list naming /responses and no chat     -> responses
- *   mode "chat", or a chat path listed     -> chat, the route every model took before the capability existed
+ * /v1/responses, so the mode decides both ways and the list speaks only for a mode naming neither endpoint.
  */
 function endpointOf(
 	mode: string | undefined,
@@ -172,13 +169,16 @@ function endpointOf(
 	if (mode === "responses") {
 		return "responses";
 	}
+	if (mode === "chat") {
+		return "chat";
+	}
 	const paths = (supportedEndpoints ?? []).map(endpointPathOf);
 	const listsResponses = paths.includes(RESPONSES_ENDPOINT_PATH);
 	const listsChat = paths.includes(CHAT_ENDPOINT_PATH);
 	if (listsResponses && !listsChat) {
 		return "responses";
 	}
-	return mode === "chat" || listsChat ? "chat" : null;
+	return listsChat ? "chat" : null;
 }
 
 /** A listing entry speaks through a nested model_info first, else through LiteLLM's own top-level field (ModelInfoResponse). */

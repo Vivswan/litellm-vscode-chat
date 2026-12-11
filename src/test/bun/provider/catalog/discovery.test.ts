@@ -255,7 +255,7 @@ describe("the reasoning replay default a deployment's provider name sets", () =>
 });
 
 describe("the endpoint a deployment's model info selects", () => {
-	test("LiteLLM marks a Responses-only model with mode responses, or a supported_endpoints list naming only /v1/responses: either puts responses on the server level, a chat signal puts chat, and no signal reports nothing", () => {
+	test("mode responses or chat decides the server level; the supported_endpoints list speaks only when the mode is neither: a list naming only /v1/responses reads responses, a chat path reads chat, and no signal reports nothing", () => {
 		expect(serverValues(deployment({ mode: "responses" })).endpoint).toBe("responses");
 		expect(serverValues(deployment({ supported_endpoints: ["/v1/responses"] })).endpoint).toBe("responses");
 		expect(serverValues(deployment({ supported_endpoints: ["/responses"] })).endpoint).toBe("responses");
@@ -264,6 +264,10 @@ describe("the endpoint a deployment's model info selects", () => {
 			serverValues(deployment({ mode: "responses", supported_endpoints: ["/v1/chat/completions", "/v1/responses"] }))
 				.endpoint
 		).toBe("responses");
+		expect(serverValues(deployment({ mode: "chat", supported_endpoints: ["/v1/responses"] })).endpoint).toBe("chat");
+		expect(serverValues(deployment({ mode: "embedding", supported_endpoints: ["/v1/responses"] })).endpoint).toBe(
+			"responses"
+		);
 		// Without a mode, a list naming both endpoints keeps the default route: chat completions serve such a model today.
 		expect(serverValues(deployment({ supported_endpoints: ["/v1/chat/completions", "/v1/responses"] })).endpoint).toBe(
 			"chat"
