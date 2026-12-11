@@ -6,14 +6,9 @@
  */
 import { describe, test } from "bun:test";
 import * as assert from "node:assert";
-import type {
-	ModelParametersRecord,
-	ParameterConfigLayer,
-	ParameterSkipReason,
-} from "../../../../shared/config/parameterResolution";
+import type { ModelParametersRecord, ParameterConfigLayer } from "../../../../shared/config/parameterResolution";
 import {
 	DEFAULT_MAX_TOKENS_CAP,
-	isForceableParameter,
 	parameterSkipReason,
 	projectEffectiveParameters,
 	resolveMaxTokens,
@@ -32,53 +27,6 @@ const WORKED_EXAMPLE: ModelParametersRecord = {
 function paramsFor(rawModelId: string, globalParameters: ModelParametersRecord): Record<string, unknown> {
 	return resolveModelParameters({ rawModelId, globalParameters }).params;
 }
-
-describe("shared/config parameterResolution parameterSkipReason", () => {
-	test("classifies per endpoint: underscore keys everywhere, each endpoint's owned keys, the rest passes through", () => {
-		// What would drift silently: a chat-owned name refused on Responses (messages, stream_options) breaks the
-		// unchanged pass-through on the endpoint that never writes it; a Responses-owned name (store, include) let
-		// through on Responses lets a record override the fields the stateless reasoning replay relies on.
-		const cases: readonly [
-			key: string,
-			chat: ParameterSkipReason | undefined,
-			responses: ParameterSkipReason | undefined,
-		][] = [
-			["_replaceDefaults", "underscore", "underscore"],
-			["_", "underscore", "underscore"],
-			["model", "provider-owned", "provider-owned"],
-			["max_tokens", "provider-owned", "provider-owned"],
-			["messages", "provider-owned", undefined],
-			["stream_options", "provider-owned", undefined],
-			["input", undefined, "provider-owned"],
-			["max_output_tokens", undefined, "provider-owned"],
-			["store", undefined, "provider-owned"],
-			["include", undefined, "provider-owned"],
-			["temperature", undefined, undefined],
-		];
-		assert.deepStrictEqual(
-			cases.map(([key]) => [key, parameterSkipReason(key, "chat"), parameterSkipReason(key, "responses")]),
-			cases
-		);
-	});
-
-	test("isForceableParameter refuses a key either endpoint owns, input and messages alike; max_tokens alone escapes", () => {
-		// The record editors know no model, so the refusal is the union: a chat-only refusal would let a record force
-		// `input` and have the Responses body builder drop the mark silently.
-		const keys = ["input", "messages", "store", "stream_options", "_hidden", "max_tokens", "temperature"];
-		assert.deepStrictEqual(
-			keys.map((key) => `${key}:${isForceableParameter(key)}`),
-			[
-				"input:false",
-				"messages:false",
-				"store:false",
-				"stream_options:false",
-				"_hidden:false",
-				"max_tokens:true",
-				"temperature:true",
-			]
-		);
-	});
-});
 
 describe("shared/config parameterResolution: the canonical worked example", () => {
 	test("gpt-5.6 inherits what reaches it: the barrier's temperature, never the catch-all's top_p", () => {

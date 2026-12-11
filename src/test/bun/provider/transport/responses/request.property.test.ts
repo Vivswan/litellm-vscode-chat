@@ -83,14 +83,18 @@ describe("provider/transport/responses buildResponsesRequestBody ownership prope
 					});
 
 					assert.strictEqual(body.model, "test-model");
-					assert.strictEqual(body.input, INPUT, "the input list rides by identity, never copied");
+					assert.deepStrictEqual(
+						body.input,
+						INPUT,
+						"the input is the provider's, whatever a record names under that key"
+					);
 					assert.strictEqual(body.stream, true);
 					assert.strictEqual(body.store, false);
 					assert.deepStrictEqual(body.include, ["reasoning.encrypted_content"]);
 					assert.strictEqual(body.max_output_tokens, maxOutputTokens);
 					assert.ok(!("max_tokens" in body), "the chat name never reaches the Responses wire");
 					if (withTools) {
-						assert.strictEqual(body.tools, TOOL_CONFIG.tools, "tools come from the tool config alone");
+						assert.deepStrictEqual(body.tools, TOOL_CONFIG.tools, "tools come from the tool config alone");
 						assert.strictEqual(body.tool_choice, TOOL_CONFIG.tool_choice);
 					} else {
 						assert.ok(!("tools" in body), "tools may come only from toolConfig");

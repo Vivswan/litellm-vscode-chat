@@ -22,9 +22,7 @@ export interface ResponsesRequestBodyParams {
  * The picker's reasoning_effort in the Responses spelling, a summary asked for so the host can show the thinking. Only
  * the picker is respelled: user records and runtime options reach LiteLLM unchanged.
  */
-export function responsesParamsFromModelConfiguration(
-	params: ModelConfigurationRequestParams
-): Record<string, unknown> {
+function responsesParamsFromModelConfiguration(params: ModelConfigurationRequestParams): Record<string, unknown> {
 	if (params.reasoning_effort === undefined) {
 		return {};
 	}

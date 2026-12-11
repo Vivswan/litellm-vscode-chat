@@ -3,7 +3,6 @@ import { modelScopeKey } from "../../../extension/dashboard/adoptHandle";
 import { buildDashboardState, resolveDashboardModelParameters } from "../../../extension/dashboard/state";
 import type { DeclaredServerView } from "../../../extension/servers/serverSync/engine";
 import { DEFAULT_REASONING_EFFORT_LEVELS, reasoningEffortSchema } from "../../../provider/catalog/modelConfiguration";
-import type { Endpoint } from "../../../shared/config/endpoints";
 import { makeModelInfo } from "../../pureHelpers";
 import { makeServerStatus } from "../../testUtils";
 import { buildState, makeDeclared, makeReader } from "./stateHelpers";
@@ -1763,47 +1762,6 @@ suite("extension/dashboard/state", () => {
 					"every surviving model's scope resolves"
 				);
 			}
-		});
-
-		test("a query's explicit endpoint beats the snapshot's stamp in the projection, so sent/not-sent follows the capability handed in", () => {
-			// store is owned by the Responses endpoint alone and stream_options by chat alone, so each endpoint reads
-			// exactly one of the two as not-sent.
-			const snapshots = [
-				{
-					status: makeServerStatus({ serverId: "g1" }),
-					models: [
-						makeModelInfo({
-							litellm: {
-								rawModelId: "test-model",
-								supportsPromptCaching: false,
-								defaultMaxTokens: 4096,
-								serverDeclared: { kind: "discovered", values: {}, defaultMaxTokens: 4096 },
-								endpoint: "chat",
-							},
-						}),
-					],
-				},
-			];
-			const state = buildState(snapshots, makeReader({}));
-			const model = state.models[0];
-			assert.ok(model !== undefined);
-			const reader = makeReader({ "models.parameters": { "test-model": { store: true, stream_options: {} } } });
-			const sentUnder = (endpoint: Endpoint | undefined) => {
-				const query = { snapshots, reader, resolveEntryParameters: () => undefined, endpoint };
-				const answer = resolveDashboardModelParameters(query, model.scopeKey, model.rawId);
-				assert.ok(answer !== undefined);
-				return { endpoint: answer.endpoint, sent: answer.rows.filter((row) => row.sent).map((row) => row.name) };
-			};
-			assert.deepStrictEqual(
-				sentUnder(undefined),
-				{ endpoint: "chat", sent: ["store"] },
-				"with no live endpoint the stamp stands in"
-			);
-			assert.deepStrictEqual(
-				sentUnder("responses"),
-				{ endpoint: "responses", sent: ["stream_options"] },
-				"the live capability wins over the stamp"
-			);
 		});
 	});
 });

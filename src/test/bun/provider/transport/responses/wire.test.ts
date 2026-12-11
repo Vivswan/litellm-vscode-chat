@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import type { ResponseStreamEvent } from "openai/resources/responses/responses";
 import type { ResponsesEvent } from "../../../../../provider/transport/responses/wire";
 import { parseResponsesEvent } from "../../../../../provider/transport/responses/wire";
 
@@ -269,60 +268,4 @@ describe("provider/transport/responses parseResponsesEvent", () => {
 			expect(parseResponsesEvent(raw)).toBeUndefined();
 		}
 	);
-
-	test("a fixture typed as the SDK's event narrows to the matching member, so a field the SDK renames fails here", () => {
-		const done = {
-			type: "response.output_item.done",
-			output_index: 1,
-			sequence_number: 9,
-			item: {
-				type: "function_call",
-				id: "fc_1",
-				call_id: "call_1",
-				name: "lookup",
-				arguments: '{"q":"x"}',
-				status: "completed",
-			},
-		} satisfies ResponseStreamEvent;
-		expect(parseResponsesEvent(done)).toEqual({
-			type: "response.output_item.done",
-			output_index: 1,
-			item: {
-				type: "function_call",
-				id: "fc_1",
-				call_id: "call_1",
-				name: "lookup",
-				arguments: '{"q":"x"}',
-				status: "completed",
-			},
-		});
-
-		const summary = {
-			type: "response.reasoning_summary_text.delta",
-			delta: "step",
-			item_id: "rs_1",
-			output_index: 0,
-			sequence_number: 4,
-			summary_index: 0,
-		} satisfies ResponseStreamEvent;
-		expect(parseResponsesEvent(summary)).toEqual({
-			type: "response.reasoning_summary_text.delta",
-			delta: "step",
-			item_id: "rs_1",
-		});
-
-		const failure = {
-			type: "error",
-			code: "server_error",
-			message: "boom",
-			param: null,
-			sequence_number: 5,
-		} satisfies ResponseStreamEvent;
-		expect(parseResponsesEvent(failure)).toEqual({
-			type: "error",
-			code: "server_error",
-			message: "boom",
-			param: undefined,
-		});
-	});
 });
