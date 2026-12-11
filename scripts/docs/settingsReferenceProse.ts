@@ -67,9 +67,9 @@ export const SETTING_PROSE: Readonly<Record<SettingId, SettingProse>> = {
 		zhTw: '工具輸入 schema 中額外保留的 JSON-Schema 關鍵字, 例如 `["propertyNames"]`。送出前工具 schema 會按內建關鍵字允許清單清理; 此處列出的關鍵字也會保留, 其值原樣透傳。內建允許清單始終生效。伺服器或模型不接受的關鍵字可能導致請求失敗或工具呼叫變差',
 	},
 	"chat.promptCaching": {
-		en: "Reuse provider-side prompt caches across the turns of a session on models that advertise support; [details below](#prompt-caching)",
-		zhCn: "在宣布支持的模型上, 跨会话轮次复用提供方侧的提示缓存; [详情见下](#提示缓存)",
-		zhTw: "在宣告支援的模型上, 跨工作階段回合沿用提供者端的提示快取; [詳情見下](#提示快取)",
+		en: "Reuse provider-side prompt caches across the turns of a session on chat-completions models that advertise support; [details below](#prompt-caching)",
+		zhCn: "在宣布支持的聊天补全模型上, 跨会话轮次复用提供方侧的提示缓存; [详情见下](#提示缓存)",
+		zhTw: "在宣告支援的聊天補全模型上, 跨工作階段回合沿用提供者端的提示快取; [詳情見下](#提示快取)",
 	},
 	"chat.tokenEstimation": {
 		en:
