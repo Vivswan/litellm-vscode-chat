@@ -234,10 +234,28 @@ suite("shared/conversion/responsesInput", () => {
 			assert.deepStrictEqual(logged, [
 				{
 					message: "Skipping LanguageModelDataPart with no wire mapping",
-					data: { role: "user", mimeType: "audio/wav" },
+					data: { role: "user", mimeFamily: "audio" },
 				},
 			]);
 		}
+	});
+
+	test("an assistant image part the endpoint cannot carry logs its MIME family, never the server-chosen subtype", () => {
+		// The subtype is the server's own text, read back from the data URL it generated; the log feeds the issue report.
+		const logged: { message: string; data?: unknown }[] = [];
+		const generated = new vscode.LanguageModelDataPart(PNG_BYTES, "image/private-user-marker");
+		const out = convertResponsesInput([assistantMessage(text("Here it is."), generated)], {
+			imageInput: true,
+			log: (message, data) => logged.push({ message, data }),
+		});
+		assert.deepStrictEqual(out, [{ role: "assistant", content: "Here it is." }]);
+		assert.deepStrictEqual(logged, [
+			{
+				message: "Skipping LanguageModelDataPart with no wire mapping",
+				data: { role: "assistant", mimeFamily: "image" },
+			},
+		]);
+		assert.ok(!JSON.stringify(logged).includes("private-user-marker"), "no subtype reaches the log");
 	});
 
 	test("a PDF on a user turn becomes input_file with a data URL and no filename, whatever the gates say", () => {

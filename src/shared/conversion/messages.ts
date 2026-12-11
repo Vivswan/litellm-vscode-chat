@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { type DataPartWireForm, type DataPartWireGates, dataPartWireForm } from "./dataPartForm";
-import { isImageMimeType, isSafeMimeType, isTextMimeType } from "./mime";
+import { isImageMimeType, isTextMimeType, loggedMimeFamily } from "./mime";
 import { encryptedReasoningStampSchema, thinkingPartCtor } from "./thinkingPart";
 import { isToolResultPart, pairToolCallIds, wireIdKey } from "./toolCallIds";
 import { wireToolName } from "./tools";
@@ -83,8 +83,7 @@ function decodeDataPartText(part: vscode.LanguageModelDataPart): string | null {
 
 /**
  * What a data part with no block at its position contributes: its decoded text, or nothing after the drop log. The
- * mime is model-controlled on assistant turns and this log feeds the issue-report buffer, so it is allowlisted by
- * shape.
+ * mime is model-controlled on assistant turns and this log feeds the issue-report buffer, so it carries the family.
  */
 export function dataPartFallbackText(
 	part: vscode.LanguageModelDataPart,
@@ -95,10 +94,7 @@ export function dataPartFallbackText(
 	if (decoded !== null) {
 		return decoded;
 	}
-	logDrop("Skipping LanguageModelDataPart with no wire mapping", {
-		role,
-		mimeType: isSafeMimeType(part.mimeType) ? part.mimeType : "unparseable",
-	});
+	logDrop("Skipping LanguageModelDataPart with no wire mapping", { role, mimeFamily: loggedMimeFamily(part.mimeType) });
 	return undefined;
 }
 
@@ -158,10 +154,8 @@ export function collectToolResultContent(
 			} else {
 				// PDF and audio blocks exist only on user messages, so the drop is logged like the non-vision image case
 				// above (through the caller's once-per-conversion flag). The mime is tool-controlled and this log feeds the
-				// issue-report buffer, so it is allowlisted by shape.
-				logDrop("Tool returned media with no tool-result wire mapping", {
-					mimeType: isSafeMimeType(c.mimeType) ? c.mimeType : "unparseable",
-				});
+				// issue-report buffer, so it carries the family.
+				logDrop("Tool returned media with no tool-result wire mapping", { mimeFamily: loggedMimeFamily(c.mimeType) });
 			}
 		} else if (c instanceof vscode.LanguageModelPromptTsxPart) {
 			const extracted = extractPromptTsxText(c);

@@ -1,3 +1,8 @@
+/** The families a drop log names; any other type logs as "other", a value off the MIME shape as "unparseable". */
+const LOGGED_MIME_FAMILIES = ["image", "audio", "application", "text"] as const;
+
+export type LoggedMimeFamily = (typeof LOGGED_MIME_FAMILIES)[number] | "other" | "unparseable";
+
 export function isTextMimeType(mime: string): boolean {
 	const lower = mime.toLowerCase();
 	return lower.startsWith("text/") || lower === "application/json" || lower.endsWith("+json");
@@ -31,9 +36,22 @@ export function audioInputFormatForMime(mime: string): "wav" | "mp3" | undefined
 }
 
 /**
- * Model-supplied MIME values must pass this before they are logged or attached to a host part: logs feed the
- * issue-report buffer, and an arbitrary string here is response-derived text.
+ * Model-supplied MIME values must pass this before they are attached to a host part: an arbitrary string here is
+ * response-derived text. A log carries loggedMimeFamily instead, never the value itself.
  */
 export function isSafeMimeType(mime: string): boolean {
 	return mime.length <= 100 && /^[\w.+-]+\/[\w.+-]+$/.test(mime);
+}
+
+/**
+ * The classification a dropped part's MIME is logged as. The subtype is the model's or a tool's own text (a server
+ * puts it in the data URL of an image it generated), and the logs feed the issue report, so only the family travels.
+ */
+export function loggedMimeFamily(mime: string): LoggedMimeFamily {
+	if (!isSafeMimeType(mime)) {
+		return "unparseable";
+	}
+
+	const type = mime.slice(0, mime.indexOf("/")).toLowerCase();
+	return LOGGED_MIME_FAMILIES.find((family) => family === type) ?? "other";
 }

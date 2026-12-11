@@ -212,7 +212,7 @@ suite("shared/conversion/messages", () => {
 		);
 		const first = expectDefined(out[0]);
 		assert.strictEqual(first.content, "look:", "the text survives; no image block reaches a non-vision model");
-		assert.deepEqual(expectDefined(logged[0]).data, { role: "user", mimeType: "image/png" });
+		assert.deepEqual(expectDefined(logged[0]).data, { role: "user", mimeFamily: "image" });
 	});
 
 	test("an image-bearing history replays to a non-vision model without image blocks", () => {
@@ -310,7 +310,7 @@ suite("shared/conversion/messages", () => {
 		assert.equal(first.role, "assistant");
 		assert.equal(first.content, "Here is your image.");
 		assert.equal(logged.length, 1);
-		assert.deepEqual(expectDefined(logged[0]).data, { role: "assistant", mimeType: "image/png" });
+		assert.deepEqual(expectDefined(logged[0]).data, { role: "assistant", mimeFamily: "image" });
 	});
 
 	test("an assistant turn of generated image then text keeps its text in either order", () => {
@@ -340,7 +340,7 @@ suite("shared/conversion/messages", () => {
 		const out = convertMessages(messages, { log: (message, data) => logged.push({ message, data }) });
 		assert.equal(out.length, 1);
 		assert.equal(expectDefined(out[0]).content, "Transcribed words.");
-		assert.deepEqual(expectDefined(logged[0]).data, { role: "assistant", mimeType: "audio/wav" });
+		assert.deepEqual(expectDefined(logged[0]).data, { role: "assistant", mimeFamily: "audio" });
 	});
 
 	test("a PDF on an assistant turn is dropped like any other non-text block, keeping the text", () => {
@@ -402,28 +402,37 @@ suite("shared/conversion/messages", () => {
 			[
 				{
 					message: "Skipping LanguageModelDataPart with no wire mapping",
-					data: { role: "assistant", mimeType: "image/png" },
+					data: { role: "assistant", mimeFamily: "image" },
 				},
 			],
 			"eight dropped parts must produce one log, not evict the issue buffer"
 		);
 	});
 
-	test("a model-controlled mime never reaches the skip log unless it is a safe type/subtype", () => {
-		const logged: { message: string; data?: unknown }[] = [];
-		const evilMime = "text injection\nwith newlines and no slash";
-		const part = new vscode.LanguageModelDataPart(new Uint8Array([1]), evilMime);
-		const messages: vscode.LanguageModelChatMessage[] = [
-			{
-				role: vscode.LanguageModelChatMessageRole.Assistant,
-				content: [new vscode.LanguageModelTextPart("kept"), part],
-				name: undefined,
-			},
+	test("a model-controlled mime reaches the skip log as a classification: its family, other, or unparseable", () => {
+		// The subtype is the model's own text and the log feeds the issue report; the family is the one fact a reader
+		// of the report needs.
+		const cases = [
+			{ mime: "text injection\nwith newlines and no slash", family: "unparseable" },
+			{ mime: "video/mp4", family: "other" },
+			{ mime: "image/private-user-marker", family: "image" },
 		];
-		const out = convertMessages(messages, { log: (message, data) => logged.push({ message, data }) });
-		assert.equal(expectDefined(out[0]).content, "kept");
-		assert.deepEqual(expectDefined(logged[0]).data, { role: "assistant", mimeType: "unparseable" });
-		assert.ok(!JSON.stringify(logged).includes("injection"), "the raw mime must not appear anywhere in the log");
+		for (const { mime, family } of cases) {
+			const logged: { message: string; data?: unknown }[] = [];
+			const part = new vscode.LanguageModelDataPart(new Uint8Array([1]), mime);
+			const messages: vscode.LanguageModelChatMessage[] = [
+				{
+					role: vscode.LanguageModelChatMessageRole.Assistant,
+					content: [new vscode.LanguageModelTextPart("kept"), part],
+					name: undefined,
+				},
+			];
+			const out = convertMessages(messages, { log: (message, data) => logged.push({ message, data }) });
+			assert.equal(expectDefined(out[0]).content, "kept", mime);
+			assert.deepEqual(expectDefined(logged[0]).data, { role: "assistant", mimeFamily: family }, mime);
+			const raw = JSON.stringify(logged);
+			assert.ok(!raw.includes("injection") && !raw.includes("mp4") && !raw.includes("private-user-marker"), mime);
+		}
 	});
 
 	test("system content stays a plain string; cache markers belong to the prompt-cache pass", () => {
@@ -612,7 +621,7 @@ suite("shared/conversion/messages", () => {
 			assert.strictEqual(expectDefined(out[1]).content, "report", "the text survives, the media drops");
 			assert.deepEqual(
 				logged.map((l) => [l.message, l.data]),
-				[["Tool returned media with no tool-result wire mapping", { mimeType: "application/pdf" }]],
+				[["Tool returned media with no tool-result wire mapping", { mimeFamily: "application" }]],
 				"the first drop logs its classification; the rest share the conversion's once flag"
 			);
 		});
@@ -774,7 +783,7 @@ suite("shared/conversion/messages", () => {
 			});
 			const first = expectDefined(out[0]);
 			assert.strictEqual(first.content, "transcribe this:", "the text survives, the clip drops");
-			assert.deepEqual(expectDefined(logged[0]).data, { role: "user", mimeType: "audio/wav" });
+			assert.deepEqual(expectDefined(logged[0]).data, { role: "user", mimeFamily: "audio" });
 		});
 
 		test("audio types outside the wire vocabulary drop even for audio-capable models", () => {
@@ -784,7 +793,7 @@ suite("shared/conversion/messages", () => {
 				log: (message, data) => logged.push({ message, data }),
 			});
 			assert.strictEqual(expectDefined(out[0]).content, "transcribe this:");
-			assert.deepEqual(expectDefined(logged[0]).data, { role: "user", mimeType: "audio/ogg" });
+			assert.deepEqual(expectDefined(logged[0]).data, { role: "user", mimeFamily: "audio" });
 		});
 	});
 
@@ -1006,7 +1015,7 @@ suite("shared/conversion/messages", () => {
 			// Content-block arrays on system messages are rejected by many OpenAI-compatible backends; the text must
 			// stay a plain string.
 			assert.deepStrictEqual(out, [{ role: "system", content: "you are helpful" }]);
-			assert.deepStrictEqual(expectDefined(logged[0]).data, { role: "system", mimeType: "image/png" });
+			assert.deepStrictEqual(expectDefined(logged[0]).data, { role: "system", mimeFamily: "image" });
 		});
 
 		test("a message with undefined content converts to nothing without crashing", () => {
