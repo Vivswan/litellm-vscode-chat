@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.2.0](https://github.com/Vivswan/litellm-vscode-chat/compare/v1.1.0...v1.2.0) (2026-12-11)
+
+
+### Features
+
+* **dashboard:** boolean setting labels name the thing, and a checkbox sits beside its description ([#731](https://github.com/Vivswan/litellm-vscode-chat/issues/731)) ([15d5d24](https://github.com/Vivswan/litellm-vscode-chat/commit/15d5d24fbdc156755246f7cc62d1395b7692a6ef))
+* **models:** endpoint capability selects chat or responses per model ([#719](https://github.com/Vivswan/litellm-vscode-chat/issues/719)) ([800f28d](https://github.com/Vivswan/litellm-vscode-chat/commit/800f28d69e298749eab7671a89626b6901bb4eff))
+* **transport:** the Responses API endpoint per model ([#715](https://github.com/Vivswan/litellm-vscode-chat/issues/715), thanks [@pgciq](https://github.com/pgciq)) ([#720](https://github.com/Vivswan/litellm-vscode-chat/issues/720)) ([92f3658](https://github.com/Vivswan/litellm-vscode-chat/commit/92f365897e9428b09a1264bf3c5ac23bd697500c))
+
+
+### Bug Fixes
+
+* **transport:** the chat decoder never dispatches an unfinished call with invented empty arguments after a cut ([#727](https://github.com/Vivswan/litellm-vscode-chat/issues/727)) ([e38399e](https://github.com/Vivswan/litellm-vscode-chat/commit/e38399e1f59ed700c181ab11d5c0fcf5e205d8de))
+* **transport:** the Sources trailer escapes citation titles as Markdown ([#721](https://github.com/Vivswan/litellm-vscode-chat/issues/721)) ([96910b4](https://github.com/Vivswan/litellm-vscode-chat/commit/96910b480efc1e4b4f6e030da7b4cb49fd4a33ab))
+
 ## [1.1.0](https://github.com/Vivswan/litellm-vscode-chat/compare/v1.0.2...v1.1.0) (2026-12-10)
 
 
