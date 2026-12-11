@@ -3,6 +3,7 @@ import type { ResponsesRequest } from "./fakeStack/responses";
 import { renderResponses } from "./fakeStack/responses";
 import type { FuzzEvent } from "./fuzzCorpus";
 import {
+	generateEvents,
 	interleave,
 	mulberry32,
 	PROPERTY_EVENT_KIND_WEIGHTS,
@@ -195,6 +196,13 @@ export function appliesOnResponses(event: FuzzEvent): boolean {
 	const content = deltas.map(contentTextOf).join("");
 	const calls = deltas.flatMap((delta) => (Array.isArray(delta.tool_calls) ? delta.tool_calls : []));
 	return !content.includes(CONTROL_TOKEN_PREFIX) && calls.every(hasNumericIndex);
+}
+
+/** The docker Responses targets' streams: the chat generator over the Responses kinds, every event applying there. */
+export function generateResponsesEvents(random: () => number, directMode: boolean): FuzzEvent[] {
+	return generateEvents(random, directMode, RESPONSES_EVENT_KIND_WEIGHTS, RESPONSES_TAIL_EVENT_KINDS).filter(
+		appliesOnResponses
+	);
 }
 
 /**

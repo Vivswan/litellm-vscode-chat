@@ -38,6 +38,7 @@ import {
 	mulberry32,
 	newGeneratorState,
 	resolveFuzzSeed,
+	responsesExpectedText,
 	UNICODE_WORDS,
 } from "../../../fuzzStream";
 import { expectDefined, FakeDataPart } from "../../../pureHelpers";
@@ -285,17 +286,6 @@ function isDesignedThrow(error: unknown): boolean {
 /** Whether the run read every event and flushed at EOF: it resolved, or only the flush itself threw. */
 function flushRan(run: RunResult): boolean {
 	return run.error === undefined || isFlushError(run.error);
-}
-
-/**
- * The chat oracle's text under the Responses spacer rule. Both decoders space once between assistant text and the
- * first tool call: the chat decoder as a call's frames arrive, the Responses decoder also as a call dispatches
- * (processor.test.ts pins the flush behind the text). On this wire every call dispatches at its done event or the
- * terminal payload, after all text, so a stream whose text follows every call's opening ends on the spacer.
- */
-function responsesExpectedText(assembled: AssembledStream): string {
-	const trailing = assembled.expectedToolCalls.length > 0 && assembled.expectedText !== "" && !assembled.spacerInserted;
-	return trailing ? `${assembled.expectedText} ` : assembled.expectedText;
 }
 
 /** The three "diverged" asserts of the chat suites, plus unique ids, each naming the failing event list. */
