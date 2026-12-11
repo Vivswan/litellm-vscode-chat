@@ -1,20 +1,11 @@
 import * as assert from "node:assert";
 import * as vscode from "vscode";
 import { StreamProcessor } from "../../../../provider/transport/chat/processor";
-import type { DataPartCtor } from "../../../../shared/conversion/dataPart";
 import { resetDataPartLogOnce } from "../../../../shared/conversion/dataPart";
-import { expectDefined } from "../../../pureHelpers";
+import { expectDefined, FakeDataPart } from "../../../pureHelpers";
 import { collector, idSource, sseStream, visibleTextOf } from "./streamingHelpers";
 
 suite("provider/streaming usage DataPart", () => {
-	class FakeDataPart {
-		constructor(
-			public data: Uint8Array,
-			public mimeType: string
-		) {}
-	}
-	const fakeDataCtor = FakeDataPart as unknown as DataPartCtor;
-
 	setup(() => resetDataPartLogOnce());
 	teardown(() => resetDataPartLogOnce());
 
@@ -26,7 +17,7 @@ suite("provider/streaming usage DataPart", () => {
 		progress: vscode.Progress<vscode.LanguageModelResponsePart>,
 		log: (message: string, data?: unknown) => void = () => {}
 	): StreamProcessor {
-		return new StreamProcessor(idSource(), log, progress, null, fakeDataCtor);
+		return new StreamProcessor(idSource(), log, progress, null, FakeDataPart);
 	}
 
 	function usagePartsOf(parts: vscode.LanguageModelResponsePart[]): Record<string, unknown>[] {
@@ -142,7 +133,7 @@ suite("provider/streaming usage DataPart", () => {
 			(message, data) => logged.push({ message, data }),
 			progress,
 			null,
-			fakeDataCtor
+			FakeDataPart
 		);
 
 		stream.processDelta({
@@ -292,7 +283,7 @@ suite("provider/streaming usage DataPart", () => {
 
 	test("the usage part is bookkeeping: a reasoning-only stream fails loudly and forfeits its usage", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, null, fakeDataCtor);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, null, FakeDataPart);
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"reasoning_content":"hidden"}}]}\n',
 			TRAILER,
@@ -311,7 +302,7 @@ suite("provider/streaming usage DataPart", () => {
 		// The three-way collision: terminal checks run before either trailer, so the failed request ships neither the
 		// Sources list nor the accounting part.
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, null, fakeDataCtor);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, null, FakeDataPart);
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"reasoning_content":"hidden"}}],"citations":["https://example.test/cited"]}\n',
 			TRAILER,
@@ -328,7 +319,7 @@ suite("provider/streaming usage DataPart", () => {
 
 	test("a failure surfacing only at EOF still forfeits the usage part", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, null, fakeDataCtor);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, null, FakeDataPart);
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"t","arguments":"{\\"a\\":"}}]}}]}\n',
 			TRAILER,

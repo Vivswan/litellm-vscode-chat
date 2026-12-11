@@ -387,12 +387,14 @@ export class PartEmitter {
 		return false;
 	}
 
-	private constructDataPart(bytes: Uint8Array, mime: string): vscode.LanguageModelResponsePart | undefined {
+	private constructDataPart(
+		construct: (ctor: DataPartCtor) => vscode.LanguageModelResponsePart
+	): vscode.LanguageModelResponsePart | undefined {
 		if (!this._dataPartCtor) {
 			return undefined;
 		}
 		try {
-			return new this._dataPartCtor(bytes, mime);
+			return construct(this._dataPartCtor);
 		} catch (e) {
 			this._log("Failed to construct data part", { error: String(e) });
 			return undefined;
@@ -401,7 +403,7 @@ export class PartEmitter {
 
 	/** Returns whether a part went out; a missing or throwing constructor drops the bytes, and so does a cancel. */
 	emitDataPart(bytes: Uint8Array, mime: string): boolean {
-		const part = this.constructDataPart(bytes, mime);
+		const part = this.constructDataPart((ctor) => new ctor(bytes, mime));
 		if (!part) {
 			return false;
 		}
@@ -440,7 +442,7 @@ export class PartEmitter {
 		if (this._state.usage !== undefined) {
 			const payload = usageDataPartPayload(this._state.usage);
 			if (payload !== undefined && this._dataPartCtor) {
-				const part = this.constructDataPart(new TextEncoder().encode(JSON.stringify(payload)), "usage");
+				const part = this.constructDataPart((ctor) => ctor.text(JSON.stringify(payload), "usage"));
 				if (part !== undefined) {
 					this.report(part);
 				}

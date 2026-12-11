@@ -5,13 +5,13 @@ import {
 	probeDataPartCtor,
 	resetDataPartLogOnce,
 } from "../../../shared/conversion/dataPart";
+import { FakeDataPart } from "../../pureHelpers";
 
 suite("shared/conversion/dataPart", () => {
 	setup(() => resetDataPartLogOnce());
 	teardown(() => resetDataPartLogOnce());
 
-	test("finds the constructor when the host exposes one", () => {
-		class FakeDataPart {}
+	test("finds the constructor when the host exposes one with the text factory", () => {
 		const probe = probeDataPartCtor({ LanguageModelDataPart: FakeDataPart });
 		assert.strictEqual(probe.ctor, FakeDataPart);
 		assert.strictEqual(probe.error, undefined);

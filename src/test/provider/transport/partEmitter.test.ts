@@ -1,8 +1,8 @@
 import * as assert from "node:assert";
 import * as vscode from "vscode";
 import { PartEmitter } from "../../../provider/transport/streaming/partEmitter";
-import type { DataPartCtor } from "../../../shared/conversion/dataPart";
 import type { ThinkingPartCtor } from "../../../shared/conversion/thinkingPart";
+import { FakeDataPart } from "../../pureHelpers";
 import { collector, idSource } from "./chat/streamingHelpers";
 
 suite("provider/transport/streaming part emitter", () => {
@@ -13,14 +13,7 @@ suite("provider/transport/streaming part emitter", () => {
 			public metadata?: unknown
 		) {}
 	}
-	class FakeDataPart {
-		constructor(
-			public data: Uint8Array,
-			public mimeType: string
-		) {}
-	}
 	const thinkingCtor = FakeThinkingPart as unknown as ThinkingPartCtor;
-	const dataCtor = FakeDataPart as unknown as DataPartCtor;
 
 	function kindOf(part: vscode.LanguageModelResponsePart): string {
 		if (part instanceof vscode.LanguageModelTextPart) {
@@ -44,7 +37,7 @@ suite("provider/transport/streaming part emitter", () => {
 			(message, data) => logs.push({ message, data }),
 			progress,
 			thinkingCtor,
-			dataCtor
+			FakeDataPart
 		);
 		emitter.bindCancellation(source.token);
 		emitter.emitText("before");
