@@ -7,7 +7,7 @@ import type { DataPartCtor } from "../../../../shared/conversion/dataPart";
 import { resetDataPartLogOnce } from "../../../../shared/conversion/dataPart";
 import type { ThinkingPartCtor } from "../../../../shared/conversion/thinkingPart";
 import { Logger } from "../../../../shared/logger";
-import { assertContains, assertEndsWith, assertShows, expectDefined } from "../../../pureHelpers";
+import { assertContains, assertEndsWith, assertShows, expectDefined, FakeDataPart } from "../../../pureHelpers";
 import { BUILTIN_SCENARIOS } from "../../../scenarios";
 import { collector, idSource, playChunks, sseStream, visibleTextOf } from "./streamingHelpers";
 
@@ -567,14 +567,6 @@ suite("provider/streaming pass-through of unhandled modern fields", () => {
 });
 
 suite("provider/streaming generated media", () => {
-	class FakeDataPart {
-		constructor(
-			public data: Uint8Array,
-			public mimeType: string
-		) {}
-	}
-	const fakeDataCtor = FakeDataPart as unknown as DataPartCtor;
-
 	setup(() => resetDataPartLogOnce());
 	teardown(() => resetDataPartLogOnce());
 
@@ -582,11 +574,11 @@ suite("provider/streaming generated media", () => {
 		progress: vscode.Progress<vscode.LanguageModelResponsePart>,
 		log: (message: string, data?: unknown) => void = () => {}
 	): StreamProcessor {
-		return new StreamProcessor(idSource(), log, progress, null, fakeDataCtor);
+		return new StreamProcessor(idSource(), log, progress, null, FakeDataPart);
 	}
 
 	function dataPartsOf(parts: vscode.LanguageModelResponsePart[]): FakeDataPart[] {
-		return parts.filter((p) => p instanceof FakeDataPart) as unknown as FakeDataPart[];
+		return parts.filter((p) => p instanceof FakeDataPart);
 	}
 
 	test("a delta.images data URL becomes one DataPart with decoded bytes and the header mime", () => {
@@ -839,7 +831,9 @@ suite("provider/streaming generated media", () => {
 		];
 		for (const [format, expectedMime] of cases) {
 			const { parts, progress } = collector();
-			const stream = new StreamProcessor(idSource(), () => {}, progress, null, fakeDataCtor, { audioFormat: format });
+			const stream = new StreamProcessor(idSource(), () => {}, progress, null, FakeDataPart, {
+				audioFormat: format,
+			});
 			stream.processDelta({ choices: [{ delta: { audio: { id: "a1", data: "AQID" } } }] });
 			stream.endOfStream();
 			const audio = dataPartsOf(parts);
@@ -952,7 +946,7 @@ suite("provider/streaming generated media", () => {
 			() => {},
 			progress,
 			FakeThinkingPart as unknown as ThinkingPartCtor,
-			fakeDataCtor
+			FakeDataPart
 		);
 
 		stream.processDelta({

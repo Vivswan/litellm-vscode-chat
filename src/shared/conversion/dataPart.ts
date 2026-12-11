@@ -1,10 +1,22 @@
 import * as vscode from "vscode";
 
-export type DataPartCtor = new (data: Uint8Array, mimeType: string) => vscode.LanguageModelResponsePart;
+/** The host's LanguageModelDataPart class: the constructor for bytes, the text factory for the usage trailer. */
+export interface DataPartCtor {
+	new (data: Uint8Array, mimeType: string): vscode.LanguageModelDataPart;
+	text(value: string, mime: string): vscode.LanguageModelDataPart;
+}
 
 export interface DataPartProbe {
 	ctor: DataPartCtor | undefined;
 	error?: string;
+}
+
+/**
+ * Every host at or above the engines.vscode floor ships the text factory with the class, so a class without it is an
+ * unknown host, refused whole rather than served through the constructor alone.
+ */
+function isDataPartCtor(value: unknown): value is DataPartCtor {
+	return typeof value === "function" && "text" in value && typeof value.text === "function";
 }
 
 /**
@@ -15,7 +27,7 @@ export interface DataPartProbe {
 export function probeDataPartCtor(host: object): DataPartProbe {
 	try {
 		const ctor: unknown = Reflect.get(host, "LanguageModelDataPart");
-		return { ctor: typeof ctor === "function" ? (ctor as DataPartCtor) : undefined };
+		return { ctor: isDataPartCtor(ctor) ? ctor : undefined };
 	} catch (e) {
 		return { ctor: undefined, error: String(e) };
 	}

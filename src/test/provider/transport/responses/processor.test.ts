@@ -2,10 +2,9 @@ import * as assert from "node:assert";
 import * as vscode from "vscode";
 import { ResponsesStreamProcessor } from "../../../../provider/transport/responses/processor";
 import { RequestError } from "../../../../provider/transport/transportErrors";
-import type { DataPartCtor } from "../../../../shared/conversion/dataPart";
 import type { ThinkingPartCtor } from "../../../../shared/conversion/thinkingPart";
 import { encryptedReasoningStampSchema } from "../../../../shared/conversion/thinkingPart";
-import { expectDefined } from "../../../pureHelpers";
+import { expectDefined, FakeDataPart } from "../../../pureHelpers";
 import { collector, eventSequenceOf, idSource, sseStream, toolCallsOf, visibleTextOf } from "../chat/streamingHelpers";
 
 suite("provider/transport/responses stream decoder", () => {
@@ -16,14 +15,7 @@ suite("provider/transport/responses stream decoder", () => {
 			public metadata?: unknown
 		) {}
 	}
-	class FakeDataPart {
-		constructor(
-			public data: Uint8Array,
-			public mimeType: string
-		) {}
-	}
 	const thinkingCtor = FakeThinkingPart as unknown as ThinkingPartCtor;
-	const dataCtor = FakeDataPart as unknown as DataPartCtor;
 
 	type Event = Record<string, unknown>;
 
@@ -56,7 +48,9 @@ suite("provider/transport/responses stream decoder", () => {
 				onPart?.(part);
 			},
 		};
-		const stream = new ResponsesStreamProcessor(idSource(), log, reporting, thinkingCtor, dataCtor, { hostToolName });
+		const stream = new ResponsesStreamProcessor(idSource(), log, reporting, thinkingCtor, FakeDataPart, {
+			hostToolName,
+		});
 		return { parts, logs, stream };
 	}
 

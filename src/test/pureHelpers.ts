@@ -9,6 +9,22 @@ import { deriveListingRowConstraints, deriveTokenConstraints } from "../provider
 import type { LiteLLMProvider, ModelShape } from "../provider/catalog/schemas";
 import { Logger } from "../shared/logger";
 
+/**
+ * Stands in for the host's LanguageModelDataPart where no VS Code runs: the constructor for bytes, the text factory
+ * for the usage trailer. It is passed uncast wherever a DataPartCtor is expected, so a drift from the host's shape
+ * fails typecheck.
+ */
+export class FakeDataPart {
+	constructor(
+		public data: Uint8Array,
+		public mimeType: string
+	) {}
+
+	static text(value: string, mime: string): FakeDataPart {
+		return new FakeDataPart(new TextEncoder().encode(value), mime);
+	}
+}
+
 export function deploymentShape(provider: LiteLLMProvider): ModelShape {
 	return { kind: "deployment", provider, limits: deriveTokenConstraints(provider) };
 }
