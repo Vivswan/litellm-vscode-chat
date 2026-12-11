@@ -287,13 +287,7 @@ export function convertMessages(
 			out.push({ role: "user", content: [{ type: "text", text: TOOL_IMAGES_LEAD_IN }, ...images] });
 		},
 	});
-	const push = (message: OpenAIChatMessage, toolImages?: OpenAIChatImageUrlContentBlock[]): void =>
-		ordering.push({
-			unit: message,
-			opens: message.role === "assistant" ? message.tool_calls?.map((call) => call.id) : undefined,
-			answers: message.role === "tool" ? message.tool_call_id : undefined,
-			toolImages,
-		});
+	const pushPlain = (message: OpenAIChatMessage): void => ordering.push({ kind: "plain", unit: message });
 	const logDroppedDataPart = logOnce(log);
 	// One pairing decides every wire id; validation rejects on the same analysis, so both halves of a pair always ship
 	// the same id.
@@ -361,42 +355,48 @@ export function convertMessages(
 		};
 
 		if (toolCalls.length > 0) {
-			push({
-				role: "assistant",
-				// A non-assistant turn's text stays on its own message below;
-				// copying it here would ship it twice and misattribute the speaker.
-				content: (role === "assistant" ? textParts.join("") : "") || undefined,
-				tool_calls: toolCalls,
-				...thinking,
+			ordering.push({
+				kind: "calls",
+				unit: {
+					role: "assistant",
+					// A non-assistant turn's text stays on its own message below;
+					// copying it here would ship it twice and misattribute the speaker.
+					content: (role === "assistant" ? textParts.join("") : "") || undefined,
+					tool_calls: toolCalls,
+					...thinking,
+				},
+				opens: toolCalls.map((call) => call.id),
 			});
 		}
 
 		// Tool messages carry flat text only: LiteLLM forwards tool-message content verbatim and OpenAI-family models
 		// reject image blocks there, so the images ride a user message after the turn instead.
 		for (const tr of toolResults) {
-			push(
-				{ role: "tool", tool_call_id: tr.callId, content: tr.content.text },
-				tr.content.imageUrls.map(imageUrlBlock)
-			);
+			ordering.push({
+				kind: "result",
+				unit: { role: "tool", tool_call_id: tr.callId, content: tr.content.text },
+				answers: tr.callId,
+				toolImages: tr.content.imageUrls.map(imageUrlBlock),
+			});
 		}
 
 		if (role === "user" && contentBlocks.length > 0) {
 			if (textParts.length > 0) {
 				contentBlocks.push({ type: "text", text: textParts.join("") });
 			}
-			push({ role, content: contentBlocks });
+			pushPlain({ role, content: contentBlocks });
 		} else if (role === "assistant") {
 			const text = toolCalls.length === 0 ? textParts.join("") : "";
 			if (text) {
-				push({ role, content: text, ...thinking });
+				pushPlain({ role, content: text, ...thinking });
 			} else if (toolCalls.length === 0 && thinkingBlocks.length > 0) {
 				// A signed thinking block must replay even when its assistant turn carried no text or tool calls.
-				push({ role, content: "", ...thinking });
+				pushPlain({ role, content: "", ...thinking });
 			}
 		} else {
 			const text = textParts.join("");
 			if (text) {
-				push({ role, content: text });
+				pushPlain({ role, content: text });
 			}
 		}
 	}

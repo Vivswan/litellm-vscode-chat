@@ -492,9 +492,10 @@ suite("provider/transport/responses stream decoder", () => {
 
 	// Two frames end a stream as an error: OpenAI's own error event, and the chat endpoint's `{"error": {...}}` envelope,
 	// which LiteLLM's proxy streams on this endpoint too when the upstream fails after the 200 went out. The envelope
-	// row plays the proxy's sequence (text, then the frame); the event row keeps a completed response before the error,
-	// so the retained usage proves the emitter closed once.
-	const errorFrames: { shape: string; events: Event[]; detail: string; usageLogs: number }[] = [
+	// row plays the proxy's sequence (text, then the frame). The event row keeps a completed response before the error,
+	// so the usage it retained is seen in the log; the envelope row retains none. Each row's name claims only what it
+	// observes: a close count is not observable here, since close() clears the usage it logs.
+	const errorFrames: { shape: string; events: Event[]; detail: string; usageLogs: number; proves: string }[] = [
 		{
 			shape: "OpenAI's error event",
 			events: [
@@ -504,16 +505,18 @@ suite("provider/transport/responses stream decoder", () => {
 			],
 			detail: "error (server_error): boom",
 			usageLogs: 1,
+			proves: "the usage retained before the error still reaches the log",
 		},
 		{
 			shape: "LiteLLM's in-band error envelope",
 			events: [text("partial"), { error: { code: "500", message: "upstream failed", type: "internal_server_error" } }],
 			detail: "internal_server_error (500): upstream failed",
 			usageLogs: 0,
+			proves: "the text already out stands with no trailer behind it",
 		},
 	];
 	for (const frame of errorFrames) {
-		test(`${frame.shape} after text throws the classified stream error, and the emitter closes once`, async () => {
+		test(`${frame.shape} after text throws the classified stream error, and ${frame.proves}`, async () => {
 			const h = harness();
 
 			await assert.rejects(
@@ -530,11 +533,7 @@ suite("provider/transport/responses stream decoder", () => {
 			);
 
 			assert.strictEqual(visibleTextOf(h.parts), "partial", "text emitted before the failure stands");
-			assert.strictEqual(
-				logsNamed(h, "Token usage").length,
-				frame.usageLogs,
-				"retained usage logs once, on the one close"
-			);
+			assert.strictEqual(logsNamed(h, "Token usage").length, frame.usageLogs, "the retained usage reaches the log");
 			assert.strictEqual(dataPartsOf(h.parts, "usage").length, 0, "a failed request has no trailers");
 		});
 	}

@@ -1,16 +1,13 @@
-/** One history unit the walk places: a chat message, or the Responses items a message's part becomes. */
-interface OrderedUnit<Unit, Image> {
-	readonly unit: Unit;
-
-	/** The wire ids of the tool calls the unit opens: an assistant turn's calls, which travel as one unit. */
-	readonly opens?: readonly string[] | undefined;
-
-	/** The wire id of the tool call the unit answers: a tool result. */
-	readonly answers?: string | undefined;
-
-	/** The images the unit's tool result carried; they trail the run of answers as one user message. */
-	readonly toolImages?: readonly Image[] | undefined;
-}
+/**
+ * One history unit the walk places, by what it does to the open calls. A plain unit (a message, a reasoning item)
+ * waits while calls are open. A call batch is an assistant turn's calls, which open together and travel as one unit.
+ * A result answers one call and carries the images its tool result held, which trail the run of results as one user
+ * message; no other unit carries images.
+ */
+type OrderedUnit<Unit, Image> =
+	| { readonly kind: "plain"; readonly unit: Unit }
+	| { readonly kind: "calls"; readonly unit: Unit; readonly opens: readonly string[] }
+	| { readonly kind: "result"; readonly unit: Unit; readonly answers: string; readonly toolImages: readonly Image[] };
 
 interface ToolResultOrderingSink<Unit, Image> {
 	/** Appends one unit to the wire list. */
@@ -44,33 +41,34 @@ export function toolResultOrdering<Unit, Image>(
 	const openCalls = new Map<string, number>();
 	let openTotal = 0;
 	const deferred: OrderedUnit<Unit, Image>[] = [];
-	// The flush waits for the first unit that answers nothing: one image message per run of answers, after its last
-	// answer, never interleaved.
+	// The flush waits for the first unit that is no result: one image message per run of results, after its last
+	// result, never interleaved.
 	let pendingToolImages: Image[] = [];
 
 	const answersOpenCall = (entry: OrderedUnit<Unit, Image>): boolean =>
-		entry.answers !== undefined && (openCalls.get(entry.answers) ?? 0) > 0;
+		entry.kind === "result" && (openCalls.get(entry.answers) ?? 0) > 0;
 	const mustDefer = (entry: OrderedUnit<Unit, Image>): boolean => openTotal > 0 && !answersOpenCall(entry);
 
 	const place = (entry: OrderedUnit<Unit, Image>): void => {
-		if (entry.answers === undefined && pendingToolImages.length > 0) {
+		if (entry.kind !== "result" && pendingToolImages.length > 0) {
 			sink.placeToolImages(pendingToolImages);
 			pendingToolImages = [];
 		}
-
-		for (const id of entry.opens ?? []) {
-			openCalls.set(id, (openCalls.get(id) ?? 0) + 1);
-			openTotal++;
-		}
-		const answered = entry.answers;
-		if (answered !== undefined && (openCalls.get(answered) ?? 0) > 0) {
-			openCalls.set(answered, (openCalls.get(answered) ?? 0) - 1);
-			openTotal--;
-		}
-
 		sink.place(entry.unit);
-		// Attached only now, so a deferred answer's images cannot flush ahead of the answer they came from.
-		if (entry.toolImages) {
+
+		if (entry.kind === "calls") {
+			for (const id of entry.opens) {
+				openCalls.set(id, (openCalls.get(id) ?? 0) + 1);
+				openTotal++;
+			}
+		}
+		if (entry.kind === "result") {
+			const open = openCalls.get(entry.answers) ?? 0;
+			if (open > 0) {
+				openCalls.set(entry.answers, open - 1);
+				openTotal--;
+			}
+			// Attached at place time, not push time, so a deferred result's images cannot flush ahead of it.
 			pendingToolImages.push(...entry.toolImages);
 		}
 	};

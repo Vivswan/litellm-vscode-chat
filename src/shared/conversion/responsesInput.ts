@@ -160,20 +160,21 @@ export function convertResponsesInput(
 		}
 
 		for (const item of reasoning) {
-			ordering.push({ unit: [item] });
+			ordering.push({ kind: "plain", unit: [item] });
 		}
 
 		const text = textParts.join("");
 		if (role === "assistant" && text) {
-			ordering.push({ unit: [{ role, content: text }] });
+			ordering.push({ kind: "plain", unit: [{ role, content: text }] });
 		}
 
 		if (calls.length > 0) {
-			ordering.push({ unit: calls, opens: calls.map((item) => item.call_id) });
+			ordering.push({ kind: "calls", unit: calls, opens: calls.map((item) => item.call_id) });
 		}
 
 		for (const result of results) {
 			ordering.push({
+				kind: "result",
 				unit: [{ type: "function_call_output", call_id: result.callId, output: result.content.text }],
 				answers: result.callId,
 				toolImages: result.content.imageUrls,
@@ -184,9 +185,9 @@ export function convertResponsesInput(
 			if (textParts.length > 0) {
 				contentBlocks.push({ type: "input_text", text });
 			}
-			ordering.push({ unit: [{ role, content: contentBlocks }] });
+			ordering.push({ kind: "plain", unit: [{ role, content: contentBlocks }] });
 		} else if (role !== "assistant" && text) {
-			ordering.push({ unit: [{ role, content: text }] });
+			ordering.push({ kind: "plain", unit: [{ role, content: text }] });
 		}
 	}
 
