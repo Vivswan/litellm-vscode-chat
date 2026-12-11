@@ -393,14 +393,14 @@ export class StreamProcessor {
 
 	/**
 	 * finishedNormally is false only when the request was cancelled: unparseable leftovers then downgrade to logged
-	 * drops and accumulated media is discarded. flushArgsText's empty-argument reading applies only to a complete,
-	 * uncut stream: a call cut off before any argument bytes (cancelled, or finish_reason "length") classifies instead
-	 * of running with arguments the model never sent.
+	 * drops and accumulated media is discarded. flushArgsText's empty-argument reading applies only when the decoder
+	 * recorded no cut and the request ran to its end: under any cut, or a cancel, a call left without argument bytes
+	 * classifies instead of running with arguments the model never sent.
 	 */
 	private finishStream(finishedNormally: boolean): void {
 		const { lastFinishReason } = this._req;
 		const cut = lastFinishReason === undefined ? undefined : FINISH_REASON_CUTS.get(lastFinishReason);
-		const emptyArgsAreNoArgs = finishedNormally && cut !== "output_limit";
+		const emptyArgsAreNoArgs = finishedNormally && cut === undefined;
 		const finalArgsText = (args: string) => (emptyArgsAreNoArgs ? flushArgsText(args) : args);
 		let invalidCount = 0;
 

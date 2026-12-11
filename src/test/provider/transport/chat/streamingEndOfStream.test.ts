@@ -301,22 +301,28 @@ suite("provider/streaming end-of-stream policy", () => {
 		assert.deepStrictEqual(toolCallsOf(parts)[0]?.input, { a: 1 });
 	});
 
-	test("a name-only call cut by the output limit classifies instead of emitting an empty call", async () => {
-		// The limit arrived before ANY argument bytes: emitting {} would run a tool the model never finished
-		// parameterizing.
-		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress);
-		const body = sseStream([
-			'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"t","arguments":""}}]}}]}\n',
-			'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n',
-			"data: [DONE]\n",
-		]);
+	test("a name-only call the server cut classifies instead of emitting an empty call: the output limit, a content filter", async () => {
+		// The cut arrived before ANY argument bytes: emitting {} would run a tool the model never finished
+		// parameterizing. The Responses decoder reads every cut this way, whatever its reason.
+		for (const [finishReason, message] of [
+			["length", /output limit in the middle of a tool call/],
+			["content_filter", /The server stopped this response in the middle of a tool call/],
+		] as const) {
+			const { parts, progress } = collector();
+			const stream = new StreamProcessor(idSource(), () => {}, progress);
+			const body = sseStream([
+				'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"t","arguments":""}}]}}]}\n',
+				`data: {"choices":[{"delta":{},"finish_reason":"${finishReason}"}]}\n`,
+				"data: [DONE]\n",
+			]);
 
-		await assert.rejects(
-			() => stream.processStreamingResponse(body, token()),
-			/output limit in the middle of a tool call/
-		);
-		assert.strictEqual(toolCallsOf(parts).length, 0, "nothing may emit for the cut-off call");
+			await assert.rejects(
+				() => stream.processStreamingResponse(body, token()),
+				message,
+				`${finishReason}: the cut must classify instead of running the call`
+			);
+			assert.strictEqual(toolCallsOf(parts).length, 0, `${finishReason}: nothing may emit for the cut-off call`);
+		}
 	});
 
 	test("an inline call cut by the output limit classifies instead of emitting", async () => {
