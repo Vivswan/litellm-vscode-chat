@@ -1,4 +1,8 @@
 import * as l10n from "@vscode/l10n";
+import type { Link, List, ListItem, Parents, Text } from "mdast";
+import { gfmStrikethroughToMarkdown } from "mdast-util-gfm-strikethrough";
+import type { Info, State } from "mdast-util-to-markdown";
+import { toMarkdown } from "mdast-util-to-markdown";
 import * as vscode from "vscode";
 import type { DataPartCtor } from "../../../shared/conversion/dataPart";
 import {
@@ -193,6 +197,45 @@ export function toolCallFlushError(dropped: ToolCallDropCounts): MirroredError {
 }
 
 /**
+ * The renderer, VS Code's marked, strips a label's backslash-escaped brackets before it tokenizes the label, so a
+ * bracket leaves as a character reference.
+ */
+function textWithBracketReferences(node: Text, _parent: Parents | undefined, state: State, info: Info): string {
+	return state.safe(node.value, { ...info, encode: ["[", "]"] });
+}
+
+/**
+ * The citation list as Markdown, one `- [title](url)` item per source. The serializer escapes the title's Markdown
+ * punctuation and spells the destination in the form CommonMark reads. Both values are masked before they become
+ * nodes: an escaped spelling would no longer match the registered one.
+ */
+function sourcesMarkdown(citations: ReadonlyMap<string, string>): string {
+	const items = Array.from(citations, ([url, title]): ListItem => {
+		// The renderer ends a bare destination at any whitespace and unescapes a label equal to its href twice.
+		const href = Logger.redact(url).replace(/[\s\\]/g, (c) => encodeURIComponent(c));
+		// A label spanning lines lets its next line open a GFM table row.
+		const label = Logger.redact(title).replace(/[\r\n]+/g, " ");
+		const link: Link = { type: "link", url: href, children: [{ type: "text", value: label }] };
+		return { type: "listItem", children: [{ type: "paragraph", children: [link] }] };
+	});
+	const list: List = { type: "list", spread: false, children: items };
+
+	// The serializer ends its document with a newline; the trailer is the response's last text and carries none.
+	return toMarkdown(list, {
+		bullet: "-",
+		listItemIndent: "one",
+		resourceLink: true,
+		extensions: [gfmStrikethroughToMarkdown()],
+		handlers: { text: textWithBracketReferences },
+		// Inside a label the renderer autolinks "<0@example.test>", and its optional math extension reads "$x$".
+		unsafe: [
+			{ character: "<", inConstruct: "label" },
+			{ character: "$", inConstruct: "label" },
+		],
+	}).trimEnd();
+}
+
+/**
  * The host-facing half of a response decoder: decoded content becomes VS Code response parts, in arrival order, and
  * the per-request facts the trailers and the end-of-request log lines need live here. A decoder owns the wire and the
  * cross-channel bookkeeping; this owns the parts.
@@ -361,16 +404,9 @@ export class PartEmitter {
 	/** Decoration, not response: the trailers report around the contentParts count, so they never satisfy a check. */
 	private emitTrailers(): void {
 		if (this._state.citations.size > 0) {
-			const escapeTitle = (title: string) => title.replace(/[\r\n]+/g, " ").replace(/[[\]\\]/g, "\\$&");
-			// encodeURIComponent leaves "(" and ")" alone, and those break markdown link targets; everything else needs
-			// UTF-8-safe encoding.
-			const escapeUrl = (url: string) =>
-				url.replace(/[\s()]/g, (c) => (c === "(" ? "%28" : c === ")" ? "%29" : encodeURIComponent(c)));
-			const lines = Array.from(this._state.citations.entries()).map(
-				// Masked before escaping: an escaped spelling of a value would no longer match the registered one.
-				([url, title]) => `- [${escapeTitle(Logger.redact(title))}](${escapeUrl(Logger.redact(url))})`
+			this._progress.report(
+				new vscode.LanguageModelTextPart(`\n\nSources:\n${sourcesMarkdown(this._state.citations)}`)
 			);
-			this._progress.report(new vscode.LanguageModelTextPart(`\n\nSources:\n${lines.join("\n")}`));
 		}
 
 		// The retained usage trailer rides out as one DataPart with the bare mimeType "usage", the convention the
