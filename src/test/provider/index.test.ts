@@ -13,6 +13,7 @@ import { groupIdentity } from "../../provider/catalog/statusWindow";
 import { isHostCancellation } from "../../provider/transport/cancellation";
 import { mapSdkError } from "../../provider/transport/errorMapping";
 import { RequestError } from "../../provider/transport/transportErrors";
+import { AUDIO_TOKEN_ESTIMATE } from "../../shared/conversion/tokenEstimation";
 import { Logger, publicErrorText, type RecordedError } from "../../shared/logger";
 import { MirroredError } from "../../shared/mirroredError";
 import type { AggregatedStatus } from "../../shared/servers";
@@ -219,6 +220,32 @@ suite("provider", () => {
 			"conversion drops the image for a non-vision model, so only the text counts"
 		);
 	});
+
+	// The budget follows the transport: the Responses input list has no audio block, so the converter drops a WAV before
+	// sending, and pricing it would hand Copilot 1,000 phantom tokens per clip; the chat body carries it as input_audio.
+	const wavPricing = [
+		["responses", Math.ceil("Transcribe".length / 4)],
+		["chat", Math.ceil("Transcribe".length / 4) + AUDIO_TOKEN_ESTIMATE],
+	] as const;
+	for (const [endpoint, expected] of wavPricing) {
+		test(`provideTokenCount prices a text-plus-WAV message as the ${endpoint} transport sends it`, async () => {
+			const provider = makeProvider();
+			const base = makeModelInfo({ id: "m", name: "m", maxOutputTokens: 1000 });
+			const model = { ...base, litellm: { ...base.litellm, endpoint, supportsAudioInput: true } };
+			const msg: vscode.LanguageModelChatMessage = {
+				role: vscode.LanguageModelChatMessageRole.User,
+				content: [
+					new vscode.LanguageModelTextPart("Transcribe"),
+					new vscode.LanguageModelDataPart(new Uint8Array([0x52, 0x49, 0x46, 0x46]), "audio/wav"),
+				],
+				name: undefined,
+			};
+
+			const est = await provider.provideTokenCount(model, msg, new vscode.CancellationTokenSource().token);
+
+			assert.strictEqual(est, expected);
+		});
+	}
 
 	test("a model the provider cannot route fails classified, mirrored, and before any network call", async () => {
 		// Two ways a model object can name no live group: it carries no identity (a hostile or pre-identity object),
