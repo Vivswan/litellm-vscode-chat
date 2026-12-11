@@ -389,6 +389,14 @@ export class ResponsesStreamProcessor {
 			return false;
 		}
 		this._req.calls.retire(call);
+
+		if (item.status === "incomplete") {
+			// The server cut the call short, so the arguments are not what the model meant to send: never run, counted
+			// for the end-of-stream error like a chat call cut under finish_reason "length".
+			this._log("Dropping incomplete tool call", { argsLength: call.args.length });
+			this._req.invalidToolCalls += 1;
+			return false;
+		}
 		return this.emitCall(call, flushArgsText(call.args));
 	}
 

@@ -59,7 +59,14 @@ describe("provider/transport/responses parseResponsesEvent", () => {
 			event: {
 				type: "response.output_item.added",
 				output_index: 1,
-				item: { type: "function_call", id: undefined, call_id: "call_1", name: "lookup", arguments: undefined },
+				item: {
+					type: "function_call",
+					id: undefined,
+					call_id: "call_1",
+					name: "lookup",
+					arguments: undefined,
+					status: undefined,
+				},
 			},
 		},
 		{
@@ -280,7 +287,14 @@ describe("provider/transport/responses parseResponsesEvent", () => {
 		expect(parseResponsesEvent(done)).toEqual({
 			type: "response.output_item.done",
 			output_index: 1,
-			item: { type: "function_call", id: "fc_1", call_id: "call_1", name: "lookup", arguments: '{"q":"x"}' },
+			item: {
+				type: "function_call",
+				id: "fc_1",
+				call_id: "call_1",
+				name: "lookup",
+				arguments: '{"q":"x"}',
+				status: "completed",
+			},
 		});
 
 		const summary = {

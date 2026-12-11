@@ -42,7 +42,7 @@ type Within<T, K extends keyof T, Shape> = { readonly [P in K]-?: Shape };
 type Tagged<E extends ResponseStreamEvent> = Pick<E, "type">;
 
 type FunctionCallItem = Pick<ResponseFunctionToolCall, "type"> &
-	Read<ResponseFunctionToolCall, "id" | "call_id" | "name" | "arguments">;
+	Read<ResponseFunctionToolCall, "id" | "call_id" | "name" | "arguments" | "status">;
 
 type ReasoningItem = Pick<ResponseReasoningItem, "type"> &
 	Read<ResponseReasoningItem, "id" | "encrypted_content"> &
@@ -129,6 +129,7 @@ function narrowItem(raw: unknown): ResponsesOutputItem | undefined {
 			call_id: stringField(raw, "call_id"),
 			name: stringField(raw, "name"),
 			arguments: stringField(raw, "arguments"),
+			status: stringField(raw, "status"),
 		};
 	}
 	if (type === "reasoning") {

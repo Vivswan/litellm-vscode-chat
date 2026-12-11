@@ -141,6 +141,19 @@ suite("provider/transport/responses stream decoder", () => {
 		return { type: "response.completed", sequence_number: 99, response: { id: "resp_1", status: "completed", usage } };
 	}
 
+	/** The stream's end when the model's output limit cut it: the one incomplete reason that names the limit. */
+	function cutByOutputLimit(): Event {
+		return {
+			type: "response.incomplete",
+			response: {
+				id: "resp_1",
+				status: "incomplete",
+				incomplete_details: { reason: "max_output_tokens" },
+				usage: USAGE,
+			},
+		};
+	}
+
 	test("text then a function call emits the one-space hint and a tool call under the host's name with the server's call_id", async () => {
 		const h = harness((wireName) => `host_${wireName}`);
 
@@ -517,20 +530,7 @@ suite("provider/transport/responses stream decoder", () => {
 		const h = harness();
 
 		await assert.rejects(
-			() =>
-				play(h, [
-					callAdded("fc_1", "lookup", 0),
-					callArgs("fc_1", 0, '{"q":"unfin'),
-					{
-						type: "response.incomplete",
-						response: {
-							id: "resp_1",
-							status: "incomplete",
-							incomplete_details: { reason: "max_output_tokens" },
-							usage: USAGE,
-						},
-					},
-				]),
+			() => play(h, [callAdded("fc_1", "lookup", 0), callArgs("fc_1", 0, '{"q":"unfin'), cutByOutputLimit()]),
 			(e: unknown) => {
 				assert.ok(e instanceof Error, `expected an Error, got ${String(e)}`);
 				assert.ok(
@@ -549,13 +549,7 @@ suite("provider/transport/responses stream decoder", () => {
 	for (const cut of [false, true]) {
 		test(`a pending call with empty arguments at EOF ${cut ? "classifies under the output limit" : "runs with no arguments"}`, async () => {
 			const h = harness();
-			const ending: Event = cut
-				? {
-						type: "response.incomplete",
-						response: { id: "resp_1", incomplete_details: { reason: "max_output_tokens" }, usage: USAGE },
-					}
-				: completed();
-			const run = play(h, [callAdded("fc_1", "lookup", 0), ending]);
+			const run = play(h, [callAdded("fc_1", "lookup", 0), cut ? cutByOutputLimit() : completed()]);
 
 			if (cut) {
 				await assert.rejects(run, /output limit/);
@@ -564,6 +558,38 @@ suite("provider/transport/responses stream decoder", () => {
 			}
 			await run;
 			assert.deepStrictEqual(expectDefined(toolCallsOf(h.parts)[0]).input, {});
+		});
+	}
+
+	// A done item carries the server's verdict on its own call. "incomplete" is one the server cut short: the arguments
+	// it carries are not what the model meant to send, so it never runs and counts toward the end-of-stream error like a
+	// call the chat endpoint cuts under finish_reason "length".
+	const doneStatuses: { status: string; args: string }[] = [
+		{ status: "completed", args: '{"q":"x"}' },
+		{ status: "incomplete", args: "" },
+	];
+	for (const { status, args } of doneStatuses) {
+		test(`a function call whose done item says ${status} ${status === "incomplete" ? "is cut under the output limit, never emitted" : "runs"}`, async () => {
+			const h = harness();
+			const done: Event = {
+				type: "response.output_item.done",
+				output_index: 0,
+				item: { ...callItem("fc_1", "lookup", args), status },
+			};
+			const run = play(h, [
+				callAdded("fc_1", "lookup", 0),
+				done,
+				status === "incomplete" ? cutByOutputLimit() : completed(),
+			]);
+
+			if (status === "incomplete") {
+				await assert.rejects(run, /output limit/);
+				assert.strictEqual(toolCallsOf(h.parts).length, 0, "the cut call never reaches the host");
+				assert.strictEqual(logsNamed(h, "Dropping incomplete tool call").length, 1);
+				return;
+			}
+			await run;
+			assert.deepStrictEqual(expectDefined(toolCallsOf(h.parts)[0]).input, { q: "x" });
 		});
 	}
 
