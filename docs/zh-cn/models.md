@@ -156,7 +156,7 @@
 
 ## 能力
 
-能力是注册时的事实: 它们决定模型被提供来做什么 (工具、图像、推理)、它的 token 限制, 以及发送哪些附件。它们从不改变请求要求模型做什么 - 那是[参数](#参数)的职责。
+能力是注册时的事实: 它们决定模型被提供来做什么 (工具、图像、推理)、它的 token 限制、发送哪些附件, 以及由哪个终结点承载它的请求。它们从不改变请求要求模型做什么 - 那是[参数](#参数)的职责。
 
 能力**与来源无关**: 下面的解析既不知道也不关心模型是被发现的还是[声明的](#声明的模型)。没有服务器数据的声明模型只是从其余来源解析 - [匹配](#模型匹配)对它的 ID 一视同仁, 所以 `"*"` 记录的可继承字段或回退值同样到达声明的模型。
 
@@ -183,12 +183,12 @@
 | `input_cost_per_token`、`output_cost_per_token`                                                                                                                       | 成本                      | 选择器和仪表板中的[定价](#定价)                                                                                                                                                                                                                                                                         |
 | `cache_read_input_token_cost`、`cache_creation_input_token_cost`                                                                                                      | 成本                      | 缓存定价数字                                                                                                                                                                                                                                                                                            |
 | `long_context_input_cost_per_token`、`long_context_output_cost_per_token`、`long_context_cache_read_input_token_cost`、`long_context_cache_creation_input_token_cost` | 成本                      | 长上下文分层定价。写这些合成名即可; 发现会替你把 LiteLLM 带阈值后缀的线上键 (`input_cost_per_token_above_200k_tokens` 等) 解析成它们                                                                                                                                                                    |
-| `supports_prompt_caching`                                                                                                                                             | 布尔                      | 是否放置提示缓存标记 - 会改变请求内容的能力之一 (目前另一个是 `replay_reasoning_content`)。该功能仍是双重门控: [`chat.promptCaching` 设置](settings.md#提示缓存)也必须开启                                                                                                                              |
+| `supports_prompt_caching`                                                                                                                                             | 布尔                      | 是否放置提示缓存标记 - 会改变请求内容的能力之一 (另外两个是 `replay_reasoning_content` 和 `endpoint`); 标记只放在聊天补全上 ([终结点](#终结点))。该功能仍是双重门控: [`chat.promptCaching` 设置](settings.md#提示缓存)也必须开启                                                                        |
 | `supports_pdf_input`、`supports_response_schema`                                                                                                                      | 布尔                      | 目前什么都不驱动: 两者都会解析并显示在[能力检查器](#检查器)中, 但不门控任何行为 - PDF 无论如何都发给每个模型 ([多模态输入](#多模态输入))                                                                                                                                                                |
 | `replay_reasoning_content`                                                                                                                                            | 布尔                      | 每条回放的 assistant 消息是否携带 `reasoning_content` 字段: 该轮模型自己的未签名推理, 该轮没有推理时则为空字符串。DeepSeek 的思考模式没有它就拒绝使用工具的请求。LiteLLM 报告 `litellm_provider: deepseek` 时发现会自动开启; 对以其他提供方名称提供的 DeepSeek 模型请自己开启, 对拒绝该字段的模型则关闭 |
 | `supported_openai_params`                                                                                                                                             | 字符串数组                | 列表中含 `reasoning_effort` 是 Thinking Effort 控件在 `supports_reasoning` 之外的第二个信号; 两者中在更高优先级层解析出的那个说了算, 平局时标志胜出                                                                                                                                                     |
 | `reasoning_effort_levels`                                                                                                                                             | 字符串数组                | Thinking Effort 菜单的档位, 按菜单顺序 ([每模型配置](#每模型配置))。任何档位名都可以 - 菜单原样呈现你的字符串并按原样发送。只决定菜单的内容, 不决定控件是否存在                                                                                                                                         |
-| `endpoint`                                                                                                                                                            | `"chat"` 或 `"responses"` | 该模型聊天请求的路由: `chat` 是 `/v1/chat/completions`, `responses` 是 `/v1/responses`。缺席视为 `chat`。本版本对它做什么, 见[终结点](#终结点)                                                                                                                                                          |
+| `endpoint`                                                                                                                                                            | `"chat"` 或 `"responses"` | 由哪个 LiteLLM 终结点承载该模型的聊天请求: `chat` 是 `/v1/chat/completions`, `responses` 是 `/v1/responses` ([终结点](#终结点))。缺席视为 `chat`                                                                                                                                                        |
 
 成本字段取非负的每 token 成本数值; 你自己写下零对表示真正免费 ([定价](#定价))。
 
@@ -342,7 +342,7 @@
 
 ### 终结点
 
-`endpoint` 指定模型聊天请求的路由: `chat` (`/v1/chat/completions`, 默认值) 或 `responses` (`/v1/responses`)。本版本中该字段只解析并显示路由; 读取它的传输将在后续版本跟进。发现根据服务器的 `mode` 或 `supported_endpoints` 设置它 ([服务器报告什么](#服务器报告什么)); 像任何能力一样按模型覆盖:
+`endpoint` 指定由哪个 LiteLLM 终结点承载模型的聊天请求: `chat` (`/v1/chat/completions`, 默认值) 或 `responses` (`/v1/responses`)。发现根据服务器的 `mode` 或 `supported_endpoints` 设置它 ([服务器报告什么](#服务器报告什么)); 像任何能力一样按模型覆盖:
 
 ```json
 {
@@ -354,7 +354,40 @@
 
 `supported_endpoints` 条目按 LiteLLM 的读法读取: 去掉首尾空白和斜杠、不区分大小写并补回一个开头斜杠, 再依次剥去一个 `/openai`、一个 `/v1beta`、一个 `/v1` 前缀, 然后丢弃最后一个冒号及其之前的全部内容并补回一个开头斜杠, 因此 `/v1/models/<name>:responses` 指向 Responses。剩下的必须整体等于 `/chat/completions` 或 `/responses`, 因此 Azure 部署路径不算数。
 
-一次性功能仍走聊天补全, 内联补全仍走 `/completions`; 两者都不读取该能力, 它只面向聊天请求。
+这个词选定条目 API 根之下的路径, 以及线上形态; 根的版本段仍归基础 URL 和 `apiVersion` 管 ([设置](settings.md#服务器条目属性))。随之变化的有:
+
+| 线上            | `chat`                                                                               | `responses`                                                                              |
+| --------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| 路径            | `/chat/completions`                                                                  | `/responses`                                                                             |
+| 对话            | `messages`                                                                           | `input` 项                                                                               |
+| 输出限制        | `max_tokens`                                                                         | `max_output_tokens`, 同一套 [`max_tokens` 解析](#max_tokens-例外), 换用 Responses 的名字 |
+| 工具            | `{ "type": "function", "function": { "name", "parameters" } }`                       | `{ "type": "function", "name", "parameters" }`                                           |
+| Thinking Effort | `"reasoning_effort": "high"`                                                         | `"reasoning": { "effort": "high", "summary": "auto" }`                                   |
+| 跨轮次的推理    | [`replay_reasoning_content`](#能力字段) 开启时, 重放的助手消息带 `reasoning_content` | 每个请求都带 `"store": false` 和 `"include": ["reasoning.encrypted_content"]`            |
+| 你自己的参数    | 聊天形态, 原样发出                                                                   | Responses 形态, 原样发出 (`"reasoning": { "effort": "high" }`); 什么都不转换             |
+
+提供程序在每个终结点上拥有的键列在[透传契约](#透传契约)下。对话如何变成 `input` 项:
+
+| 聊天中                                   | 在 Responses 上                                                           |
+| ---------------------------------------- | ------------------------------------------------------------------------- |
+| 系统文本                                 | `system` 输入项; 不使用 `instructions` 字段                               |
+| 助手文本与工具调用 (聊天的 `tool_calls`) | 消息项与 `function_call` 项                                               |
+| 工具结果 (聊天的 `tool` 消息)            | `function_call_output` 项; 结果中的图像跟在随后的用户消息里, 与聊天上一样 |
+| 用户轮次中的图像与 PDF                   | 发送, 门槛与[多模态输入](#多模态输入)相同                                 |
+| 音频附件                                 | 不发送: 该 API 没有音频输入部件                                           |
+
+Responses 模型上的推理:
+
+- **摘要显示为思维。**服务器返回的推理摘要以思维部件流式到达; Thinking Effort 控件用它的 `"summary": "auto"` 索要它们。
+- **思维链加密传输, 而不是存在服务器端。**上面的 `store` 和 `include` 字段索要加密的推理, 取代存储的响应; 返回的内容在下一轮重放, 所以 OpenAI 推理模型跨工具调用保住它的思维链。
+
+三个聊天补全机制在 Responses 上不适用: 提示缓存标记 (`cache_control`)、恢复模型以文本写出的工具调用的解析器, 以及 `replay_reasoning_content`。
+
+该能力只驱动聊天请求。一次性功能 (提交信息、拉取请求描述、咨询、评审评论) 走聊天补全, 内联补全走 `/completions`; 两者都不读取终结点。
+
+在 LiteLLM 这边, `/v1/responses` 对 `openai` 和 `azure` 部署是原生的, 对自身没有 Responses API 的提供方则经聊天补全桥接 ([LiteLLM: Responses API](https://docs.litellm.ai/docs/response_api))。带自定义 `api_base` 的 `openai/` 部署会被原生转发, 所以那里只会说聊天补全的后端需要在它的 `litellm_params` 里写 `use_chat_completions_api: true`。
+
+Responses 请求上的 404 通常意味着代理或模型没有 `/v1/responses`: 给该模型改回 `endpoint: chat` ([故障排除](troubleshooting.md#常见问题))。两个终结点上的请求都从不重试 ([超时与重试](troubleshooting.md#超时与重试))。
 
 ## 参数
 
@@ -362,11 +395,15 @@
 
 ### 透传契约
 
-当你什么都不配置 - 或没有配置匹配某模型的东西 - 时, 应用的是你的模型提供方自己的默认值:
+当你什么都不配置 - 或没有配置匹配某模型的东西 - 时, 应用的是你的模型提供方自己的默认值: 扩展不注入默认 temperature, 没有允许列表, 什么都没有。你配置的东西按原样发出, 除了提供程序拥有的键, 它们跟随模型的[终结点](#终结点):
 
-- 扩展不注入默认 temperature, 没有允许列表, 什么都没有。
-- 所有非保留的参数键原样透传; 扩展不限制你能设置哪些参数。
-- 提供程序拥有的字段无法覆盖: `model`、`messages`、`stream`、`stream_options`, 以及 - 当工具参与时 - `tools` 和 `tool_choice`。
+| 终结点      | 提供程序拥有的键                                                                                          |
+| ----------- | --------------------------------------------------------------------------------------------------------- |
+| `chat`      | `model`、`messages`、`stream`、`stream_options`、`max_tokens`、`tools`、`tool_choice`                     |
+| `responses` | `model`、`input`、`stream`、`max_tokens`、`max_output_tokens`、`tools`、`tool_choice`、`store`、`include` |
+
+- 其他每个键在任一终结点上都原样透传; 扩展不限制你能设置哪些参数, 也不转换任何一个: Responses 模型接受 Responses 形态的参数 (`"reasoning": { "effort": "high" }`, 而聊天模型接受 `reasoning_effort`)。
+- 记录里提供程序拥有的键会被忽略 ([检查器](#检查器)把它弱化显示); 该键下发出什么 (如果有的话) 由提供程序自己决定。`max_tokens` 是你照样可以设置的那一个: [`max_tokens` 例外](#max_tokens-例外)只在你什么都没设时填入它, 而在 Responses 上该值以 `max_output_tokens` 发出。
 - 以 `_` 开头的键是扩展指令 ([`_force`](#强制参数-_force)), 从不发送。
 
 ### 会话 ID
@@ -394,7 +431,7 @@ Copilot 的 `/compact` 命令发出的摘要请求不带 ID, 并以该聊天的�
 
 ### `max_tokens` 例外
 
-扩展唯一会自行填入的字段是 `max_tokens`。当运行时选项和所有参数记录都没有设置它时, 请求携带模型解析出的最大输出 token 数:
+扩展唯一会自行填入的字段是 `max_tokens` (在 [Responses 模型](#终结点)上以 `max_output_tokens` 发出, 走同一条链)。当运行时选项和所有参数记录都没有设置它时, 请求携带模型解析出的最大输出 token 数:
 
 - 数字为已声明时**原样发送**: 服务器报告的 (对[池化模型](#负载均衡池), 仅当每个部署都声明时), 或你在 `models.capabilities` 中设置的 - 覆盖或 `_fallback` 值皆可;
 - 数字为猜测时**封顶 4096**, 这个上限只管请求默认值 (通告的限制保持完整): 目录值 (显式 `_openrouter_model` 指令或隐式匹配)、内置默认值、有部署未声明时的池化模型限制, 或无提供方 `/v1/models` 条目的限制 (LiteLLM 列出该名称背后最宽的限制, 已配置的优先)。
@@ -440,8 +477,8 @@ Copilot 的 `/compact` 命令发出的摘要请求不带 ID, 并以该聊天的�
 
 - `_force: true` 强制记录中的每个字段; `_force: ["field", ...]` 只强制列出的。
 - 与 [`_fallback`](#回退值-_fallback) 一样, 标记在来源侧: 被强制的字段无论被[继承](#哪条记录生效)带到哪里都保持强制, 记录自己的 `_force` 列表只能点名自己的字段 - 要强制继承来的字段, 在其来源处标记 (或在本地重申并强制)。
-- 提供程序拥有的字段既不能设置也不能强制: 点名它们的 `_force` 会在仪表板中报告, 该键被忽略。
-- `max_tokens` 不属于提供程序拥有的字段, *可以*被强制: 被强制的值胜过运行时选项, 而且作为用户设置的值, 永远不会被 [`max_tokens` 例外](#max_tokens-例外)封顶。
+- 提供程序拥有的字段既不能设置也不能强制, 而且强制的拒绝横跨两个终结点: 点名[任一终结点拥有的键](#透传契约) (`messages` 和 `input` 一样) 的 `_force` 会在仪表板中报告, 该名字从强制列表中去掉, 无论模型用哪个终结点; 字段本身随后遵循模型终结点的透传规则。
+- `max_tokens` 是唯一*可以*被强制的受拥有键: 被强制的值胜过运行时选项, 而且作为用户设置的值, 永远不会被 [`max_tokens` 例外](#max_tokens-例外)封顶。
 - 条目记录的强制字段胜过全局记录的强制字段。
 
 ### 参数优先级
@@ -470,7 +507,7 @@ Copilot 的 `/compact` 命令发出的摘要请求不带 ID, 并以该聊天的�
 
 每档发送什么:
 
-- 之后每个请求都相应携带 `reasoning_effort`; 「关闭」以 `reasoning_effort: "none"` 发出, 在支持该取值的模型上关闭思维。
+- 之后每个请求都携带该档位: 在聊天模型上作为 `reasoning_effort`, 在 [Responses 模型](#终结点)上放在 `reasoning` 对象里。「关闭」以档位 `none` 发出, 在支持该取值的模型上关闭思维。
 - 「提供方默认」(初始状态) 不发送任何东西, 由你的提供方决定。
 
 菜单的档位像任何能力字段一样按模型解析 ([优先级](#能力优先级)), 来源从高到低:
@@ -529,7 +566,7 @@ temperature 有意留在 `models.parameters` 中自由设置: 配置菜单只能
 | ------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------- |
 | 图像 (附件, 以及从先前轮次重放的图像)       | 只发给声明视觉支持的模型                                               | 文本照常通过, 图像被丢弃, 「LiteLLM」输出通道记一条说明 |
 | PDF (作为用户消息上的文件块发送)            | 不设能力门槛 (`supports_pdf_input` 会解析并显示, 但目前不门控任何行为) | 接受不了 PDF 的模型带着其服务器自己的错误消息失败       |
-| 音频 (WAV、MP3; 作为音频输入块发送)         | 只发给声明音频输入支持的模型                                           | 丢弃并在输出通道记说明                                  |
+| 音频 (WAV、MP3; 作为音频输入块发送)         | 只发给声明音频输入支持的模型, 且从不发给 [Responses 模型](#终结点)     | 丢弃并在输出通道记说明                                  |
 | 可解码为文本的文件 (纯文本、JSON、源码文件) | 无: 解码后作为文本发往任何模型                                         | -                                                       |
 
 工具结果转发文本, 在视觉模型上外加图像。助手历史中的二进制内容没有线上形态; 重放时只有其文本存活。
@@ -538,7 +575,7 @@ temperature 有意留在 `models.parameters` 中自由设置: 配置菜单只能
 
 除了纯文本, 回复中 (或关于回复) 还可能回来四样东西:
 
-- **思维。**流式输出推理内容的模型 (thinking 块、`reasoning_content` 增量) 会在 Copilot 的思维 UI 中随到随显 - 在暴露 thinking-part API 的 VS Code 构建上。在没有它的构建上, 推理被丢弃并在输出通道记说明, 只含推理的回复会以一条要求更新 VS Code 的错误失败; 见[故障排除](troubleshooting.md#常见问题)。
+- **思维。**流式输出推理内容的模型 (thinking 块、`reasoning_content` 增量、Responses 模型的推理摘要) 会在 Copilot 的思维 UI 中随到随显 - 在暴露 thinking-part API 的 VS Code 构建上。在没有它的构建上, 推理被丢弃并在输出通道记说明, 只含推理的回复会以一条要求更新 VS Code 的错误失败; 见[故障排除](troubleshooting.md#常见问题)。
 - **来源。**LiteLLM 路由返回引用或搜索结果的模型 (启用网络搜索的路由) 会在回复末尾得到一个按 URL 去重的来源列表。
 - **生成媒体。**在聊天中生成媒体的模型把它流式送回回复: 生成的图像随到随渲染, 生成的音频按每段话一个剪辑到达, 其转写作为普通文本流式显示。扩展解码不了、或 VS Code 构建显示不了的媒体, 丢弃并在输出通道记说明。
 - **Token 用量。**每个请求都向服务器索要 token 用量, 返回的计数 (提示、补全、总数, 以及服务器报告时的缓存与推理 token 明细) 传给 Copilot 用于其用量显示。只从响应中提取这些已知的数字计数; 原始用量记录从不被整体转发或记录。服务器侧的支出与预算是另一个功能: [用量](usage.md#用量面板)。

@@ -89,6 +89,7 @@ Something answered at that address, but not a LiteLLM proxy - or not with this m
 - Check what is actually listening there - a web server, another service, or the wrong port (the LiteLLM proxy's default is 4000).
 - A base URL ending in a version segment (like `/v1` or `/v2`) is used as-is; otherwise the extension appends `/v1`. A 404 therefore means the address is wrong some other way: a different path prefix, the wrong port, or a server that does not speak the LiteLLM API. The per-server `apiVersion` field forces a specific segment (empty string = append nothing).
 - A 404 on a chat request from a previously working server usually means the model was removed from the proxy: run "LiteLLM: Sync Models Now" to refresh the model list. If every request fails with 404, check the base URL as above.
+- A 404 on a request from a model whose `endpoint` capability is `responses` usually means the proxy or the model has no `/v1/responses`: set `"endpoint": "chat"` back for that model in `models.capabilities` ([Models: the endpoint](models.md#the-endpoint)).
 
 ### Pointing at Ollama, vLLM, or plain OpenAI-compatible servers
 
@@ -234,7 +235,7 @@ The full feature is described on the [Usage](usage.md#the-usage-panel) page; the
 
 What the two timeout settings bound, and what retries when:
 
-- **Chat completions are never retried.** A completion may have side effects (spend, tool calls), so the extension surfaces a failure instead of silently paying for a second attempt. `chat.timeout` (default 5 minutes) is therefore the total time one request may take, streaming included; raise it if long reasoning runs get cut off.
+- **Chat requests are never retried, on `/chat/completions` or `/responses`.** A reply may have side effects (spend, tool calls), so the extension surfaces a failure instead of silently paying for a second attempt. `chat.timeout` (default 5 minutes) is therefore the total time one request may take, streaming included; raise it if long reasoning runs get cut off.
 - **The extension has no idle timeout of its own.** A model may pause between chunks, or before its first byte, for as long as `chat.timeout` allows; the extension never closes the connection for silence alone. A proxy, gateway, or server between VS Code and the model may still enforce its own idle limit. The same holds for the commit, pull request, consult, and review calls, which share that budget.
 - **Discovery retries.** Model discovery requests are idempotent GETs, retried up to twice on transient failures, with `discovery.timeout` (default 30 seconds) the clock of each attempt, so a request with its retries may take about three times it - per attempt, not per pass: the model-info listing, the `/v1/models` fallback, and any OAuth token exchange each run their own attempts, so a pass may take up to their sum. Raise it for slow gateway infrastructure or a slow OAuth identity provider - the exchange spends its own budget, not the listing's - and the exchange is bounded by `discovery.timeout` per attempt on chat requests as well.
 - **Expected failures do not retry.** An endpoint named in the entry's `discovery.expectedFailures` gets a single attempt and an info-level log line instead of a red error ([Servers](servers.md#entry-reference)).
