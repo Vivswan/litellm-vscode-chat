@@ -382,6 +382,45 @@ suite("provider/catalog/discovery", () => {
 			);
 		});
 
+		test("a providers-array route stating max_input_tokens and a distinct max_tokens advertises that max_tokens as its output limit and sends it whole: the route record is not LiteLLM model_info, so no copy of the input limit hides in it", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [
+							{
+								id: "sized",
+								providers: [{ provider: "mistral", max_input_tokens: 32768, max_tokens: 2048 }],
+								max_output_tokens: 8192,
+							},
+						],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			assert.ok(
+				infos.some((info) => info.id === "sized:mistral"),
+				"the route registers its own entry"
+			);
+			for (const info of infos) {
+				assert.deepStrictEqual(
+					[info.maxInputTokens, info.maxOutputTokens, info.litellm.defaultMaxTokens],
+					[32768, 2048, 2048],
+					`${info.id}: the route's own cap, never the floor fill under the entry's wider limit`
+				);
+				const declared = info.litellm.serverDeclared;
+				assert.ok(declared.kind === "discovered");
+				assert.deepStrictEqual(
+					[declared.values.max_input_tokens, declared.values.max_output_tokens],
+					[32768, 2048],
+					`${info.id}: the server level carries the route's two figures`
+				);
+			}
+		});
+
 		test("observedModelInfoKeys is absent on the /v1/models fallback and capped against hostile payloads", async () => {
 			mswServer.use(
 				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),

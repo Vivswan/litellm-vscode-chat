@@ -24,9 +24,11 @@ export function buildExposedModelId(rawModelId: string, serverId: string, server
 }
 
 /**
- * The output limit a set of limit fields states, on the wire or narrowed. LiteLLM's max_tokens is max_output_tokens
- * when that exists, else a mirror of max_input_tokens (utils.py, get_model_info), so it speaks for the output only
- * when it stands alone, as the legacy cost maps wrote it.
+ * The output limit a LiteLLM model_info states. get_model_info (utils.py) writes max_tokens as max_output_tokens when
+ * that exists, else as a copy of max_input_tokens, and a configured model_info overrides either field (proxy_server.py).
+ *   max_output_tokens present            -> it
+ *   max_tokens equal to max_input_tokens -> none: the copy
+ *   any other max_tokens                 -> it, the output limit the legacy cost maps wrote
  */
 export function declaredOutputLimit(
 	limits:
@@ -34,10 +36,11 @@ export function declaredOutputLimit(
 		| undefined
 ): number | undefined {
 	const declared = normalizePositiveNumber(limits?.max_output_tokens);
-	if (declared !== undefined || normalizePositiveNumber(limits?.max_input_tokens) !== undefined) {
+	if (declared !== undefined) {
 		return declared;
 	}
-	return normalizePositiveNumber(limits?.max_tokens);
+	const maxTokens = normalizePositiveNumber(limits?.max_tokens);
+	return maxTokens === normalizePositiveNumber(limits?.max_input_tokens) ? undefined : maxTokens;
 }
 
 /**
@@ -49,7 +52,9 @@ export function declaredOutputLimit(
  * budget never is.
  */
 export function deriveTokenConstraints(limits: TokenLimitFields | undefined): TokenConstraints {
-	const declaredOutputTokens = declaredOutputLimit(limits);
+	// A record's max_tokens is its output limit: the providers-array shape is not model_info, so no copy of the input
+	// limit hides in it, and the deployment mapping resolved model_info's reading before authoring the record.
+	const declaredOutputTokens = limits?.max_output_tokens ?? limits?.max_tokens;
 	const maxOutputTokens = declaredOutputTokens ?? FLOOR_MAX_OUTPUT_TOKENS;
 	const defaultMaxTokens = declaredOutputTokens ?? guessedMaxTokensDefault(FLOOR_MAX_OUTPUT_TOKENS);
 	const contextLength = limits?.context_length ?? FLOOR_CONTEXT_LENGTH;

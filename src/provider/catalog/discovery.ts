@@ -306,8 +306,9 @@ export function mapModelInfoEntry(item: LiteLLMModelInfoItem): MappedModelInfo {
 		provider: providerName,
 		status: "ok",
 		supports_tools: toolSupport,
+		// A legacy max_tokens alone is the window too. The record's own max_tokens would read as an output limit, as a
+		// route's does, so model_info's reading lands in max_output_tokens alone.
 		context_length: maxInputTokens ?? maxTokens,
-		max_tokens: maxTokens,
 		max_input_tokens: maxInputTokens,
 		max_output_tokens: maxOutputTokens,
 		supports_prompt_caching: item.model_info?.supports_prompt_caching ?? null,

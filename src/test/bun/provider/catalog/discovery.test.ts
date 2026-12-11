@@ -17,6 +17,7 @@ import type { TransportFetch } from "../../../../provider/transport/nodeHttpFetc
 import type { BackoffSleep } from "../../../../provider/transport/retry";
 import { retryBudgetMs } from "../../../../provider/transport/retry";
 import { RequestError } from "../../../../provider/transport/transportErrors";
+import { FLOOR_MAX_OUTPUT_TOKENS, guessedMaxTokensDefault } from "../../../../shared/config/capabilityResolution";
 import type { Endpoint } from "../../../../shared/config/endpoints";
 import { DISCOVERY_MAX_RETRIES } from "../../../../shared/config/settingSpec";
 
@@ -395,6 +396,17 @@ describe("the endpoint a deployment's model info selects", () => {
 							model_info: { max_input_tokens: 65536, max_tokens: 65536 },
 							max_output_tokens: 2048,
 						},
+						{
+							id: "distinct-nested",
+							providers: [{ provider: "mistral" }],
+							model_info: { max_input_tokens: 32768, max_tokens: 2048 },
+						},
+						{
+							id: "sized-route",
+							providers: [{ provider: "mistral", max_input_tokens: 32768, max_tokens: 2048 }],
+							max_output_tokens: 8192,
+						},
+						{ id: "equal-route", providers: [{ provider: "mistral", max_input_tokens: 65536, max_tokens: 65536 }] },
 						{ id: "windowed", providers: [{ provider: "mistral", context_length: 16384 }], max_output_tokens: 32768 },
 					])
 				)
@@ -421,8 +433,15 @@ describe("the endpoint a deployment's model info selects", () => {
 			expect(limitsOf("nested")).toEqual([[300000, undefined]]);
 			// The rich listing reads a nested max_tokens as the output limit when max_output_tokens is absent; so does this one.
 			expect(limitsOf("legacy-nested")).toEqual([[undefined, 16384]]);
-			// Beside max_input_tokens, LiteLLM's max_tokens is that input limit again, never an output limit.
+			// A nested max_tokens equal to max_input_tokens is LiteLLM's copy of the input limit, never an output limit.
 			expect(limitsOf("mirrored")).toEqual([[65536, 2048]]);
+			// One that differs from max_input_tokens is an output limit LiteLLM could not have copied.
+			expect(limitsOf("distinct-nested")).toEqual([[32768, 2048]]);
+			// A route record's max_tokens is its output limit whatever stands beside it: the shape is not model_info.
+			const [sizedRoute] = routesOf("sized-route").map((route) => deriveTokenConstraints(route));
+			expect([sizedRoute?.maxOutputTokens, sizedRoute?.defaultMaxTokens]).toEqual([2048, 2048]);
+			const [equalRoute] = routesOf("equal-route").map((route) => deriveTokenConstraints(route));
+			expect(equalRoute?.maxOutputTokens).toBe(65536);
 			// An entry-level output limit never meets a route-level window it could exceed: neither the advertised limit
 			// nor the request default passes the window.
 			const [windowed] = routesOf("windowed").map((route) => deriveTokenConstraints(route));
@@ -432,13 +451,29 @@ describe("the endpoint a deployment's model info selects", () => {
 		}
 	);
 
-	test("LiteLLM's model_info max_tokens is max_output_tokens when that exists, else a mirror of max_input_tokens (utils.py, get_model_info), so a deployment's max_tokens is its output limit only when it stands alone", () => {
-		expect(deployment({ max_tokens: 16384 }).limits.maxOutputTokens).toBe(16384);
-		const mirrored = deployment({ max_input_tokens: 65536, max_tokens: 65536 }).limits;
-		expect(mirrored.maxInputTokens).toBe(65536);
-		expect(mirrored.reported.output).toBe(false);
-		expect(mirrored.maxOutputTokens).toBeLessThan(65536);
-	});
+	test(
+		"LiteLLM's get_model_info writes max_tokens as max_output_tokens when that exists, else as a copy of " +
+			"max_input_tokens (utils.py), and a configured model_info overrides either (proxy_server.py): beside " +
+			"max_input_tokens only an equal max_tokens is the copy, any other is an output limit",
+		() => {
+			const guessed: [advertised: number, requestDefault: number] = [
+				FLOOR_MAX_OUTPUT_TOKENS,
+				guessedMaxTokensDefault(FLOOR_MAX_OUTPUT_TOKENS),
+			];
+			const rows: [modelInfo: Record<string, unknown>, advertised: number, requestDefault: number][] = [
+				[{ max_tokens: 16384 }, 16384, 16384],
+				[{ max_input_tokens: 32768, max_tokens: 2048 }, 2048, 2048],
+				[{ max_input_tokens: 65536, max_tokens: 65536 }, ...guessed],
+				[{ max_input_tokens: 32768, max_tokens: 2048, max_output_tokens: 1024 }, 1024, 1024],
+			];
+			for (const [modelInfo, advertised, requestDefault] of rows) {
+				const limits = deployment(modelInfo).limits;
+				expect([limits.maxOutputTokens, limits.defaultMaxTokens]).toEqual([advertised, requestDefault]);
+				expect(limits.reported.output).toBe(advertised !== FLOOR_MAX_OUTPUT_TOKENS);
+			}
+			expect(deployment({ max_input_tokens: 65536, max_tokens: 65536 }).limits.maxInputTokens).toBe(65536);
+		}
+	);
 
 	test("the mode filter judges a /v1/models-shaped entry by LiteLLM's top-level mode as it judges a /v1/model/info entry by model_info.mode: embedding entries of either shape drop and count, a responses one registers with its endpoint", async () => {
 		const result = await fetchModels(
