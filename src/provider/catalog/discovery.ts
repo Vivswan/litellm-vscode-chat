@@ -135,17 +135,25 @@ function replayRequirementOf(providerName: string): boolean | null {
 	return providerName === "deepseek" ? true : null;
 }
 
-/** The supported_endpoints spellings LiteLLM uses for the two endpoints, with and without the version segment. */
-const RESPONSES_ENDPOINT_PATHS: ReadonlySet<string> = new Set(["/v1/responses", "/responses"]);
-const CHAT_ENDPOINT_PATHS: ReadonlySet<string> = new Set(["/v1/chat/completions", "/chat/completions"]);
+/**
+ * LiteLLM reads a supported_endpoints entry under any of its prefixes (/v1, /v1beta, /openai), case aside and a
+ * trailing slash aside (docs/proxy/model_management#reject-chat-calls-on-non-chat-models), so an entry is normalized
+ * the same way once and read by the path it ends in.
+ */
+const CHAT_ENDPOINT_SUFFIX = "/chat/completions";
+const RESPONSES_ENDPOINT_SUFFIX = "/responses";
+
+function normalizeEndpointPath(path: string): string {
+	return path.toLowerCase().replace(/\/$/, "");
+}
 
 /**
  * Which endpoint a model_info entry says carries the model's chat requests; null is "unknown". LiteLLM's registry marks
  * a Responses-native model with mode "responses", and some such entries list a bridged chat route beside
  * /v1/responses, so the mode decides first.
  *   mode "responses"                       -> responses
- *   list naming /v1/responses and no chat  -> responses
- *   mode "chat", or a chat spelling listed -> chat, the route every model took before the capability existed
+ *   list naming /responses and no chat     -> responses
+ *   mode "chat", or a chat path listed     -> chat, the route every model took before the capability existed
  */
 function endpointOf(
 	mode: string | undefined,
@@ -154,9 +162,9 @@ function endpointOf(
 	if (mode === "responses") {
 		return "responses";
 	}
-	const paths = supportedEndpoints ?? [];
-	const listsResponses = paths.some((path) => RESPONSES_ENDPOINT_PATHS.has(path));
-	const listsChat = paths.some((path) => CHAT_ENDPOINT_PATHS.has(path));
+	const paths = (supportedEndpoints ?? []).map(normalizeEndpointPath);
+	const listsResponses = paths.some((path) => path.endsWith(RESPONSES_ENDPOINT_SUFFIX));
+	const listsChat = paths.some((path) => path.endsWith(CHAT_ENDPOINT_SUFFIX));
 	if (listsResponses && !listsChat) {
 		return "responses";
 	}
@@ -165,7 +173,8 @@ function endpointOf(
 
 /** Exported so tests can drive the same /v1/models normalization path production uses. */
 export function normalizeModelItem(raw: RawModelItem, log: DiscoveryLog): LiteLLMModelItem {
-	// A listing-shaped /v1/model/info entry carries the model's model_info, read through the rich shape's field schema.
+	// An entry's model_info is the server speaking on either listing, a listing-shaped /v1/model/info entry or a
+	// /v1/models entry that carries one; it is read through the rich shape's field schema.
 	const modelInfo = parseModelInfoFields(raw.model_info);
 	const providers: LiteLLMProvider[] = [];
 	for (const [index, wire] of (raw.providers ?? []).entries()) {

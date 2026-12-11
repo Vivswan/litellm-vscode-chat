@@ -309,6 +309,44 @@ suite("provider/catalog/discovery", () => {
 			assert.deepStrictEqual(result.observedModelInfoKeys, []);
 		});
 
+		test("the /v1/models fallback reads an entry's model_info like the rich listing does, so a Responses-native model found that way registers with the server's endpoint; an entry without model_info registers with none", async () => {
+			mswServer.use(
+				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
+				http.get(MODELS_URL, () =>
+					HttpResponse.json({
+						object: "list",
+						data: [{ id: "plain" }, { id: "sample", model_info: { mode: "responses" } }],
+					})
+				)
+			);
+			const { models } = await fetchModels(request());
+			assert.deepStrictEqual(
+				models.map((m) => [m.id, m.endpoint]),
+				[
+					["plain", null],
+					["sample", "responses"],
+				],
+				"the item carries the entry's own report; null is unknown"
+			);
+
+			const server = { id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("test-key") };
+			const { infos } = buildModelInfos(models, server, 1, () => {});
+			const registered = infos.map((info) => {
+				const declared = info.litellm.serverDeclared;
+				assert.ok(declared.kind === "discovered", `${info.id} must keep a discovered server level`);
+				const serverLevel = "endpoint" in declared.values ? declared.values.endpoint : "absent";
+				return [info.id, serverLevel, info.litellm.endpoint];
+			});
+			assert.deepStrictEqual(
+				registered,
+				[
+					["plain", "absent", "chat"],
+					["sample", "responses", "responses"],
+				],
+				"the server level carries a value only where the entry spoke; the stamp reads an absent one as chat"
+			);
+		});
+
 		test("observedModelInfoKeys is absent on the /v1/models fallback and capped against hostile payloads", async () => {
 			mswServer.use(
 				http.get(MODEL_INFO_URL, () => emptyErrorResponse(404)),
