@@ -83,6 +83,7 @@ export class StreamProcessor {
 		responseBody: ReadableStream<Uint8Array>,
 		token: vscode.CancellationToken
 	): Promise<void> {
+		this._parts.bindCancellation(token);
 		// [DONE] does not end the stream: providers trail usage and sources behind it, so only EOF finishes. It does
 		// retire the error-frame rule, so a straggling error cannot fail a reply the user has already watched complete.
 		let sawDone = false;
@@ -121,6 +122,8 @@ export class StreamProcessor {
 			this.closeRequest();
 			throw e;
 		}
+		// End-of-stream classification, not an emission guard (the emitter drops parts itself): a cancelled request's
+		// leftovers downgrade to logged drops and raise no flush error.
 		this.endOfStream(!token.isCancellationRequested);
 	}
 

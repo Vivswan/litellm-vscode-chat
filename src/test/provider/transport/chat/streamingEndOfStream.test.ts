@@ -530,6 +530,61 @@ suite("provider/streaming end-of-stream policy", () => {
 			"The dropped buffer must be logged"
 		);
 	});
+
+	// A user's stop lands as a cancel inside the progress callback: in the spacer before the first tool call, or on a
+	// call the end-of-stream flush emits. The emitter drops every part from then on; the decoder checks nothing per site.
+	const cancelsFromCallback: {
+		shape: string;
+		frames: string[];
+		cancelOn: (part: vscode.LanguageModelResponsePart) => boolean;
+		text: string;
+		calls: string[];
+	}[] = [
+		{
+			shape: "the spacer before the first tool call delta",
+			frames: [
+				'data: {"choices":[{"delta":{"content":"Answer"}}]}\n',
+				'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"t","arguments":"{}"}}]}}]}\n',
+				"data: [DONE]\n",
+			],
+			cancelOn: (part) => part instanceof vscode.LanguageModelTextPart && part.value === " ",
+			text: "Answer ",
+			calls: [],
+		},
+		{
+			shape: "a call the end-of-stream flush emits, ahead of the Sources trailer",
+			frames: [
+				'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]}}],"citations":["https://example.com/doc"]}\n',
+				"data: [DONE]\n",
+			],
+			cancelOn: (part) => part instanceof vscode.LanguageModelToolCallPart,
+			text: "",
+			calls: ["unknown_tool"],
+		},
+	];
+	for (const row of cancelsFromCallback) {
+		test(`a cancel from the progress callback in ${row.shape} lets nothing more reach the host`, async () => {
+			const source = new vscode.CancellationTokenSource();
+			const { parts, progress } = collector();
+			const reporting: vscode.Progress<vscode.LanguageModelResponsePart> = {
+				report: (part) => {
+					progress.report(part);
+					if (row.cancelOn(part)) {
+						source.cancel();
+					}
+				},
+			};
+			const stream = new StreamProcessor(idSource(), () => {}, reporting);
+
+			await stream.processStreamingResponse(sseStream(row.frames), source.token);
+
+			assert.strictEqual(visibleTextOf(parts), row.text, "nothing past the part the host cancelled on");
+			assert.deepStrictEqual(
+				toolCallsOf(parts).map((call) => call.name),
+				row.calls
+			);
+		});
+	}
 });
 
 suite("provider/streaming reasoning-only empty responses", () => {

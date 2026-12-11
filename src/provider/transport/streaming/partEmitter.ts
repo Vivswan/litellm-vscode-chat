@@ -97,6 +97,8 @@ interface EmitterState {
 	 */
 	contentParts: number;
 	droppedReasoning: DroppedReasoning;
+	/** The request's token once bound; a harness feeding a decoder directly binds none, and nothing cancels it. */
+	token: vscode.CancellationToken | undefined;
 }
 
 /** Lazy so the display string resolves through the l10n bundle at throw time, not module load. */
@@ -119,6 +121,7 @@ function freshEmitterState(): EmitterState {
 		usage: undefined,
 		contentParts: 0,
 		droppedReasoning: freshDroppedReasoning(),
+		token: undefined,
 	};
 }
 
@@ -277,28 +280,54 @@ export class PartEmitter {
 		this._hostToolName = hostToolName;
 	}
 
-	private emit(part: vscode.LanguageModelResponsePart): void {
-		this._state.contentParts += 1;
+	/**
+	 * Once per request, before its first part. The host may cancel between two parts one event or one flush produces,
+	 * so the gate sits here and not at the decoders' call sites.
+	 */
+	bindCancellation(token: vscode.CancellationToken): void {
+		this._state.token = token;
+	}
+
+	/** False once the request's token cancelled: the part is dropped, with no log and no throw, and the host never sees it. */
+	private report(part: vscode.LanguageModelResponsePart): boolean {
+		if (this._state.token?.isCancellationRequested) {
+			return false;
+		}
 		this._progress.report(part);
+		return true;
+	}
+
+	/** A part the model produced, counted when the host got it; the callers may ignore the false of a dropped one. */
+	private emit(part: vscode.LanguageModelResponsePart): boolean {
+		if (!this.report(part)) {
+			return false;
+		}
+		this._state.contentParts += 1;
+		return true;
 	}
 
 	/**
 	 * Delta text streams as received: a chunk can split a value, so no mask here. The emitter masks only the Sources
 	 * trailer it builds whole (emitTrailers).
 	 */
-	emitText(text: string): void {
-		this.emit(new vscode.LanguageModelTextPart(text));
-		this._state.hasEmittedAssistantText = true;
+	emitText(text: string): boolean {
+		const emitted = this.emit(new vscode.LanguageModelTextPart(text));
+		if (emitted) {
+			this._state.hasEmittedAssistantText = true;
+		}
+		return emitted;
 	}
 
 	/** The refusal streams as assistant text; the one log per request says only that a refusal happened. */
 	emitRefusal(text: string): void {
+		if (!this.emitText(text)) {
+			return;
+		}
 		if (!this._state.loggedRefusal) {
 			this._state.loggedRefusal = true;
 			// No content: refusal text can echo user data into issue reports.
 			this._log("Model refused the request");
 		}
-		this.emitText(text);
 	}
 
 	/** Aggregate only (part count and character length); the reasoning text never reaches the logs. */
@@ -308,9 +337,9 @@ export class PartEmitter {
 	}
 
 	/**
-	 * Returns whether the host got the part; otherwise it counts as dropped reasoning. Thinking parts pass through
-	 * as-is: the host merges adjacent thinking parts itself, so ids minted here would risk colliding with wire ids or
-	 * the host's thinking-title cache.
+	 * Returns whether the host got the part; one no thinking class could build counts as dropped reasoning. Thinking
+	 * parts pass through as-is: the host merges adjacent thinking parts itself, so ids minted here would risk colliding
+	 * with wire ids or the host's thinking-title cache.
 	 */
 	emitThinking(thinking: ThinkingContent): boolean {
 		if (!this._thinkingPartCtor) {
@@ -330,8 +359,7 @@ export class PartEmitter {
 			return false;
 		}
 
-		this.emit(part);
-		return true;
+		return this.emit(part);
 	}
 
 	/** Once per request, when assistant text already went out: the spacer before the first structured tool call. */
@@ -339,8 +367,9 @@ export class PartEmitter {
 		if (this._state.emittedBeginToolCallsHint || !this._state.hasEmittedAssistantText) {
 			return;
 		}
-		this.emit(new vscode.LanguageModelTextPart(" "));
-		this._state.emittedBeginToolCallsHint = true;
+		if (this.emit(new vscode.LanguageModelTextPart(" "))) {
+			this._state.emittedBeginToolCallsHint = true;
+		}
 	}
 
 	/** The id is the server's when it minted one, else call_<n> from the shared source. */
@@ -370,14 +399,13 @@ export class PartEmitter {
 		}
 	}
 
-	/** Returns whether a part went out; a missing or throwing constructor drops the bytes. */
+	/** Returns whether a part went out; a missing or throwing constructor drops the bytes, and so does a cancel. */
 	emitDataPart(bytes: Uint8Array, mime: string): boolean {
 		const part = this.constructDataPart(bytes, mime);
 		if (!part) {
 			return false;
 		}
-		this.emit(part);
-		return true;
+		return this.emit(part);
 	}
 
 	/**
@@ -404,9 +432,7 @@ export class PartEmitter {
 	/** Decoration, not response: the trailers report around the contentParts count, so they never satisfy a check. */
 	private emitTrailers(): void {
 		if (this._state.citations.size > 0) {
-			this._progress.report(
-				new vscode.LanguageModelTextPart(`\n\nSources:\n${sourcesMarkdown(this._state.citations)}`)
-			);
+			this.report(new vscode.LanguageModelTextPart(`\n\nSources:\n${sourcesMarkdown(this._state.citations)}`));
 		}
 
 		// The retained usage trailer rides out as one DataPart with the bare mimeType "usage", the convention the
@@ -416,7 +442,7 @@ export class PartEmitter {
 			if (payload !== undefined && this._dataPartCtor) {
 				const part = this.constructDataPart(new TextEncoder().encode(JSON.stringify(payload)), "usage");
 				if (part !== undefined) {
-					this._progress.report(part);
+					this.report(part);
 				}
 			}
 		}

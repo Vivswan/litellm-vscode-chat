@@ -1133,9 +1133,9 @@ suite("provider/transport/responses stream decoder", () => {
 	const isTextPart = (part: vscode.LanguageModelResponsePart): boolean => part instanceof vscode.LanguageModelTextPart;
 	const isToolCallPart = (part: vscode.LanguageModelResponsePart): boolean =>
 		part instanceof vscode.LanguageModelToolCallPart;
-	// A user's stop lands as a cancel inside the progress callback. One read can buffer the terminal payload behind the
-	// text, and one terminal payload or one EOF flush can settle several calls, so the token is checked before each
-	// dispatch and between settlements, not only before the next read.
+	// A user's stop lands as a cancel inside the progress callback: between two parts one read, one terminal payload,
+	// or one EOF flush produces, and inside the spacer before the first call. The emitter drops every part from then
+	// on, whichever site asked for it; the decoder checks nothing per site.
 	const cancelsFromCallback: {
 		shape: string;
 		reads: Event[][];
@@ -1158,9 +1158,16 @@ suite("provider/transport/responses stream decoder", () => {
 			calls: [],
 		},
 		{
-			shape: "the first of two calls one terminal payload settles",
+			shape: "the spacer before the first call, which the terminal payload alone carries",
+			reads: [[text("partial"), TERMINAL_LOOKUP]],
+			cancelOn: (part) => part instanceof vscode.LanguageModelTextPart && part.value === " ",
+			text: "partial ",
+			calls: [],
+		},
+		{
+			shape: "the first of two calls one terminal payload settles, the second unparsable",
 			reads: [
-				[terminal("response.completed", [ALPHA_ITEM, { ...callItem("fc_b", "beta", '{"n":2}'), status: "completed" }])],
+				[terminal("response.completed", [ALPHA_ITEM, { ...callItem("fc_b", "beta", '{"q":'), status: "completed" }])],
 			],
 			cancelOn: isToolCallPart,
 			text: "",
@@ -1196,14 +1203,40 @@ suite("provider/transport/responses stream decoder", () => {
 
 			await h.stream.processStreamingResponse(sseStream(chunks), source.token);
 
-			assert.strictEqual(visibleTextOf(h.parts), row.text, "nothing past the part the host cancelled on, no spacer");
+			assert.strictEqual(visibleTextOf(h.parts), row.text, "nothing past the part the host cancelled on");
 			assert.deepStrictEqual(
 				toolCallsOf(h.parts).map((call) => call.name),
 				row.calls
 			);
 			assert.strictEqual(dataPartsOf(h.parts, "usage").length, 0, "a cancelled request has no trailers");
+			assert.strictEqual(
+				logsNamed(h, "Invalid JSON for tool call").length,
+				0,
+				"the calls behind the cancel are not logged as drops"
+			);
 		});
 	}
+
+	test("a cancel from the text's progress callback leaves the pending call unflushed at EOF: no part, no drop log, no flush error", async () => {
+		// The flush would log the unparsable leftovers as a drop, as the chat decoder does; here a cancelled request's
+		// end is silence.
+		const source = new vscode.CancellationTokenSource();
+		const h = harness({
+			onPart: (part) => {
+				if (isTextPart(part)) {
+					source.cancel();
+				}
+			},
+		});
+		const frames = sseOf([callAdded("fc_1", "lookup", 0), callArgs("fc_1", 0, '{"q":'), text("partial")]);
+
+		await h.stream.processStreamingResponse(sseStream(frames), source.token);
+
+		assert.strictEqual(visibleTextOf(h.parts), "partial");
+		assert.strictEqual(toolCallsOf(h.parts).length, 0);
+		assert.strictEqual(logsNamed(h, "Invalid JSON for tool call").length, 0, "the pending call is dropped unlogged");
+		assert.strictEqual(dataPartsOf(h.parts, "usage").length, 0);
+	});
 
 	// The format names the bytes, in the SDK's vocabulary (png, webp, jpeg, gif, svg); an absent one is the tool's
 	// documented default, png. svg rides as image/svg+xml, the mime the chat decoder's image gate admits too. Each row's
