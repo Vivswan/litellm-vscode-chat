@@ -183,7 +183,7 @@
 | `input_cost_per_token`、`output_cost_per_token`                                                                                                                       | 成本                      | 選擇器與儀表板中的[定價](#定價)                                                                                                                                                                                                                                                                       |
 | `cache_read_input_token_cost`、`cache_creation_input_token_cost`                                                                                                      | 成本                      | 快取定價數字                                                                                                                                                                                                                                                                                          |
 | `long_context_input_cost_per_token`、`long_context_output_cost_per_token`、`long_context_cache_read_input_token_cost`、`long_context_cache_creation_input_token_cost` | 成本                      | 長上下文分層定價。寫這些合成名稱即可; 探索會替您把 LiteLLM 帶門檻後綴的線上鍵 (`input_cost_per_token_above_200k_tokens` 等) 解析成它們                                                                                                                                                                |
-| `supports_prompt_caching`                                                                                                                                             | 布林                      | 是否放置提示快取標記 - 會改變請求內容的能力之一 (另外兩個是 `replay_reasoning_content` 與 `endpoint`); 標記只放在聊天補全上 ([端點](#端點))。該功能仍是雙重門控: [`chat.promptCaching` 設定](settings.md#提示快取)也必須開啟                                                                          |
+| `supports_prompt_caching`                                                                                                                                             | 布林                      | 是否放置提示快取標記 - 會改變請求內容的能力之一 (另外兩個是 `replay_reasoning_content` 與 `endpoint`)。該功能仍是雙重門控: [`chat.promptCaching` 設定](settings.md#提示快取)也必須開啟                                                                                                                |
 | `supports_pdf_input`、`supports_response_schema`                                                                                                                      | 布林                      | 目前什麼都不驅動: 兩者都會解析並顯示在[能力檢查器](#檢查器)中, 但不門控任何行為 - PDF 無論如何都送給每個模型 ([多模態輸入](#多模態輸入))                                                                                                                                                              |
 | `replay_reasoning_content`                                                                                                                                            | 布林                      | 每則回放的 assistant 訊息是否攜帶 `reasoning_content` 欄位: 該輪模型自己的未簽章推理, 該輪沒有推理時則為空字串。DeepSeek 的思考模式沒有它就拒絕使用工具的請求。LiteLLM 回報 `litellm_provider: deepseek` 時探索會自動開啟; 對以其他提供者名稱提供的 DeepSeek 模型請自己開啟, 對拒絕該欄位的模型則關閉 |
 | `supported_openai_params`                                                                                                                                             | 字串陣列                  | 清單中含 `reasoning_effort` 是 Thinking Effort 控制項在 `supports_reasoning` 之外的第二個訊號; 兩者中在更高優先層解析出的那個說了算, 平手時旗標勝出                                                                                                                                                   |
@@ -364,7 +364,7 @@
 | 工具            | `{ "type": "function", "function": { "name", "parameters" } }`                       | `{ "type": "function", "name", "parameters" }`                                           |
 | Thinking Effort | `"reasoning_effort": "high"`                                                         | `"reasoning": { "effort": "high", "summary": "auto" }`                                   |
 | 跨輪次的推理    | [`replay_reasoning_content`](#能力欄位) 開啟時, 重播的助理訊息帶 `reasoning_content` | 每個請求都帶 `"store": false` 與 `"include": ["reasoning.encrypted_content"]`            |
-| 您自己的參數    | 聊天形態, 原樣送出                                                                   | Responses 形態, 原樣送出 (`"reasoning": { "effort": "high" }`); 什麼都不轉換             |
+| 您自己的參數    | 聊天形態, 原樣送出                                                                   | Responses 形態, 原樣送出; 什麼都不轉換                                                   |
 
 提供者在每個端點上擁有的鍵列在[直通契約](#直通契約)下。對話如何變成 `input` 項:
 
@@ -387,7 +387,7 @@ Responses 模型上的推理:
 
 在 LiteLLM 這邊, `/v1/responses` 對 `openai` 與 `azure` 部署是原生的, 對自身沒有 Responses API 的提供者則經聊天補全橋接 ([LiteLLM: Responses API](https://docs.litellm.ai/docs/response_api))。帶自訂 `api_base` 的 `openai/` 部署會被原生轉送, 所以那裡只會說聊天補全的後端需要在它的 `litellm_params` 裡寫 `use_chat_completions_api: true`。
 
-Responses 請求上的 404 通常代表代理或模型沒有 `/v1/responses`: 給該模型改回 `endpoint: chat` ([疑難排解](troubleshooting.md#常見問題))。兩個端點上的請求都從不重試 ([逾時與重試](troubleshooting.md#逾時與重試))。
+Responses 請求上的 404 通常代表代理或模型沒有 `/v1/responses`: 給該模型改回 `endpoint: chat` ([疑難排解](troubleshooting.md#伺服器無法識別此請求回應了-404---它有回應-但不提供-litellm-api))。兩個端點上的請求都從不重試 ([逾時與重試](troubleshooting.md#逾時與重試))。
 
 ## 參數
 
@@ -578,7 +578,7 @@ temperature 刻意留在 `models.parameters` 中自由設定: 設定選單只能
 - **思考。**串流推理內容的模型 (thinking 區塊、`reasoning_content` 差量、Responses 模型的推理摘要) 會在 Copilot 的思考 UI 中隨到隨顯 - 在提供 thinking-part API 的 VS Code 組建上。在沒有它的組建上, 推理被捨棄並在輸出通道記說明, 只含推理的回覆會以一則要求更新 VS Code 的錯誤失敗; 見[疑難排解](troubleshooting.md#常見問題)。
 - **來源。**LiteLLM 路由回傳引用或搜尋結果的模型 (啟用網頁搜尋的路由) 會在回覆結尾得到一份按 URL 去重的來源清單。
 - **生成媒體。**在聊天中生成媒體的模型把它串流送回回覆: 生成的影像隨到隨呈現, 生成的音訊按每段話一個剪輯到達, 其轉錄文字作為一般文字串流顯示。延伸模組解碼不了、或 VS Code 組建顯示不了的媒體, 捨棄並在輸出通道記說明。
-- **Token 用量。**每個請求都向伺服器索取 token 用量, 回傳的計數 (提示、補全、總數, 以及伺服器回報時的快取與推理 token 明細) 傳給 Copilot 用於其用量顯示。只從回應中取出這些已知的數字計數; 原始用量記錄從不被整體轉送或記錄。伺服器端的支出與預算是另一個功能: [用量](usage.md#用量面板)。
+- **Token 用量。**聊天補全請求向伺服器索取 token 用量; 在 Responses 上, 計數隨最後一個事件到達, 無需選擇加入。回傳的計數 (提示、補全、總數, 以及有回報時的快取與推理 token 明細) 傳給 Copilot 用於其用量顯示。只取出這些計數; 原始用量記錄從不被整體轉送或記錄。伺服器端的支出與預算是另一個功能: [用量](usage.md#用量面板)。
 
 ## 檢查器
 

@@ -183,7 +183,7 @@
 | `input_cost_per_token`、`output_cost_per_token`                                                                                                                       | 成本                      | 选择器和仪表板中的[定价](#定价)                                                                                                                                                                                                                                                                         |
 | `cache_read_input_token_cost`、`cache_creation_input_token_cost`                                                                                                      | 成本                      | 缓存定价数字                                                                                                                                                                                                                                                                                            |
 | `long_context_input_cost_per_token`、`long_context_output_cost_per_token`、`long_context_cache_read_input_token_cost`、`long_context_cache_creation_input_token_cost` | 成本                      | 长上下文分层定价。写这些合成名即可; 发现会替你把 LiteLLM 带阈值后缀的线上键 (`input_cost_per_token_above_200k_tokens` 等) 解析成它们                                                                                                                                                                    |
-| `supports_prompt_caching`                                                                                                                                             | 布尔                      | 是否放置提示缓存标记 - 会改变请求内容的能力之一 (另外两个是 `replay_reasoning_content` 和 `endpoint`); 标记只放在聊天补全上 ([终结点](#终结点))。该功能仍是双重门控: [`chat.promptCaching` 设置](settings.md#提示缓存)也必须开启                                                                        |
+| `supports_prompt_caching`                                                                                                                                             | 布尔                      | 是否放置提示缓存标记 - 会改变请求内容的能力之一 (另外两个是 `replay_reasoning_content` 和 `endpoint`)。该功能仍是双重门控: [`chat.promptCaching` 设置](settings.md#提示缓存)也必须开启                                                                                                                  |
 | `supports_pdf_input`、`supports_response_schema`                                                                                                                      | 布尔                      | 目前什么都不驱动: 两者都会解析并显示在[能力检查器](#检查器)中, 但不门控任何行为 - PDF 无论如何都发给每个模型 ([多模态输入](#多模态输入))                                                                                                                                                                |
 | `replay_reasoning_content`                                                                                                                                            | 布尔                      | 每条回放的 assistant 消息是否携带 `reasoning_content` 字段: 该轮模型自己的未签名推理, 该轮没有推理时则为空字符串。DeepSeek 的思考模式没有它就拒绝使用工具的请求。LiteLLM 报告 `litellm_provider: deepseek` 时发现会自动开启; 对以其他提供方名称提供的 DeepSeek 模型请自己开启, 对拒绝该字段的模型则关闭 |
 | `supported_openai_params`                                                                                                                                             | 字符串数组                | 列表中含 `reasoning_effort` 是 Thinking Effort 控件在 `supports_reasoning` 之外的第二个信号; 两者中在更高优先级层解析出的那个说了算, 平局时标志胜出                                                                                                                                                     |
@@ -364,7 +364,7 @@
 | 工具            | `{ "type": "function", "function": { "name", "parameters" } }`                       | `{ "type": "function", "name", "parameters" }`                                           |
 | Thinking Effort | `"reasoning_effort": "high"`                                                         | `"reasoning": { "effort": "high", "summary": "auto" }`                                   |
 | 跨轮次的推理    | [`replay_reasoning_content`](#能力字段) 开启时, 重放的助手消息带 `reasoning_content` | 每个请求都带 `"store": false` 和 `"include": ["reasoning.encrypted_content"]`            |
-| 你自己的参数    | 聊天形态, 原样发出                                                                   | Responses 形态, 原样发出 (`"reasoning": { "effort": "high" }`); 什么都不转换             |
+| 你自己的参数    | 聊天形态, 原样发出                                                                   | Responses 形态, 原样发出; 什么都不转换                                                   |
 
 提供程序在每个终结点上拥有的键列在[透传契约](#透传契约)下。对话如何变成 `input` 项:
 
@@ -387,7 +387,7 @@ Responses 模型上的推理:
 
 在 LiteLLM 这边, `/v1/responses` 对 `openai` 和 `azure` 部署是原生的, 对自身没有 Responses API 的提供方则经聊天补全桥接 ([LiteLLM: Responses API](https://docs.litellm.ai/docs/response_api))。带自定义 `api_base` 的 `openai/` 部署会被原生转发, 所以那里只会说聊天补全的后端需要在它的 `litellm_params` 里写 `use_chat_completions_api: true`。
 
-Responses 请求上的 404 通常意味着代理或模型没有 `/v1/responses`: 给该模型改回 `endpoint: chat` ([故障排除](troubleshooting.md#常见问题))。两个终结点上的请求都从不重试 ([超时与重试](troubleshooting.md#超时与重试))。
+Responses 请求上的 404 通常意味着代理或模型没有 `/v1/responses`: 给该模型改回 `endpoint: chat` ([故障排除](troubleshooting.md#服务器无法识别此请求回答了-404---它有应答-但不提供-litellm-api))。两个终结点上的请求都从不重试 ([超时与重试](troubleshooting.md#超时与重试))。
 
 ## 参数
 
@@ -578,7 +578,7 @@ temperature 有意留在 `models.parameters` 中自由设置: 配置菜单只能
 - **思维。**流式输出推理内容的模型 (thinking 块、`reasoning_content` 增量、Responses 模型的推理摘要) 会在 Copilot 的思维 UI 中随到随显 - 在暴露 thinking-part API 的 VS Code 构建上。在没有它的构建上, 推理被丢弃并在输出通道记说明, 只含推理的回复会以一条要求更新 VS Code 的错误失败; 见[故障排除](troubleshooting.md#常见问题)。
 - **来源。**LiteLLM 路由返回引用或搜索结果的模型 (启用网络搜索的路由) 会在回复末尾得到一个按 URL 去重的来源列表。
 - **生成媒体。**在聊天中生成媒体的模型把它流式送回回复: 生成的图像随到随渲染, 生成的音频按每段话一个剪辑到达, 其转写作为普通文本流式显示。扩展解码不了、或 VS Code 构建显示不了的媒体, 丢弃并在输出通道记说明。
-- **Token 用量。**每个请求都向服务器索要 token 用量, 返回的计数 (提示、补全、总数, 以及服务器报告时的缓存与推理 token 明细) 传给 Copilot 用于其用量显示。只从响应中提取这些已知的数字计数; 原始用量记录从不被整体转发或记录。服务器侧的支出与预算是另一个功能: [用量](usage.md#用量面板)。
+- **Token 用量。**聊天补全请求向服务器索要 token 用量; 在 Responses 上, 计数随最后一个事件到达, 无需选择加入。返回的计数 (提示、补全、总数, 以及有报告时的缓存与推理 token 明细) 传给 Copilot 用于其用量显示。只提取这些计数; 原始用量记录从不被整体转发或记录。服务器侧的支出与预算是另一个功能: [用量](usage.md#用量面板)。
 
 ## 检查器
 
