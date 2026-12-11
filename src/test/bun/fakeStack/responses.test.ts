@@ -1,30 +1,35 @@
-import { describe, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, test } from "bun:test";
 import * as assert from "node:assert";
-import type { ResponseStreamEvent } from "openai/resources/responses/responses";
+import { once } from "node:events";
+import * as http from "node:http";
+import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { ResponsesEvent } from "../../../provider/transport/responses/wire";
 import { parseResponsesEvent } from "../../../provider/transport/responses/wire";
 import type { CommandContext } from "../../fakeStack/commands";
 import { COMMAND_SIGIL, dispatchCommand, fallbackReply } from "../../fakeStack/commands";
-import type { ResponsesState } from "../../fakeStack/responses";
+import type { ReasoningStamp, ResponsesRendering, ResponsesReply, ResponsesState } from "../../fakeStack/responses";
 import {
 	chatRequestOf,
 	createResponsesState,
 	ENCRYPTED_REASONING_PREFIX,
 	observeResponsesRequest,
+	playResponses,
 	renderResponses,
-	responsesScenario,
+	responsesReply,
 	responsesStats,
 } from "../../fakeStack/responses";
 import type { Scenario } from "../../scenarios";
 import { BUILTIN_SCENARIOS, collapseChunks } from "../../scenarios";
 
 /**
- * The fake's /v1/responses grammar is pinned from both sides without docker: every emitted event is typed as the
- * installed openai package's ResponseStreamEvent (an SDK rename fails the typecheck) and parses through the
- * extension's own parseResponsesEvent exactly where the decoder acts. Drifts this catches: a field the decoder reads
- * that the fake stopped sending, an event order the docker-responses-native leg would then misreport, a rendering
- * that disagrees with the chat route's own collapse of the same chunks, and the encrypted-reasoning round trip the
- * leg asserts through /_test/responses-stats.
+ * The fake's /v1/responses route is pinned from both sides without docker. Every reply travels over a loopback
+ * node:http socket, as the fake server plays it, and the tests read the bytes back through the extension's own event
+ * parser, exactly where the decoder acts; the rendering behind the bytes is typed against the
+ * installed openai package (an SDK rename fails the typecheck). Drifts this catches: a field the decoder reads that the
+ * fake stopped sending, an event order the docker-responses-native leg would then misreport, a rendering that disagrees
+ * with the chat route's own collapse of the same chunks, and the encrypted-reasoning round trip the leg asserts through
+ * /_test/responses-stats, stamps counted as they go out on the socket.
  */
 
 const scenarios = new Map<string, Scenario>(Object.entries(BUILTIN_SCENARIOS));
@@ -42,10 +47,27 @@ function isNamed(fields: Record<string, unknown>): fields is { name: string } {
 	return typeof fields.name === "string";
 }
 
+/** Frames of the paced scenarios go out this far apart: long enough for a peer to hang up between two of them. */
+const PACE_MS = 150;
+
+/** A paced stream whose stamped reasoning item closes in the third frame; `first` is the opening text. */
+function pacedStampAfterText(first: string): Scenario {
+	return {
+		type: "sse-abort",
+		tail: "no-done",
+		delayMs: PACE_MS,
+		chunks: [
+			chunk({ role: "assistant", content: first }),
+			chunk({ reasoning_content: "later thought" }),
+			chunk({ content: "last" }),
+		],
+	};
+}
+
 // Hand-authored shapes the built-in library lacks: parallel calls whose argument deltas interleave across chunks (chat
 // allows it), one call's argument deltas interleaved with text, a call the output limit cuts off before its arguments,
-// a reasoning-only stream that aborts, a usage trailer in OpenAI's cache-write spelling, and a finish reason that
-// names an inherited object property.
+// a reasoning-only stream that aborts, a paced stream whose stamped reasoning item closes two frames in, a usage
+// trailer in OpenAI's cache-write spelling, and a finish reason that names an inherited object property.
 scenarios.set("interleaved-calls", {
 	type: "sse",
 	chunks: [
@@ -79,6 +101,7 @@ scenarios.set("reasoning-then-drop", {
 	chunks: [chunk({ role: "assistant", reasoning_content: "Half a thought" })],
 	tail: "no-done",
 });
+scenarios.set("paced-stamp-after-text", pacedStampAfterText("first"));
 scenarios.set("usage-cache-write", {
 	type: "sse",
 	chunks: [
@@ -120,36 +143,136 @@ function responsesBody(text: string, extra: Record<string, unknown> = {}): Recor
 	};
 }
 
-interface Played {
+interface Serving {
+	reply: ResponsesReply;
+	state: ResponsesState;
+}
+
+/** The fake's side of one served request: its response, and the moment its socket closed, however it closed. */
+interface Served {
+	res: http.ServerResponse;
+	closed: Promise<void>;
+}
+
+/** What the next request to the loopback server gets; a test sets it right before it fetches. */
+let serving: Serving | undefined;
+
+/** The requests served so far, newest last, so a test can watch the fake's own view of a socket's death. */
+const served: Served[] = [];
+
+/** One loopback server for the file: the replies travel over a real socket, so a hang-up is a real one. */
+const server = http.createServer((_req, res) => {
+	assert.ok(serving, "a test set what to serve");
+	served.push({ res, closed: once(res, "close").then(() => undefined) });
+	playResponses(res, serving.reply, serving.state);
+});
+let baseUrl = "";
+
+beforeAll(async () => {
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/responses`;
+});
+
+afterAll(async () => {
+	server.closeAllConnections();
+	await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+afterEach(() => {
+	serving = undefined;
+	served.length = 0;
+});
+
+interface Opened {
 	state: ResponsesState;
 	/** The chat scenario the dispatcher chose. */
 	chat: Scenario;
-	/** What playScenario is handed for it. */
-	played: Scenario;
-	events: readonly ResponseStreamEvent[];
-	parsed: ReadonlyArray<ResponsesEvent | undefined>;
-	response: Record<string, unknown>;
+	/** What the route answers with. */
+	reply: ResponsesReply;
+	/** The peer's side of the socket, body unread. */
+	response: Response;
+	/** The rendering behind the reply, typed against the SDK; an abort never sends its tail. */
+	rendering: ResponsesRendering;
 }
 
-/** The fake's whole Responses path over one body: observe, dispatch, render, and the playback decision. */
-function play(body: Record<string, unknown>, state = createResponsesState()): Played {
+/** The fake's whole Responses path over one body, up to the socket: observe, dispatch, render, play, fetch. */
+async function open(body: Record<string, unknown>, state: ResponsesState): Promise<Opened> {
 	const request = observeResponsesRequest(state, body);
 	const context: CommandContext = { request: chatRequestOf(body), scenarios };
 	const chat = (dispatchCommand(context) ?? fallbackReply(context)).scenario;
-	const played = responsesScenario(chat, request, state);
+	const reply = responsesReply(chat, request);
 	const chunks = chat.type === "error" || chat.type === "raw" ? [] : chat.chunks;
-	const { events, response } = renderResponses(chunks, request);
-	return {
-		state,
-		chat,
-		played,
-		events,
-		parsed: events.map((event) => parseResponsesEvent(event)),
-		response: response as unknown as Record<string, unknown>,
-	};
+	const rendering = renderResponses(chunks, request);
+	serving = { reply, state };
+	// Bun's own fetch: the preload's happy-dom window swaps the global one for a same-origin-checking fetch.
+	const response = await Bun.fetch(baseUrl);
+	return { state, chat, reply, response, rendering };
 }
 
-function typesOf(events: readonly ResponseStreamEvent[]): string[] {
+function expectBody(response: Response): ReadableStream<Uint8Array> {
+	assert.ok(response.body, "the reply has a body");
+	return response.body;
+}
+
+/** The body as the peer read it, to a clean end; a connection the fake drops rejects, as it would for the extension. */
+async function bodyText(response: Response): Promise<string> {
+	return Buffer.from(await response.arrayBuffer()).toString("utf8");
+}
+
+interface DroppedBody {
+	/** What arrived before the drop. */
+	text: string;
+	/** The peer's read failed instead of ending: the fake destroyed the socket mid-body. */
+	dropped: boolean;
+}
+
+/** Reads a body the fake may drop mid-stream to its end: what arrived, and whether the read ended or failed. */
+async function readRest(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<DroppedBody> {
+	const chunks: Uint8Array[] = [];
+	let dropped = false;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) {
+				break;
+			}
+			chunks.push(value);
+		}
+	} catch {
+		dropped = true;
+	}
+	return { text: Buffer.concat(chunks).toString("utf8"), dropped };
+}
+
+function bodyUntilDrop(response: Response): Promise<DroppedBody> {
+	return readRest(expectBody(response).getReader());
+}
+
+interface Played extends Opened {
+	/** The body as the peer read it. */
+	body: string;
+	/** The body's SSE payloads, read through the extension's own framing and parsed by its own parser. */
+	payloads: Record<string, unknown>[];
+	parsed: ReadonlyArray<ResponsesEvent | undefined>;
+}
+
+/** The whole path, the body read to its clean end. */
+async function play(body: Record<string, unknown>, state = createResponsesState()): Promise<Played> {
+	const opened = await open(body, state);
+	const text = await bodyText(opened.response);
+	const payloads = opened.reply.type === "stream" ? payloadsOf(text) : [];
+	return { ...opened, body: text, payloads, parsed: payloads.map((payload) => parseResponsesEvent(payload)) };
+}
+
+/** The body's data payloads, each block's data line parsed as JSON. */
+function payloadsOf(body: string): Record<string, unknown>[] {
+	return body
+		.split("\n\n")
+		.filter((block) => block.startsWith("event: "))
+		.map((block) => JSON.parse(block.slice(block.indexOf("\ndata: ") + "\ndata: ".length)) as Record<string, unknown>);
+}
+
+function typesOf(events: ReadonlyArray<{ type: string }>): string[] {
 	return events.map((event) => event.type);
 }
 
@@ -157,10 +280,20 @@ function deltasOf(parsed: ReadonlyArray<ResponsesEvent | undefined>, type: strin
 	return parsed.flatMap((event) => (event?.type === type && "delta" in event ? [event.delta] : [])).join("");
 }
 
-function lastEvent(events: readonly ResponseStreamEvent[]): ResponseStreamEvent {
-	const last = events[events.length - 1];
-	assert.ok(last, "a rendering ends in an event");
-	return last;
+/** The function_call items the wire closed, in order, as the decoder reads them. */
+function callsDone(parsed: ReadonlyArray<ResponsesEvent | undefined>) {
+	return parsed.flatMap((event) =>
+		event?.type === "response.output_item.done" && event.item.type === "function_call" ? [event.item] : []
+	);
+}
+
+/** The argument deltas the wire carried, each with the item id it named. */
+function argumentDeltas(parsed: ReadonlyArray<ResponsesEvent | undefined>): Array<[string | undefined, string]> {
+	return parsed.flatMap((event) =>
+		event?.type === "response.function_call_arguments.delta"
+			? [[event.item_id, event.delta] as [string | undefined, string]]
+			: []
+	);
 }
 
 function reasoningDone(parsed: ReadonlyArray<ResponsesEvent | undefined>) {
@@ -169,20 +302,76 @@ function reasoningDone(parsed: ReadonlyArray<ResponsesEvent | undefined>) {
 	return done.item;
 }
 
+/** The final Response object a stream carried, as the peer read it. */
+function finalResponse(payloads: Record<string, unknown>[]): Record<string, unknown> {
+	const final = payloads[payloads.length - 1];
+	assert.ok(final?.type === "response.completed" || final?.type === "response.incomplete", "the stream closed");
+	return final.response as Record<string, unknown>;
+}
+
+/** The stamp a rendering minted, as the extension replays it: the item id with its encrypted_content. */
+function stampOf(rendering: ResponsesRendering): ReasoningStamp {
+	const stamps = rendering.response.output.flatMap((item) =>
+		item.type === "reasoning" && typeof item.encrypted_content === "string"
+			? [{ id: item.id, encrypted_content: item.encrypted_content }]
+			: []
+	);
+	assert.strictEqual(stamps.length, 1, "one stamped reasoning item");
+	return stamps[0] as ReasoningStamp;
+}
+
+/** The input item that hands a stamp back, as shared/conversion/messages.ts renders a replayed thinking part. */
+function replayItem(stamp: ReasoningStamp): Record<string, unknown> {
+	return { type: "reasoning", summary: [], ...stamp };
+}
+
+/** The stamp the rendering of a body on a fresh fake would mint, no socket involved. */
+function stampIfRendered(body: Record<string, unknown>): ReasoningStamp {
+	const state = createResponsesState();
+	const request = observeResponsesRequest(state, body);
+	const context: CommandContext = { request: chatRequestOf(body), scenarios };
+	const chat = (dispatchCommand(context) ?? fallbackReply(context)).scenario;
+	assert.ok(chat.type !== "error" && chat.type !== "raw");
+	return stampOf(renderResponses(chat.chunks, request));
+}
+
+function streamScenario(reply: ResponsesReply): Extract<Scenario, { type: "raw" }> {
+	assert.strictEqual(reply.type, "stream");
+	return (reply as Extract<ResponsesReply, { type: "stream" }>).scenario;
+}
+
 /** The frames are latin1 spellings of UTF-8 bytes; this reads them back as the wire text. */
-function frameText(scenario: Scenario): string[] {
-	assert.strictEqual(scenario.type, "raw");
-	return (scenario as { frames: string[] }).frames.map((frame) => Buffer.from(frame, "latin1").toString("utf8"));
+function frameText(reply: ResponsesReply): string[] {
+	return streamScenario(reply).frames.map((frame) => Buffer.from(frame, "latin1").toString("utf8"));
 }
 
 function chunkCount(scenario: Scenario): number {
 	return (scenario as { chunks: unknown[] }).chunks.length;
 }
 
+function lastServed(): Served {
+	const last = served[served.length - 1];
+	assert.ok(last, "the server answered a request");
+	return last;
+}
+
+/**
+ * Reads the first frame of a paced stream, then hangs up (cancelling the body closes the connection) and waits for
+ * the fake's socket to close; runPaced then writes nothing more. Returns the first frame's text.
+ */
+async function readFirstFrameThenHangUp(opened: Opened): Promise<string> {
+	const reader = expectBody(opened.response).getReader();
+	const first = await reader.read();
+	assert.ok(first.value, "the first frame arrived");
+	await reader.cancel();
+	await lastServed().closed;
+	return new TextDecoder().decode(first.value);
+}
+
 describe("fakeStack responses: the event grammar per scenario kind", () => {
-	test("a text reply streams one message item in OpenAI's order and the decoder reads the deltas back", () => {
-		const { events, parsed } = play(responsesBody(`${COMMAND_SIGIL}echo:hello native world`));
-		const types = typesOf(events);
+	test("a text reply streams one message item in OpenAI's order and the decoder reads the deltas back", async () => {
+		const { payloads, parsed, rendering } = await play(responsesBody(`${COMMAND_SIGIL}echo:hello native world`));
+		const types = typesOf(payloads as Array<{ type: string }>);
 		assert.deepStrictEqual(types.slice(0, 5), [
 			"response.created",
 			"response.in_progress",
@@ -202,18 +391,20 @@ describe("fakeStack responses: the event grammar per scenario kind", () => {
 			types.filter((type) => type === "response.output_text.delta").length > 1,
 			"the command's own chunking survives as several deltas"
 		);
+		assert.deepStrictEqual(types, typesOf(rendering.events), "the wire carries the rendering's events, in order");
 		assert.deepStrictEqual(
-			events.map((event) => event.sequence_number),
-			events.map((_, index) => index),
+			payloads.map((payload) => payload.sequence_number),
+			payloads.map((_, index) => index),
 			"sequence numbers count the events from zero"
 		);
+		assert.ok(lastServed().res.writableEnded, "the fake ended the response cleanly");
 	});
 
-	test("a tool call streams one function_call item the decoder tracks from added to done", () => {
-		const { events, parsed } = play(
+	test("a tool call streams one function_call item the decoder tracks from added to done", async () => {
+		const { payloads, parsed } = await play(
 			responsesBody(`${COMMAND_SIGIL}tool:get_weather {"location":"Paris"}`, { tools: [WEATHER_TOOL] })
 		);
-		assert.deepStrictEqual(typesOf(events), [
+		assert.deepStrictEqual(typesOf(payloads as Array<{ type: string }>), [
 			"response.created",
 			"response.in_progress",
 			"response.output_item.added",
@@ -234,73 +425,63 @@ describe("fakeStack responses: the event grammar per scenario kind", () => {
 		assert.strictEqual(done.item.call_id, "call_fake_0");
 	});
 
-	test("parallel calls whose argument deltas interleave across chunks stay two items, each with its whole arguments", () => {
-		const { response, parsed } = play(responsesBody(`${COMMAND_SIGIL}play:interleaved-calls`));
-		const output = response.output as Array<Record<string, unknown>>;
+	test("parallel calls whose argument deltas interleave across chunks stay two items, each with its whole arguments", async () => {
+		const { parsed } = await play(responsesBody(`${COMMAND_SIGIL}play:interleaved-calls`));
+		const [first, second] = callsDone(parsed);
 		assert.deepStrictEqual(
-			output.map((item) => [item.type, item.call_id, item.arguments]),
+			callsDone(parsed).map((item) => [item.call_id, item.arguments]),
 			[
-				["function_call", "call_a", '{"x":1}'],
-				["function_call", "call_b", '{"x":2}'],
+				["call_a", '{"x":1}'],
+				["call_b", '{"x":2}'],
 			]
 		);
-		const deltas = parsed.flatMap((event) =>
-			event?.type === "response.function_call_arguments.delta" ? [[event.item_id, event.delta]] : []
-		);
-		assert.deepStrictEqual(deltas, [
-			["fc_0", '{"x":'],
-			["fc_1", '{"x":'],
-			["fc_0", "1}"],
-			["fc_1", "2}"],
+		assert.deepStrictEqual(argumentDeltas(parsed), [
+			[first?.id, '{"x":'],
+			[second?.id, '{"x":'],
+			[first?.id, "1}"],
+			[second?.id, "2}"],
 		]);
 	});
 
-	test("one call's argument deltas interleaved with text stay one item under its chat index, whole arguments and all", () => {
+	test("one call's argument deltas interleaved with text stay one item under its chat index, whole arguments and all", async () => {
 		// The chat fold reads this as one call with {"x":1}; a renderer that closed the call when the text resumed would
 		// hand the decoder two broken calls, {"x": and 1}, and the request would fail on a reply chat completes.
-		const { response, parsed } = play(responsesBody(`${COMMAND_SIGIL}play:call-around-text`));
-		const output = response.output as Array<Record<string, unknown>>;
+		const { parsed } = await play(responsesBody(`${COMMAND_SIGIL}play:call-around-text`));
+		const [only, ...more] = callsDone(parsed);
+		assert.deepStrictEqual(more, [], "one call");
 		assert.deepStrictEqual(
-			output.map((item) => [item.type, item.id, item.call_id ?? null, item.arguments ?? null]),
-			[
-				["message", "msg_0", null, null],
-				["function_call", "fc_1", "call_x", '{"x":1}'],
-				["message", "msg_2", null, null],
-			]
+			{ call_id: only?.call_id, name: only?.name, arguments: only?.arguments },
+			{ call_id: "call_x", name: "get_weather", arguments: '{"x":1}' }
 		);
-		const deltas = parsed.flatMap((event) =>
-			event?.type === "response.function_call_arguments.delta" ? [[event.item_id, event.delta]] : []
-		);
-		assert.deepStrictEqual(deltas, [
-			["fc_1", '{"x":'],
-			["fc_1", "1}"],
+		assert.deepStrictEqual(argumentDeltas(parsed), [
+			[only?.id, '{"x":'],
+			[only?.id, "1}"],
 		]);
 		assert.strictEqual(deltasOf(parsed, "response.output_text.delta"), "text start text end");
 	});
 
-	test("a call the output limit cut off closes as incomplete, the status the decoder drops instead of running it with {}", () => {
+	test("a call the output limit cut off closes as incomplete, the status the decoder drops instead of running it with {}", async () => {
 		// processor.ts completeCall: an incomplete function_call item is counted for the output-limit error, never emitted;
 		// a completed one with empty arguments runs as a no-argument call. The fake must say which one it rendered.
-		const cut = play(responsesBody(`${COMMAND_SIGIL}play:call-cut-by-length`));
-		const cutDone = cut.parsed.find((event) => event?.type === "response.output_item.done");
-		assert.ok(cutDone?.type === "response.output_item.done" && cutDone.item.type === "function_call");
+		const cut = await play(responsesBody(`${COMMAND_SIGIL}play:call-cut-by-length`));
 		assert.deepStrictEqual(
-			{ status: cutDone.item.status, arguments: cutDone.item.arguments },
-			{ status: "incomplete", arguments: "" }
+			callsDone(cut.parsed).map((item) => ({ status: item.status, arguments: item.arguments })),
+			[{ status: "incomplete", arguments: "" }]
 		);
 		const incomplete = cut.parsed[cut.parsed.length - 1];
 		assert.ok(incomplete?.type === "response.incomplete");
 		assert.deepStrictEqual(incomplete.response.incomplete_details, { reason: "max_output_tokens" });
 
-		const completed = play(responsesBody(`${COMMAND_SIGIL}play:tool-call-empty-args`));
-		const completedDone = completed.parsed.find((event) => event?.type === "response.output_item.done");
-		assert.ok(completedDone?.type === "response.output_item.done" && completedDone.item.type === "function_call");
-		assert.strictEqual(completedDone.item.status, "completed");
+		const completed = await play(responsesBody(`${COMMAND_SIGIL}play:tool-call-empty-args`));
+		assert.deepStrictEqual(
+			callsDone(completed.parsed).map((item) => item.status),
+			["completed"]
+		);
 	});
 
-	test("the second tool turn arrives as function_call and function_call_output items and still summarizes", () => {
+	test("the second tool turn arrives as function_call and function_call_output items and still summarizes", async () => {
 		const command = `${COMMAND_SIGIL}tool:get_weather {"location":"Paris"}`;
-		const { parsed } = play(
+		const { parsed } = await play(
 			responsesBody(command, {
 				input: [
 					{ role: "user", content: command },
@@ -313,9 +494,9 @@ describe("fakeStack responses: the event grammar per scenario kind", () => {
 		assert.strictEqual(deltasOf(parsed, "response.output_text.delta"), "tool get_weather returned: sunny in Paris");
 	});
 
-	test("a reasoning reply streams a reasoning item ahead of the message item", () => {
-		const { events, parsed } = play(responsesBody(`${COMMAND_SIGIL}think:2`));
-		assert.deepStrictEqual(typesOf(events).slice(0, 10), [
+	test("a reasoning reply streams a reasoning item ahead of the message item", async () => {
+		const { payloads, parsed } = await play(responsesBody(`${COMMAND_SIGIL}think:2`));
+		assert.deepStrictEqual(typesOf(payloads as Array<{ type: string }>).slice(0, 10), [
 			"response.created",
 			"response.in_progress",
 			"response.output_item.added",
@@ -337,8 +518,8 @@ describe("fakeStack responses: the event grammar per scenario kind", () => {
 		assert.deepStrictEqual(done.summary, [{ text: "Thinking step 1 of 2. Thinking step 2 of 2. " }]);
 	});
 
-	test("a usage trailer lands on response.completed under the Responses names, cache counts from either spelling", () => {
-		const detailed = play(responsesBody(`${COMMAND_SIGIL}play:usage-token-details`));
+	test("a usage trailer lands on response.completed under the Responses names, cache counts from either spelling", async () => {
+		const detailed = await play(responsesBody(`${COMMAND_SIGIL}play:usage-token-details`));
 		const completed = detailed.parsed[detailed.parsed.length - 1];
 		assert.ok(completed?.type === "response.completed");
 		assert.deepStrictEqual(completed.response.usage, {
@@ -349,70 +530,77 @@ describe("fakeStack responses: the event grammar per scenario kind", () => {
 			output_tokens_details: { reasoning_tokens: 40 },
 		});
 
-		const cacheDetails = (played: Played): unknown =>
-			(played.response.usage as { input_tokens_details: unknown }).input_tokens_details;
-		assert.deepStrictEqual(cacheDetails(play(responsesBody(`${COMMAND_SIGIL}play:usage-cache-write`))), {
-			cached_tokens: 9,
-			cache_write_tokens: 7,
-		});
-		assert.deepStrictEqual(cacheDetails(play(responsesBody(`${COMMAND_SIGIL}play:usage-with-cache-tokens`))), {
+		// OpenAI's nested cache_write_tokens and LiteLLM's root cache_creation_input_tokens both reach the wire as the
+		// Responses cache_write_tokens, read off the raw payload: the extension's Responses parser keeps cached_tokens alone,
+		// so the write count is the fake's contract, not its.
+		const cacheDetails = async (name: string): Promise<unknown> => {
+			const { payloads } = await play(responsesBody(`${COMMAND_SIGIL}play:${name}`));
+			const usage = finalResponse(payloads).usage as { input_tokens_details: unknown };
+			return usage.input_tokens_details;
+		};
+		assert.deepStrictEqual(await cacheDetails("usage-cache-write"), { cached_tokens: 9, cache_write_tokens: 7 });
+		assert.deepStrictEqual(await cacheDetails("usage-with-cache-tokens"), {
 			cached_tokens: 50,
 			cache_write_tokens: 150,
 		});
 	});
 
-	test("without a usage trailer response.completed carries no usage", () => {
-		const { parsed } = play(responsesBody(`${COMMAND_SIGIL}play:text-only`));
+	test("without a usage trailer response.completed carries no usage", async () => {
+		const { parsed } = await play(responsesBody(`${COMMAND_SIGIL}play:text-only`));
 		const completed = parsed[parsed.length - 1];
 		assert.ok(completed?.type === "response.completed");
 		assert.strictEqual(completed.response.usage, undefined);
 	});
 
-	test("finish_reason length closes the open message incomplete and ends in response.incomplete naming max_output_tokens; an unknown reason completes", () => {
-		const { events, parsed } = play(responsesBody(`${COMMAND_SIGIL}play:finish-length`));
-		assert.strictEqual(lastEvent(events).type, "response.incomplete");
+	test("finish_reason length closes the open message incomplete and ends in response.incomplete naming max_output_tokens; an unknown reason completes", async () => {
+		const { payloads, parsed } = await play(responsesBody(`${COMMAND_SIGIL}play:finish-length`));
 		const incomplete = parsed[parsed.length - 1];
 		assert.ok(incomplete?.type === "response.incomplete");
 		assert.deepStrictEqual(incomplete.response.incomplete_details, { reason: "max_output_tokens" });
-		const messageDone = events.find((event) => event.type === "response.output_item.done");
-		assert.ok(messageDone?.type === "response.output_item.done" && messageDone.item.type === "message");
-		assert.strictEqual(messageDone.item.status, "incomplete");
+		const messageDone = payloads.find((payload) => payload.type === "response.output_item.done") as {
+			item: { type: string; status: string };
+		};
+		assert.deepStrictEqual(
+			{ type: messageDone.item.type, status: messageDone.item.status },
+			{ type: "message", status: "incomplete" }
+		);
 
-		const inherited = play(responsesBody(`${COMMAND_SIGIL}play:finish-tostring`));
-		assert.strictEqual(lastEvent(inherited.events).type, "response.completed");
+		const inherited = await play(responsesBody(`${COMMAND_SIGIL}play:finish-tostring`));
+		assert.strictEqual(inherited.payloads[inherited.payloads.length - 1]?.type, "response.completed");
 	});
 
-	test("a refusal streams as a refusal content part", () => {
-		const { events, parsed } = play(responsesBody(`${COMMAND_SIGIL}play:refusal`));
-		assert.ok(typesOf(events).includes("response.refusal.delta"));
+	test("a refusal streams as a refusal content part", async () => {
+		const { payloads, parsed } = await play(responsesBody(`${COMMAND_SIGIL}play:refusal`));
+		assert.ok(typesOf(payloads as Array<{ type: string }>).includes("response.refusal.delta"));
 		assert.strictEqual(deltasOf(parsed, "response.refusal.delta"), "I cannot help with that request.");
 	});
 
 	test("every built-in stream scenario renders the text, refusal, and tool calls the chat route's collapse yields", () => {
 		// collapseChunks is the chat route's independent fold of the same chunks; the two routes must agree on what a
 		// scenario says, or a docker leg would pass on one route and fail on the other. The collapse reads string
-		// content only, so the two scenarios whose text rides content parts have no chat oracle here.
+		// content only, so the two scenarios whose text rides content parts have no chat oracle here. The rendering
+		// alone is compared: the wire carries it event for event (the text-reply test above pins that).
 		const partContentScenarios = new Set(["structured-content", "structured-content-mixed"]);
 		for (const [name, scenario] of Object.entries(BUILTIN_SCENARIOS)) {
 			if (scenario.type === "error" || scenario.type === "raw" || partContentScenarios.has(name)) {
 				continue;
 			}
-			const { response } = play(responsesBody(`${COMMAND_SIGIL}play:${name}`));
+			const state = createResponsesState();
+			const request = observeResponsesRequest(state, responsesBody(`${COMMAND_SIGIL}play:${name}`));
+			const { response } = renderResponses(scenario.chunks, request);
 			const message = (collapseChunks(scenario.chunks).choices as Array<{ message: Record<string, unknown> }>)[0]
 				?.message as {
 				content: string;
 				refusal?: string;
 				tool_calls?: Array<{ id: string; type: string; function: { name: string; arguments: string } }>;
 			};
-			const output = response.output as Array<Record<string, unknown>>;
-			assert.strictEqual(response.output_text, message.content, `${name}: the message text`);
-			const refusals = output
-				.filter((item) => item.type === "message")
-				.flatMap((item) => item.content as Array<{ type: string; refusal?: string }>)
-				.flatMap((part) => (part.type === "refusal" ? [part.refusal] : []));
+			const messageParts = response.output.flatMap((item) => (item.type === "message" ? item.content : []));
+			const text = messageParts.flatMap((part) => (part.type === "output_text" ? [part.text] : [])).join("");
+			assert.strictEqual(text, message.content, `${name}: the message text`);
+			const refusals = messageParts.flatMap((part) => (part.type === "refusal" ? [part.refusal] : []));
 			assert.strictEqual(refusals.join(""), message.refusal ?? "", `${name}: the refusal`);
 			assert.deepStrictEqual(
-				output
+				response.output
 					.filter((item) => item.type === "function_call")
 					.map((item) => ({
 						id: item.call_id,
@@ -427,38 +615,77 @@ describe("fakeStack responses: the event grammar per scenario kind", () => {
 });
 
 describe("fakeStack responses: the encrypted-reasoning round trip", () => {
-	test("store: false alone returns the reasoning item with the fake's stamp, OpenAI's stateless default", () => {
-		const { parsed, state } = play(responsesBody(`${COMMAND_SIGIL}think:1`, { include: [] }));
+	test("store: false alone returns the reasoning item with the fake's stamp, OpenAI's stateless default", async () => {
+		const { parsed, state } = await play(responsesBody(`${COMMAND_SIGIL}think:1`, { include: [] }));
 		assert.ok(reasoningDone(parsed).encrypted_content?.startsWith(ENCRYPTED_REASONING_PREFIX), "the stamp's prefix");
 		assert.strictEqual(state.encryptedReasoningIssued, 1);
 	});
 
-	test("the legacy include still asks for it on a stored request", () => {
-		const { parsed, state } = play(responsesBody(`${COMMAND_SIGIL}think:1`, { store: true }));
+	test("the legacy include still asks for it on a stored request", async () => {
+		const { parsed, state } = await play(responsesBody(`${COMMAND_SIGIL}think:1`, { store: true }));
 		assert.ok(reasoningDone(parsed).encrypted_content?.startsWith(ENCRYPTED_REASONING_PREFIX), "the stamp's prefix");
 		assert.strictEqual(state.encryptedReasoningIssued, 1);
 	});
 
-	test("a stored request without the include gets no encrypted_content and nothing is counted as issued", () => {
-		const { parsed, state } = play(responsesBody(`${COMMAND_SIGIL}think:1`, { store: true, include: [] }));
+	test("a stored request without the include gets no encrypted_content and nothing is counted as issued", async () => {
+		const { parsed, state } = await play(responsesBody(`${COMMAND_SIGIL}think:1`, { store: true, include: [] }));
 		assert.strictEqual(reasoningDone(parsed).encrypted_content, undefined);
 		assert.strictEqual(state.encryptedReasoningIssued, 0);
 	});
 
-	test("a stamp an abort withholds is never issued, so replaying it counts as foreign", () => {
-		const state = createResponsesState();
-		const dropped = play(responsesBody(`${COMMAND_SIGIL}play:reasoning-then-drop`), state);
-		assert.ok(!frameText(dropped.played).join("").includes("encrypted_content"), "nothing stamped went out");
-		const stamp = reasoningDone(dropped.parsed).encrypted_content;
-		assert.ok(stamp, "the rendering would have stamped the item the abort withheld");
+	test("a stamp counts as issued when its frame goes out, not when the reply is built: a peer that hangs up first never gets one", async () => {
+		// The stamp rides the third frame, where the reasoning item closes. The peer reads the first frame and hangs up,
+		// so the stamp is never issued, and a later request handing it back is foreign, as a client that never saw the
+		// bytes would be.
+		const hungUp = createResponsesState();
+		const dropped = await open(responsesBody(`${COMMAND_SIGIL}play:paced-stamp-after-text`), hungUp);
+		const first = await readFirstFrameThenHangUp(dropped);
+		assert.ok(first.startsWith("event: response.created\n"));
+		await sleep(PACE_MS * 3);
+		assert.strictEqual(hungUp.encryptedReasoningIssued, 0, "the hang-up stopped the stream before the stamp");
+		const stamp = stampOf(dropped.rendering);
+		assert.strictEqual(stamp.id, "rs_1", "the stamp the third frame would have carried");
 
-		play(
-			responsesBody(`${COMMAND_SIGIL}echo:next`, {
-				input: [
-					{ type: "reasoning", id: "rs_0", summary: [], encrypted_content: stamp },
-					{ role: "user", content: "x" },
-				],
-			}),
+		await play(
+			responsesBody(`${COMMAND_SIGIL}echo:next`, { input: [replayItem(stamp), { role: "user", content: "x" }] }),
+			hungUp
+		);
+		assert.deepStrictEqual(responsesStats(hungUp), {
+			requests: 2,
+			encryptedReasoningIssued: 0,
+			encryptedReasoningReplayed: 0,
+			encryptedReasoningForeign: 1,
+			lastReplayed: [],
+		});
+
+		// The control: the same stream read to its end issues the stamp, and only once its frame has gone out.
+		const kept = createResponsesState();
+		const played = await open(responsesBody(`${COMMAND_SIGIL}play:paced-stamp-after-text`), kept);
+		const keptReader = expectBody(played.response).getReader();
+		await keptReader.read();
+		assert.strictEqual(kept.encryptedReasoningIssued, 0, "the first frame carries no stamp");
+		const rest = await readRest(keptReader);
+		assert.ok(!rest.dropped, "the stream ended cleanly");
+		assert.strictEqual(kept.encryptedReasoningIssued, 1, "the stamp went out with its frame");
+		assert.ok(rest.text.includes(stampOf(played.rendering).encrypted_content), "the peer read the stamp");
+	});
+
+	test("a stamp spelled inside assistant text is text: only the frame whose reasoning item carries it issues it", async () => {
+		// The stamp is deterministic, so the opening text can quote the very bytes the third frame will carry as an item.
+		// The peer reads that first frame and hangs up: a watch that searched each write for a scheduled stamp would
+		// count the quote as the issue; frame attribution counts nothing, since the stamped frame never went out.
+		const quoted = stampIfRendered(responsesBody(`${COMMAND_SIGIL}play:paced-stamp-after-text`));
+		scenarios.set("paced-quoted-stamp", pacedStampAfterText(`quoting ${quoted.encrypted_content} in text`));
+		const state = createResponsesState();
+		const opened = await open(responsesBody(`${COMMAND_SIGIL}play:paced-quoted-stamp`), state);
+		assert.deepStrictEqual(stampOf(opened.rendering), quoted, "the same stamp the text quotes");
+		const first = await readFirstFrameThenHangUp(opened);
+		assert.ok(first.includes(quoted.encrypted_content), "the quote went out in the first frame, as text");
+		await sleep(PACE_MS * 3);
+		assert.strictEqual(state.encryptedReasoningIssued, 0);
+
+		await play(
+			responsesBody(`${COMMAND_SIGIL}echo:next`, { input: [replayItem(quoted), { role: "user", content: "x" }] }),
 			state
 		);
 		assert.deepStrictEqual(responsesStats(state), {
@@ -466,23 +693,53 @@ describe("fakeStack responses: the encrypted-reasoning round trip", () => {
 			encryptedReasoningIssued: 0,
 			encryptedReasoningReplayed: 0,
 			encryptedReasoningForeign: 1,
+			lastReplayed: [],
 		});
 	});
 
-	test("only a stamp the fake sent counts as a replay; a corrupted or foreign one counts as foreign", () => {
+	test("a stamp an abort withholds is never issued, so replaying it counts as foreign", async () => {
 		const state = createResponsesState();
-		const first = play(responsesBody(`${COMMAND_SIGIL}think:1`), state);
-		const stamp = reasoningDone(first.parsed).encrypted_content;
-		assert.ok(stamp);
+		const dropped = await play(responsesBody(`${COMMAND_SIGIL}play:reasoning-then-drop`), state);
+		assert.ok(!dropped.body.includes("encrypted_content"), "nothing stamped went out");
+		const stamp = stampOf(dropped.rendering);
 
-		play(
+		await play(
+			responsesBody(`${COMMAND_SIGIL}echo:next`, { input: [replayItem(stamp), { role: "user", content: "x" }] }),
+			state
+		);
+		assert.deepStrictEqual(responsesStats(state), {
+			requests: 2,
+			encryptedReasoningIssued: 0,
+			encryptedReasoningReplayed: 0,
+			encryptedReasoningForeign: 1,
+			lastReplayed: [],
+		});
+	});
+
+	test("every issue mints its own stamp: two turns of the same reasoning text never share one", async () => {
+		// A real ciphertext differs per response; a stamp that depended on the summary text alone would let an earlier
+		// turn's bytes pass as a replay of a later one, and the docker leg could not pin which item came back.
+		const state = createResponsesState();
+		const first = stampOf((await play(responsesBody(`${COMMAND_SIGIL}think:2`), state)).rendering);
+		const second = stampOf((await play(responsesBody(`${COMMAND_SIGIL}think:2`), state)).rendering);
+		assert.strictEqual(first.id, second.id, "the same item id on both turns");
+		assert.notStrictEqual(first.encrypted_content, second.encrypted_content);
+		assert.strictEqual(state.encryptedReasoningIssued, 2);
+	});
+
+	test("only the exact pair the fake issued counts as a replay: another id, a corrupted or foreign stamp are foreign", async () => {
+		const state = createResponsesState();
+		const stamp = stampOf((await play(responsesBody(`${COMMAND_SIGIL}think:1`), state)).rendering);
+
+		await play(
 			responsesBody(`${COMMAND_SIGIL}echo:next`, {
 				input: [
 					{ role: "user", content: `${COMMAND_SIGIL}think:1` },
-					{ type: "reasoning", id: "rs_0", summary: [], encrypted_content: stamp },
-					{ type: "reasoning", id: "rs_0", summary: [], encrypted_content: `${ENCRYPTED_REASONING_PREFIX}garbled` },
+					replayItem(stamp),
+					replayItem({ id: "rs_9", encrypted_content: stamp.encrypted_content }),
+					replayItem({ id: stamp.id, encrypted_content: `${ENCRYPTED_REASONING_PREFIX}garbled` }),
 					{ role: "assistant", content: "Finished thinking in 1 steps." },
-					{ type: "reasoning", id: "rs_x", summary: [], encrypted_content: "gAAAA-from-another-server" },
+					replayItem({ id: "rs_x", encrypted_content: "gAAAA-from-another-server" }),
 					{ role: "user", content: `${COMMAND_SIGIL}echo:next` },
 				],
 			}),
@@ -492,68 +749,93 @@ describe("fakeStack responses: the encrypted-reasoning round trip", () => {
 			requests: 2,
 			encryptedReasoningIssued: 1,
 			encryptedReasoningReplayed: 1,
-			encryptedReasoningForeign: 2,
+			encryptedReasoningForeign: 3,
+			lastReplayed: [stamp],
 		});
+	});
+
+	test("lastReplayed is the latest request's alone", async () => {
+		const state = createResponsesState();
+		const stamp = stampOf((await play(responsesBody(`${COMMAND_SIGIL}think:1`), state)).rendering);
+		await play(
+			responsesBody(`${COMMAND_SIGIL}echo:one`, { input: [replayItem(stamp), { role: "user", content: "x" }] }),
+			state
+		);
+		assert.deepStrictEqual(responsesStats(state).lastReplayed, [stamp]);
+		await play(responsesBody(`${COMMAND_SIGIL}echo:two`), state);
+		assert.deepStrictEqual(responsesStats(state).lastReplayed, []);
+		assert.strictEqual(state.encryptedReasoningReplayed, 1, "the counter keeps growing");
 	});
 });
 
-describe("fakeStack responses: what playScenario is handed", () => {
-	test("a streaming reply is verbatim SSE frames, one per chat chunk, each event an event line and a data line, no [DONE]", () => {
-		const { played, chat } = play(responsesBody(`${COMMAND_SIGIL}echo:café`));
-		assert.strictEqual(played.type, "raw");
-		assert.strictEqual((played as { headers: Record<string, string> }).headers["Content-Type"], "text/event-stream");
-		const frames = frameText(played);
+describe("fakeStack responses: what goes out on the socket", () => {
+	test("a streaming reply is verbatim SSE frames, one per chat chunk, each event an event line and a data line, no [DONE]", async () => {
+		// An e-acute is two UTF-8 bytes; the frames spell bytes as latin1 characters, and the peer must read it back whole.
+		const text = "café";
+		const { response, body, reply, chat, payloads } = await play(responsesBody(`${COMMAND_SIGIL}echo:${text}`));
+		assert.strictEqual(response.status, 200);
+		assert.strictEqual(response.headers.get("content-type"), "text/event-stream");
+		const frames = frameText(reply);
+		assert.strictEqual(body, frames.join(""), "the frames went out as written");
 		assert.strictEqual(frames.length, chunkCount(chat), "one frame per chat chunk keeps a paced scenario's pacing");
 		assert.match(frames[0] ?? "", /^event: response\.created\ndata: \{.*\}\n\nevent: response\.in_progress\n/s);
 		assert.match(frames[frames.length - 1] ?? "", /event: response\.completed\ndata: \{.*\}\n\n$/s);
-		assert.ok(frames.every((frame) => !frame.includes("[DONE]")));
-		const deltas = frames
-			.join("")
-			.split("\n\n")
-			.filter((frame) => frame.startsWith("event: response.output_text.delta\n"))
-			.map((frame) => (JSON.parse(frame.split("\ndata: ")[1] ?? "") as { delta: string }).delta);
-		assert.strictEqual(deltas.join(""), "café", "non-latin1 text survives the frame encoding");
+		assert.ok(!body.includes("[DONE]"));
+		const deltas = payloads.flatMap((payload) =>
+			payload.type === "response.output_text.delta" ? [payload.delta as string] : []
+		);
+		assert.strictEqual(deltas.join(""), text);
 	});
 
-	test("a non-streaming request gets the complete response object as JSON", () => {
-		const { played } = play(responsesBody(`${COMMAND_SIGIL}echo:plain`, { stream: false }));
-		assert.strictEqual(played.type, "raw");
-		assert.strictEqual((played as { headers: Record<string, string> }).headers["Content-Type"], "application/json");
-		const [body] = frameText(played);
-		const response = JSON.parse(body ?? "") as {
+	test("a non-streaming request gets the complete response object as JSON", async () => {
+		const { response, body, reply } = await play(responsesBody(`${COMMAND_SIGIL}echo:plain`, { stream: false }));
+		assert.strictEqual(reply.type, "json");
+		assert.strictEqual(response.status, 200);
+		assert.strictEqual(response.headers.get("content-type"), "application/json");
+		assert.strictEqual(response.headers.get("content-length"), String(Buffer.byteLength(body)));
+		const parsed = JSON.parse(body) as {
 			object: string;
 			status: string;
 			output: Array<{ type: string; content: Array<{ text: string }> }>;
 		};
-		assert.strictEqual(response.object, "response");
-		assert.strictEqual(response.status, "completed");
-		assert.strictEqual(response.output[0]?.content[0]?.text, "plain");
+		assert.strictEqual(parsed.object, "response");
+		assert.strictEqual(parsed.status, "completed");
+		assert.strictEqual(parsed.output[0]?.content[0]?.text, "plain");
 	});
 
-	test("an abort plays the chunks' frames under its tail and never closes the item or the response", () => {
-		const { played, chat } = play(responsesBody(`${COMMAND_SIGIL}abort:3`));
-		assert.strictEqual(played.type, "raw");
-		assert.strictEqual((played as { tail: string }).tail, "destroy");
-		const frames = frameText(played);
-		assert.strictEqual(frames.length, chunkCount(chat));
-		const joined = frames.join("");
-		assert.ok(joined.includes("event: response.output_text.delta\n"), "the text streamed before the drop");
-		assert.ok(!/event: response\.(output_item\.done|completed)\n/.test(joined), "nothing closes");
+	test("a non-streaming reasoning reply issues its stamp with the JSON body", async () => {
+		const { state, body } = await play(responsesBody(`${COMMAND_SIGIL}think:1`, { stream: false }));
+		assert.strictEqual(state.encryptedReasoningIssued, 1);
+		assert.ok(body.includes(ENCRYPTED_REASONING_PREFIX), "the stamp is in the body that went out");
 	});
 
-	test("a paced stream keeps the chat pacing: the chunk delay per frame, one frame per chunk, each delta in its own", () => {
-		const { played, chat } = play(responsesBody(`${COMMAND_SIGIL}stream:3:50`));
-		assert.strictEqual(played.type, "raw");
-		assert.strictEqual((played as { frameDelayMs?: number }).frameDelayMs, 50);
-		const frames = frameText(played);
+	test("an abort plays the chunks' frames, then kills the socket without closing the item or the response", async () => {
+		const opened = await open(responsesBody(`${COMMAND_SIGIL}abort:3`), createResponsesState());
+		const { text, dropped } = await bodyUntilDrop(opened.response);
+		assert.strictEqual(streamScenario(opened.reply).tail, "destroy");
+		assert.strictEqual(streamScenario(opened.reply).frames.length, chunkCount(opened.chat));
+		assert.strictEqual(text, frameText(opened.reply).join(""), "every chunk's frame reached the peer before the drop");
+		assert.ok(text.includes("event: response.output_text.delta\n"), "the text streamed before the drop");
+		assert.ok(!/event: response\.(output_item\.done|completed)\n/.test(text), "nothing closes");
+		const { res, closed } = lastServed();
+		await closed;
+		assert.ok(!res.writableEnded, "the fake never ended the response: the socket died under it");
+		assert.ok(dropped, "the peer's read failed instead of ending");
+	});
+
+	test("a paced stream keeps the chat pacing: the chunk delay per frame, one frame per chunk, each delta in its own", async () => {
+		const { reply, chat } = await play(responsesBody(`${COMMAND_SIGIL}stream:3:50`));
+		assert.strictEqual(streamScenario(reply).frameDelayMs, 50);
+		const frames = frameText(reply);
 		assert.strictEqual(frames.length, chunkCount(chat));
 		const deltaFrames = frames.map((frame) => frame.split("event: response.output_text.delta\n").length - 1);
 		assert.deepStrictEqual(deltaFrames, [1, 1, 1, 0], "three text chunks, then the stop chunk's frame");
 	});
 
-	test("an %error answers with its HTTP status on this route too, never a response.failed event", () => {
-		const { played } = play(responsesBody(`${COMMAND_SIGIL}error:429`));
-		assert.strictEqual(played.type, "error");
-		assert.strictEqual((played as { statusCode: number }).statusCode, 429);
+	test("an %error answers with its HTTP status on this route too, never a response.failed event", async () => {
+		const { reply, response } = await play(responsesBody(`${COMMAND_SIGIL}error:429`));
+		assert.strictEqual(reply.type, "verbatim");
+		assert.strictEqual(response.status, 429);
+		assert.strictEqual(response.headers.get("content-type"), "application/json");
 	});
 });

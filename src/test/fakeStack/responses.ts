@@ -21,6 +21,7 @@
  */
 
 import { createHash } from "node:crypto";
+import type { ServerResponse } from "node:http";
 import type {
 	ResponseOutputItem,
 	ResponseReasoningItem,
@@ -30,6 +31,7 @@ import type {
 } from "openai/resources/responses/responses";
 import { isRecord } from "../../shared/util/json";
 import type { Scenario } from "../scenarios";
+import { playScenario } from "../scenarios";
 
 /** Every encrypted_content this fake mints starts with it, so a host-side test can tell the fake's stamp apart. */
 export const ENCRYPTED_REASONING_PREFIX = "fake-encrypted-reasoning:";
@@ -61,20 +63,28 @@ const SSE_HEADERS: Readonly<Record<string, string>> = {
 	Connection: "keep-alive",
 };
 
+/** A reasoning item's stamp as it travels: the item id and the encrypted_content issued under it, one pair per issue. */
+export interface ReasoningStamp {
+	id: string;
+	encrypted_content: string;
+}
+
 /** The Responses route's counters, as GET /_test/responses-stats serves them; they only grow, so tests assert deltas. */
 export interface ResponsesStats {
 	requests: number;
-	/** Reasoning items that went out carrying an encrypted_content. */
+	/** Reasoning items whose encrypted_content went out on the wire. */
 	encryptedReasoningIssued: number;
-	/** Input reasoning items whose encrypted_content this fake had issued: the round trip's proof. */
+	/** Input reasoning items carrying an id and encrypted_content this fake issued together: the round trip's proof. */
 	encryptedReasoningReplayed: number;
-	/** Input reasoning items whose encrypted_content this fake never issued, a corrupted replay included. */
+	/** Input reasoning items whose encrypted_content this fake never issued, or issued under another id, a corrupted replay included. */
 	encryptedReasoningForeign: number;
+	/** The stamps the latest request replayed, so a suite can pin the exact pair it sent back. */
+	lastReplayed: ReasoningStamp[];
 }
 
 export interface ResponsesState extends ResponsesStats {
-	/** Every encrypted_content sent so far; one value per distinct reasoning text, so the set stays small. */
-	readonly issued: Set<string>;
+	/** The item id each issued encrypted_content rode on; a stamp is unique per issue, so one id each. */
+	readonly issued: Map<string, string>;
 }
 
 /** What the renderer reads off one create request. */
@@ -84,6 +94,8 @@ export interface ResponsesRequest {
 	maxOutputTokens: number | null;
 	/** store is false or include names reasoning.encrypted_content, so every reasoning item carries one. */
 	encryptedReasoning: boolean;
+	/** The request's ordinal on this fake, folded into every stamp it mints, so no two issues share one. */
+	serial: number;
 }
 
 export interface ResponsesRendering {
@@ -131,7 +143,8 @@ export function createResponsesState(): ResponsesState {
 		encryptedReasoningIssued: 0,
 		encryptedReasoningReplayed: 0,
 		encryptedReasoningForeign: 0,
-		issued: new Set(),
+		lastReplayed: [],
+		issued: new Map(),
 	};
 }
 
@@ -141,6 +154,7 @@ export function responsesStats(state: ResponsesState): ResponsesStats {
 		encryptedReasoningIssued: state.encryptedReasoningIssued,
 		encryptedReasoningReplayed: state.encryptedReasoningReplayed,
 		encryptedReasoningForeign: state.encryptedReasoningForeign,
+		lastReplayed: state.lastReplayed,
 	};
 }
 
@@ -215,16 +229,22 @@ export function chatRequestOf(body: Record<string, unknown>): Record<string, unk
 	return request;
 }
 
-/** Counts the request and the reasoning items its input replays, and reads what the renderer needs. */
+/**
+ * Counts the request and the reasoning items its input replays, and reads what the renderer needs. A replay is the
+ * exact pair the fake issued: the same encrypted_content under the same item id; anything else is foreign.
+ */
 export function observeResponsesRequest(state: ResponsesState, body: Record<string, unknown>): ResponsesRequest {
 	state.requests += 1;
+	state.lastReplayed = [];
 	const input = Array.isArray(body.input) ? body.input : [];
 	for (const item of input) {
 		if (!isRecord(item) || item.type !== "reasoning" || typeof item.encrypted_content !== "string") {
 			continue;
 		}
-		if (state.issued.has(item.encrypted_content)) {
+		const issuedUnder = state.issued.get(item.encrypted_content);
+		if (issuedUnder !== undefined && issuedUnder === item.id) {
 			state.encryptedReasoningReplayed += 1;
+			state.lastReplayed.push({ id: issuedUnder, encrypted_content: item.encrypted_content });
 		} else {
 			state.encryptedReasoningForeign += 1;
 		}
@@ -236,6 +256,7 @@ export function observeResponsesRequest(state: ResponsesState, body: Record<stri
 		stream: body.stream === true,
 		maxOutputTokens: typeof body.max_output_tokens === "number" ? body.max_output_tokens : null,
 		encryptedReasoning: body.store === false || include.includes(ENCRYPTED_REASONING_INCLUDE),
+		serial: state.requests,
 	};
 }
 
@@ -269,8 +290,13 @@ function contentTextOf(delta: Record<string, unknown>): string | undefined {
 	return texts.length > 0 ? texts.join("") : undefined;
 }
 
-function encryptedContentOf(summary: string): string {
-	return `${ENCRYPTED_REASONING_PREFIX}${createHash("sha256").update(summary).digest("hex")}`;
+/**
+ * Unique per issue, like a real ciphertext: the request's serial and the item id go into the digest beside the summary,
+ * so a repeated %think:2 never re-mints a stamp an earlier turn already issued.
+ */
+function encryptedContentOf(request: ResponsesRequest, item: Extract<OpenItem, { kind: "reasoning" }>): string {
+	const digest = createHash("sha256").update(`${request.serial}\n${item.id}\n${item.text}`).digest("hex");
+	return `${ENCRYPTED_REASONING_PREFIX}${digest}`;
 }
 
 /**
@@ -639,7 +665,9 @@ class EventStream {
 			status,
 			summary: [{ type: "summary_text", text: item.text }],
 		};
-		return this.request.encryptedReasoning ? { ...done, encrypted_content: encryptedContentOf(item.text) } : done;
+		return this.request.encryptedReasoning
+			? { ...done, encrypted_content: encryptedContentOf(this.request, item) }
+			: done;
 	}
 }
 
@@ -652,7 +680,7 @@ export function renderResponses(chunks: unknown[], request: ResponsesRequest): R
 	return stream.finish();
 }
 
-// ── Events to what playScenario plays ────────────────────────────────────────
+// ── The reply, and the stamps it issues as its bytes go out ──────────────────
 
 /** Raw frames are written as latin1, one character per byte, so the UTF-8 bytes are spelled as latin1 characters. */
 function latin1(text: string): string {
@@ -673,53 +701,122 @@ function doneItemsOf(events: readonly ResponseStreamEvent[]): ResponseOutputItem
 	return events.flatMap((event) => (event.type === "response.output_item.done" ? [event.item] : []));
 }
 
-/** Counts the stamps among the items the peer is about to receive; an item an abort withholds is never issued. */
-function recordIssuedStamps(state: ResponsesState, sent: readonly ResponseOutputItem[]): void {
-	for (const item of sent) {
-		if (item.type === "reasoning" && typeof item.encrypted_content === "string") {
-			state.issued.add(item.encrypted_content);
-			state.encryptedReasoningIssued += 1;
-		}
+function stampsOf(output: readonly ResponseOutputItem[]): ReasoningStamp[] {
+	return output.flatMap((item) =>
+		item.type === "reasoning" && typeof item.encrypted_content === "string"
+			? [{ id: item.id, encrypted_content: item.encrypted_content }]
+			: []
+	);
+}
+
+function issue(state: ResponsesState, stamps: readonly ReasoningStamp[]): void {
+	for (const stamp of stamps) {
+		state.issued.set(stamp.encrypted_content, stamp.id);
+		state.encryptedReasoningIssued += 1;
 	}
 }
 
+/** A written chunk as the frame text it is: one character per byte, the spelling the frames use. */
+function writtenText(chunk: unknown): string {
+	if (typeof chunk === "string") {
+		return chunk;
+	}
+	if (chunk instanceof Uint8Array) {
+		return Buffer.from(chunk).toString("latin1");
+	}
+	return "";
+}
+
 /**
- * The chat scenario the dispatcher chose, as the Responses route plays it: an error or raw bytes as they are, a
- * non-streaming request as the complete response object, the SSE kinds as one verbatim frame per chat chunk (so a
- * paced scenario keeps its pacing), the closing events riding the last chunk's frame. An abort plays the chunks'
- * frames alone under its own tail, so the peer sees a response that never closed.
+ * Counts a frame's stamps issued the moment that frame is written. The written bytes are matched to the frame they
+ * are, never searched for a stamp, so a stamp quoted inside assistant text is text. playScenario owns the pacing and
+ * the socket's death, so the writes are watched instead of hooked; a frame the peer's disconnect suppresses issues
+ * nothing.
  */
-export function responsesScenario(scenario: Scenario, request: ResponsesRequest, state: ResponsesState): Scenario {
+function issueOnWrite(
+	res: ServerResponse,
+	state: ResponsesState,
+	frames: readonly string[],
+	frameStamps: ReadonlyArray<readonly ReasoningStamp[]>
+): void {
+	const stampsByFrame = new Map(frames.map((frame, index) => [frame, frameStamps[index] ?? []]));
+	const write = res.write.bind(res) as (...args: unknown[]) => boolean;
+	res.write = ((chunk: unknown, ...rest: unknown[]): boolean => {
+		issue(state, stampsByFrame.get(writtenText(chunk)) ?? []);
+		return write(chunk, ...rest);
+	}) as typeof res.write;
+}
+
+/** The chat scenario the dispatcher chose, as the Responses route answers it. */
+export type ResponsesReply =
+	/** An error or raw bytes: the chat scenario as it is. */
+	| { type: "verbatim"; scenario: Extract<Scenario, { type: "error" | "raw" }> }
+	/** A non-streaming request: the complete response object. */
+	| { type: "json"; response: ResponsesResponse }
+	/** A streaming request: the events as SSE frames, and the stamps each frame carries, issued as that frame goes out. */
+	| { type: "stream"; scenario: RawScenario; frameStamps: ReadonlyArray<readonly ReasoningStamp[]> };
+
+/**
+ * An error or raw bytes play as they are; a non-streaming request gets the complete response object; the SSE kinds
+ * play as one verbatim frame per chat chunk (so a paced scenario keeps its pacing), the closing events riding the last
+ * chunk's frame; an abort plays the chunks' frames alone under its own tail, so the peer sees a response that never
+ * closed.
+ */
+export function responsesReply(scenario: Scenario, request: ResponsesRequest): ResponsesReply {
 	if (scenario.type === "error" || scenario.type === "raw") {
-		return scenario;
+		return { type: "verbatim", scenario };
 	}
 	const { response, streamed, closing } = renderResponses(scenario.chunks, request);
 	if (!request.stream) {
-		recordIssuedStamps(state, response.output);
-		return jsonScenario(response);
+		return { type: "json", response };
 	}
 
-	const frames = streamed.map(sseText);
+	const frames = streamed.map((group) => ({ text: sseText(group), stamps: stampsOf(doneItemsOf(group)) }));
 	if (scenario.type === "sse-abort") {
-		recordIssuedStamps(state, doneItemsOf(streamed.flat()));
-		return {
+		const aborted: RawScenario = {
 			type: "raw",
 			statusCode: 200,
 			headers: SSE_HEADERS,
-			frames,
+			frames: frames.map((frame) => frame.text),
 			tail: scenario.tail === "no-done" ? "end" : scenario.tail,
 			...(scenario.stallMs === undefined ? {} : { stallMs: scenario.stallMs }),
 			...(scenario.delayMs === undefined ? {} : { frameDelayMs: scenario.delayMs }),
 		};
+		return { type: "stream", scenario: aborted, frameStamps: frames.map((frame) => frame.stamps) };
 	}
-	recordIssuedStamps(state, response.output);
-	frames[frames.length - 1] += sseText(closing);
-	return {
+
+	const last = frames[frames.length - 1] ?? { text: "", stamps: [] };
+	frames[frames.length - 1] = {
+		text: last.text + sseText(closing),
+		stamps: [...last.stamps, ...stampsOf(doneItemsOf(closing))],
+	};
+	const closed: RawScenario = {
 		type: "raw",
 		statusCode: 200,
 		headers: SSE_HEADERS,
-		frames,
+		frames: frames.map((frame) => frame.text),
 		tail: "end",
 		...(scenario.type === "sse-delayed" ? { frameDelayMs: scenario.delayMs } : {}),
 	};
+	return { type: "stream", scenario: closed, frameStamps: frames.map((frame) => frame.stamps) };
+}
+
+/**
+ * Writes the reply to the socket. A stamp counts as issued the moment the bytes carrying it go out, so one the peer
+ * never received (an abort's unsent tail, a frame a disconnect suppressed) stays foreign when it comes back.
+ */
+export function playResponses(res: ServerResponse, reply: ResponsesReply, state: ResponsesState): void {
+	switch (reply.type) {
+		case "verbatim":
+			playScenario(res, reply.scenario, false);
+			return;
+		case "json":
+			playScenario(res, jsonScenario(reply.response), false);
+			issue(state, stampsOf(reply.response.output));
+			return;
+		case "stream":
+			issueOnWrite(res, state, reply.scenario.frames, reply.frameStamps);
+			playScenario(res, reply.scenario, true);
+			return;
+	}
 }

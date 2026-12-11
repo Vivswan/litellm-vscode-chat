@@ -5,7 +5,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import http from "node:http";
 import { URL } from "node:url";
-import type { CommandContext, CommandResult } from "../../src/test/fakeStack/commands";
+import type { CommandContext } from "../../src/test/fakeStack/commands";
 import { dispatchCommand, dispatchLine, fallbackReply } from "../../src/test/fakeStack/commands";
 import { FAKE_MODEL_UPSTREAM_IDS } from "../../src/test/fakeStack/models";
 import {
@@ -26,11 +26,13 @@ import {
 	revokeAllTokens,
 } from "../../src/test/fakeStack/oauth";
 import { FAKE_BACKEND_PORT } from "../../src/test/fakeStack/proxyConfig";
+import type { ResponsesReply } from "../../src/test/fakeStack/responses";
 import {
 	chatRequestOf,
 	createResponsesState,
 	observeResponsesRequest,
-	responsesScenario,
+	playResponses,
+	responsesReply,
 	responsesStats,
 } from "../../src/test/fakeStack/responses";
 import type { Scenario } from "../../src/test/scenarios";
@@ -94,17 +96,18 @@ function readBodyBounded(req: IncomingMessage, maxBytes: number): Promise<Bounde
 	});
 }
 
-function playResult(res: ServerResponse, result: CommandResult, stream: boolean): void {
-	if (result.firstByteDelayMs === undefined) {
-		playScenario(res, result.scenario, stream);
+/** Plays now, or after the %delay's first-byte wait when the peer is still there. */
+function scheduleFirstByte(res: ServerResponse, delayMs: number | undefined, play: () => void): void {
+	if (delayMs === undefined) {
+		play();
 		return;
 	}
 	// codeql[js/resource-exhaustion] -- fake-backend timer; the delay is capped by the command grammar
 	setTimeout(() => {
 		if (!res.destroyed) {
-			playScenario(res, result.scenario, stream);
+			play();
 		}
-	}, result.firstByteDelayMs);
+	}, delayMs);
 }
 
 type ChatRoute = "chat" | "responses";
@@ -123,25 +126,37 @@ function logRequest(route: ChatRoute, context: CommandContext, stream: boolean, 
 	console.log(`${route} model=${model} stream=${stream} ${dispatched ? "command" : "fallback"} line=${shown}`);
 }
 
+/** What the chat route sends for a scenario, as the verbose log shows it; a raw scenario IS its bytes. */
+function chatReplyShown(scenario: Scenario, stream: boolean): unknown {
+	if (scenario.type === "error") {
+		return { status: scenario.statusCode, body: scenario.body };
+	}
+	if (scenario.type === "raw") {
+		return scenario;
+	}
+	return stream ? scenario.chunks : collapseChunks(scenario.chunks);
+}
+
+/** What the Responses route sends for a reply, as the verbose log shows it: the JSON body, or the frames that go out. */
+function responsesReplyShown(reply: ResponsesReply, stream: boolean): unknown {
+	switch (reply.type) {
+		case "verbatim":
+			return chatReplyShown(reply.scenario, stream);
+		case "json":
+			return reply.response;
+		case "stream":
+			return reply.scenario;
+	}
+}
+
 /**
  * Verbose exchange logging for the dev launcher: the full inbound messages array (the Responses route's input folded
  * onto it) and the full outbound reply as played (the Responses route's rendered frames), one JSON line each so the
  * ./logs/ tee stays greppable. Never enabled by the test orchestrator - the fuzz suites would multiply megabytes into
  * the log.
  */
-function logExchange(route: ChatRoute, context: CommandContext, result: CommandResult, stream: boolean): void {
+function logExchange(route: ChatRoute, context: CommandContext, sent: unknown): void {
 	console.log(`${route}-request ${JSON.stringify(context.request.messages ?? [])}`);
-	if (result.scenario.type === "error") {
-		const body = { status: result.scenario.statusCode, body: result.scenario.body };
-		console.log(`${route}-response ${JSON.stringify(body)}`);
-		return;
-	}
-	if (result.scenario.type === "raw") {
-		// Raw scenarios ARE their bytes; the whole definition is the honest log.
-		console.log(`${route}-response ${JSON.stringify(result.scenario)}`);
-		return;
-	}
-	const sent = stream ? result.scenario.chunks : collapseChunks(result.scenario.chunks);
 	console.log(`${route}-response ${JSON.stringify(sent)}`);
 }
 
@@ -328,9 +343,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
 		logRequest("chat", context, stream, command !== undefined);
 		const result = command ?? fallbackReply(context);
 		if (VERBOSE) {
-			logExchange("chat", context, result, stream);
+			logExchange("chat", context, chatReplyShown(result.scenario, stream));
 		}
-		return playResult(res, result, stream);
+		return scheduleFirstByte(res, result.firstByteDelayMs, () => playScenario(res, result.scenario, stream));
 	}
 
 	if (req.method === "POST" && pathname === "/v1/responses") {
@@ -346,11 +361,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
 		const command = dispatchCommand(context);
 		logRequest("responses", context, request.stream, command !== undefined);
 		const result = command ?? fallbackReply(context);
-		const played = { ...result, scenario: responsesScenario(result.scenario, request, responsesState) };
+		const reply = responsesReply(result.scenario, request);
 		if (VERBOSE) {
-			logExchange("responses", context, played, request.stream);
+			logExchange("responses", context, responsesReplyShown(reply, request.stream));
 		}
-		return playResult(res, played, request.stream);
+		return scheduleFirstByte(res, result.firstByteDelayMs, () => playResponses(res, reply, responsesState));
 	}
 
 	sendJson(res, 404, { error: { message: "Not found" } });

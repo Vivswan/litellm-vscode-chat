@@ -1,9 +1,10 @@
 import * as assert from "node:assert";
 import * as vscode from "vscode";
+import { encryptedReasoningStampSchema } from "../shared/conversion/thinkingPart";
 import { STACK_DEFAULTS } from "./envFile";
 import { COMMAND_SIGIL } from "./fakeStack/commands";
 import { NATIVE_RESPONSES_MODEL } from "./fakeStack/models";
-import type { ResponsesStats } from "./fakeStack/responses";
+import type { ReasoningStamp, ResponsesStats } from "./fakeStack/responses";
 import { ENCRYPTED_REASONING_PREFIX } from "./fakeStack/responses";
 import { logFuzzSeed, resolveDockerFuzzSeed } from "./fuzzSeed";
 import { mulberry32 } from "./fuzzStream";
@@ -96,14 +97,16 @@ function makeTurn(random: () => number, iteration: number, turnIndex: number, re
 	};
 }
 
-/** The stamp the Responses decoder puts on an empty thinking part, when the fake minted its encrypted content. */
-function carriesFakeStamp(part: unknown): boolean {
-	const metadata = (part as { metadata?: unknown }).metadata;
-	if (typeof metadata !== "object" || metadata === null) {
-		return false;
+/**
+ * The stamp the Responses decoder put on an empty thinking part, when the fake minted its encrypted content: the item
+ * id with the encrypted_content, the pair the fake's replay counter pins.
+ */
+function fakeStampOf(part: unknown): ReasoningStamp[] {
+	const parsed = encryptedReasoningStampSchema.safeParse((part as { metadata?: unknown }).metadata);
+	if (!parsed.success || !parsed.data.encrypted_content.startsWith(ENCRYPTED_REASONING_PREFIX)) {
+		return [];
 	}
-	const content = (metadata as { encrypted_content?: unknown }).encrypted_content;
-	return typeof content === "string" && content.startsWith(ENCRYPTED_REASONING_PREFIX);
+	return [{ id: parsed.data.id, encrypted_content: parsed.data.encrypted_content }];
 }
 
 suite("Docker LiteLLM conversations over the native Responses route", () => {
@@ -283,19 +286,22 @@ suite("Docker LiteLLM conversations over the native Responses route", () => {
 		assert.strictEqual(extractText(summaryTurn), `tool get_weather returned: ${result}`);
 	});
 
-	test("the reasoning item the fake issued comes back on the next turn as the encrypted replay", async function () {
+	test("the reasoning item the fake issued comes back on the next turn as the encrypted replay, the exact item", async function () {
 		this.timeout(60000);
-		const before = await responsesStats();
+		const start = await responsesStats();
 		const opener = `${COMMAND_SIGIL}think:2`;
 		const thinkTurn = await sendTurns([vscode.LanguageModelChatMessage.User(opener)]);
 		assert.strictEqual(extractText(thinkTurn), "Finished thinking in 2 steps.");
 		const thinkingParts = extractThinkingParts(thinkTurn);
-		assert.ok(
-			thinkingParts.some(carriesFakeStamp),
-			"the fake's stamped reasoning item must reach the host as a thinking part"
-		);
+		const stamps = thinkingParts.flatMap(fakeStampOf);
+		assert.strictEqual(stamps.length, 1, "the fake's one stamped reasoning item reaches the host as a thinking part");
+		const stamp = expectDefined(stamps[0]);
+		const issued = await responsesStats();
+		assert.strictEqual(issued.encryptedReasoningIssued, start.encryptedReasoningIssued + 1, "the think turn issued it");
 
-		// The host hands history back with the parts it received, thinking parts included; this plays the host.
+		// The host hands history back with the parts it received, thinking parts included; this plays the host. The
+		// baseline is read right before the request, so the delta below is this one request's.
+		const before = await responsesStats();
 		const replayTurn = await sendTurns([
 			vscode.LanguageModelChatMessage.User(opener),
 			{
@@ -308,8 +314,8 @@ suite("Docker LiteLLM conversations over the native Responses route", () => {
 		assert.strictEqual(extractText(replayTurn), "after the replay");
 
 		const after = await responsesStats();
-		assert.ok(after.encryptedReasoningIssued > before.encryptedReasoningIssued, "the think turn issued a stamp");
-		assert.ok(after.encryptedReasoningReplayed > before.encryptedReasoningReplayed, "the echo turn carried it back");
+		assert.deepStrictEqual(after.lastReplayed, [stamp], "the echo turn carried the opener's item back, id and stamp");
+		assert.strictEqual(after.encryptedReasoningReplayed, before.encryptedReasoningReplayed + 1);
 		assert.strictEqual(after.encryptedReasoningForeign, before.encryptedReasoningForeign, "no foreign stamp arrived");
 	});
 
