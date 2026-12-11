@@ -1,12 +1,12 @@
 import * as assert from "node:assert";
 import * as vscode from "vscode";
-import { StreamProcessor } from "../../../provider/transport/streaming/processor";
-import type { DataPartCtor } from "../../../shared/conversion/dataPart";
-import { resetDataPartLogOnce } from "../../../shared/conversion/dataPart";
-import type { ThinkingPartCtor } from "../../../shared/conversion/thinkingPart";
-import { Logger } from "../../../shared/logger";
-import { assertContains, assertEndsWith, assertShows, expectDefined } from "../../pureHelpers";
-import { BUILTIN_SCENARIOS } from "../../scenarios";
+import { StreamProcessor } from "../../../../provider/transport/chat/processor";
+import type { DataPartCtor } from "../../../../shared/conversion/dataPart";
+import { resetDataPartLogOnce } from "../../../../shared/conversion/dataPart";
+import type { ThinkingPartCtor } from "../../../../shared/conversion/thinkingPart";
+import { Logger } from "../../../../shared/logger";
+import { assertContains, assertEndsWith, assertShows, expectDefined } from "../../../pureHelpers";
+import { BUILTIN_SCENARIOS } from "../../../scenarios";
 import { collector, idSource, playChunks, sseStream, visibleTextOf } from "./streamingHelpers";
 
 suite("provider/streaming refusal and annotations", () => {

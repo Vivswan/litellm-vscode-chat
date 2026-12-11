@@ -1,9 +1,9 @@
 import * as assert from "node:assert";
 import type * as vscode from "vscode";
-import { StreamProcessor } from "../../../provider/transport/streaming/processor";
-import type { ThinkingPartCtor } from "../../../shared/conversion/thinkingPart";
-import { resetThinkingPartLogOnce } from "../../../shared/conversion/thinkingPart";
-import { expectDefined } from "../../pureHelpers";
+import { StreamProcessor } from "../../../../provider/transport/chat/processor";
+import type { ThinkingPartCtor } from "../../../../shared/conversion/thinkingPart";
+import { resetThinkingPartLogOnce } from "../../../../shared/conversion/thinkingPart";
+import { expectDefined } from "../../../pureHelpers";
 import { collector, idSource, visibleTextOf } from "./streamingHelpers";
 
 suite("provider/streaming thinking parts", () => {

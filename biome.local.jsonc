@@ -473,7 +473,7 @@
 			}
 		},
 		{
-			"includes": ["src/extension/migrations/index.ts", "src/provider/transport/request.ts"],
+			"includes": ["src/extension/migrations/index.ts", "src/provider/transport/chat/request.ts"],
 			"linter": {
 				"rules": {
 					"performance": {

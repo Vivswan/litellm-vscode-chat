@@ -1,10 +1,10 @@
 import * as assert from "node:assert";
 import * as vscode from "vscode";
-import { StreamProcessor } from "../../../provider/transport/streaming/processor";
-import { RequestError } from "../../../provider/transport/transportErrors";
-import type { ThinkingPartCtor } from "../../../shared/conversion/thinkingPart";
-import { resetThinkingPartLogOnce } from "../../../shared/conversion/thinkingPart";
-import { expectDefined } from "../../pureHelpers";
+import { StreamProcessor } from "../../../../provider/transport/chat/processor";
+import { RequestError } from "../../../../provider/transport/transportErrors";
+import type { ThinkingPartCtor } from "../../../../shared/conversion/thinkingPart";
+import { resetThinkingPartLogOnce } from "../../../../shared/conversion/thinkingPart";
+import { expectDefined } from "../../../pureHelpers";
 import { collector, eventSequenceOf, idSource, sseStream, toolCallsOf, visibleTextOf } from "./streamingHelpers";
 
 suite("provider/streaming end-of-stream policy", () => {

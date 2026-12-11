@@ -5,10 +5,10 @@
 import { describe, test } from "bun:test";
 import * as assert from "node:assert";
 import * as fc from "fast-check";
-import type { ModelConfigurationRequestParams } from "../../../../provider/catalog/modelConfiguration";
-import { buildRequestBody } from "../../../../provider/transport/request";
-import type { OpenAIChatMessage } from "../../../../shared/conversion/wire";
-import { resolveFuzzSeed } from "../../../fuzzStream";
+import type { ModelConfigurationRequestParams } from "../../../../../provider/catalog/modelConfiguration";
+import { buildRequestBody } from "../../../../../provider/transport/chat/request";
+import type { OpenAIChatMessage } from "../../../../../shared/conversion/wire";
+import { resolveFuzzSeed } from "../../../../fuzzStream";
 
 const NUM_RUNS = Number(process.env.FUZZ_RUNS) || 200;
 const SEED = resolveFuzzSeed();

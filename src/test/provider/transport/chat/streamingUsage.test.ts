@@ -1,9 +1,9 @@
 import * as assert from "node:assert";
 import * as vscode from "vscode";
-import { StreamProcessor } from "../../../provider/transport/streaming/processor";
-import type { DataPartCtor } from "../../../shared/conversion/dataPart";
-import { resetDataPartLogOnce } from "../../../shared/conversion/dataPart";
-import { expectDefined } from "../../pureHelpers";
+import { StreamProcessor } from "../../../../provider/transport/chat/processor";
+import type { DataPartCtor } from "../../../../shared/conversion/dataPart";
+import { resetDataPartLogOnce } from "../../../../shared/conversion/dataPart";
+import { expectDefined } from "../../../pureHelpers";
 import { collector, idSource, sseStream, visibleTextOf } from "./streamingHelpers";
 
 suite("provider/streaming usage DataPart", () => {

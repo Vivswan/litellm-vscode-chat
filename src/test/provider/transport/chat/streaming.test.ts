@@ -1,12 +1,12 @@
 import * as assert from "node:assert";
 import * as vscode from "vscode";
-import { StreamProcessor } from "../../../provider/transport/streaming/processor";
-import { MAX_TOOL_CALL_HEADER_LENGTH } from "../../../provider/transport/textToolCallParser";
-import type { ChatCompletionChunk } from "../../../provider/transport/wire";
-import { expectDefined } from "../../pureHelpers";
+import { StreamProcessor } from "../../../../provider/transport/chat/processor";
+import { MAX_TOOL_CALL_HEADER_LENGTH } from "../../../../provider/transport/chat/textToolCallParser";
+import type { ChatCompletionChunk } from "../../../../provider/transport/chat/wire";
+import { expectDefined } from "../../../pureHelpers";
 import { collector, eventSequenceOf, idSource, toolCallsOf, visibleTextOf } from "./streamingHelpers";
 
-suite("provider/transport/streaming", () => {
+suite("provider/transport/chat", () => {
 	test("processDelta emits text content from string delta", async () => {
 		const parts: vscode.LanguageModelResponsePart[] = [];
 		const progress = { report: (p: vscode.LanguageModelResponsePart) => parts.push(p) };

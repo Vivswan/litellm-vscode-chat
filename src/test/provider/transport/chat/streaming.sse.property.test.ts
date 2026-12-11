@@ -1,8 +1,8 @@
 import * as assert from "node:assert";
 import * as fc from "fast-check";
 import * as vscode from "vscode";
-import { StreamProcessor } from "../../../provider/transport/streaming/processor";
-import type { FuzzEvent } from "../../fuzzCorpus";
+import { StreamProcessor } from "../../../../provider/transport/chat/processor";
+import type { FuzzEvent } from "../../../fuzzCorpus";
 import {
 	assemble,
 	chunkOf,
@@ -11,8 +11,8 @@ import {
 	PROPERTY_EVENT_KIND_WEIGHTS,
 	resolveFuzzSeed,
 	UNICODE_WORDS,
-} from "../../fuzzStream";
-import { extractThinkingParts } from "../../hostApiHelpers";
+} from "../../../fuzzStream";
+import { extractThinkingParts } from "../../../hostApiHelpers";
 
 /**
  * The docker fuzzer cannot reach this layer (the LiteLLM proxy re-frames SSE itself), so framing is fuzzed here,

@@ -1,4 +1,4 @@
-import { MAX_TOOL_CALL_HEADER_LENGTH } from "../provider/transport/textToolCallParser";
+import { MAX_TOOL_CALL_HEADER_LENGTH } from "../provider/transport/chat/textToolCallParser";
 import type { ExpectedToolCall, FuzzEvent } from "./fuzzCorpus";
 import { fuzzSeedPrefix } from "./fuzzSeed";
 import { expectDefined } from "./pureHelpers";
