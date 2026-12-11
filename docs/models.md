@@ -316,7 +316,7 @@ Three numbers bound every request, resolved through the precedence above:
 
 - `context_length` is the model's whole window.
 - `max_input_tokens` is the input budget Copilot packs prompts against; when nothing sets it, it derives as context length minus max output tokens. A server cap under a window the server declared apart from it is served as the smaller of the cap and the window minus the resolved output.
-- `max_output_tokens` bounds the reply, and doubles as the wire `max_tokens` when no parameter sets one ([the exception](#the-max_tokens-exception)).
+- `max_output_tokens` bounds the reply, and doubles as the wire output limit when no parameter sets one: `max_tokens` on chat, `max_output_tokens` on Responses ([the exception](#the-max_tokens-exception)).
 
 For a [load-balanced pool](#load-balanced-pools), the registered limits are the pool's (the strictest reported figures; a deployment that reported no input budget derives one as its window minus the merged output) - and your own override still beats the merge: a `max_output_tokens` you set counts as declared even when the deployments disagree, whereas the merged server value counts as declared only when every deployment declared one.
 
@@ -584,7 +584,7 @@ Beyond plain text, four things can come back in (or about) a reply:
 
 Every rule on this page is observable. The [dashboard](dashboard.md)'s models list gives each model an Inspect action opening one panel with two provenance sections:
 
-- **Parameters** ([effective parameters](dashboard.md#effective-parameters)): every parameter that would go out, its resolved value, and the source that set it - which record, which matcher key - with shadowed values shown beneath the winner, plus the `max_tokens` the request would carry and why.
+- **Parameters** ([effective parameters](dashboard.md#effective-parameters)): every parameter that would go out, its resolved value, and the source that set it - which record, which matcher key - with shadowed values shown beneath the winner, plus the output limit the request would carry under its endpoint's name (`max_tokens` or `max_output_tokens`) and why.
 - **Capabilities** ([effective capabilities](dashboard.md#effective-capabilities)): every capability field with its resolved value and source - an entry or global record key, an `_openrouter_model` derivation, the server's report, a `_fallback` fill, a catalog match, or the built-in default - again with the shadowed values beneath.
 
 The inspector also surfaces the diagnostics named on this page: invalid matcher keys, invalid values, unknown catalog IDs, and `_force` on unforceable keys - plus the advisory note on capability fields the extension does not know, shown only against real `/model/info` evidence and never blocking the value from applying ([capability fields](#capability-fields)). When a matcher does something surprising, start here - the answer is one Inspect click away.

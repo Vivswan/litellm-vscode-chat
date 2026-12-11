@@ -189,7 +189,9 @@ export function helpEntryModelParameterPrefix(): string {
 
 export function helpModelParameterName(): string {
 	return l10n.t(
-		"The request body key, e.g. temperature, top_p, or stop. Provider-owned fields like model and messages cannot be set; keys starting with _ are directives - instructions to the extension, never sent."
+		"The request body key, e.g. temperature, top_p, or stop. Fields the extension owns on the model's endpoint cannot be set, max_tokens excepted (chat: {0}; responses: {1}); keys starting with _ are directives - instructions to the extension, never sent.",
+		ownedKeyList("chat"),
+		ownedKeyList("responses")
 	);
 }
 

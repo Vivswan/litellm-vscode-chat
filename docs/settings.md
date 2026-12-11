@@ -149,7 +149,9 @@ Under `blue`, the accent follows your theme's button color, so an untouched inst
 
 ## Prompt caching
 
-On models whose LiteLLM model info advertises prompt-caching support (currently Anthropic Claude models), the extension spends Anthropic's four cache breakpoints per request on the parts that stay identical across the turns of an agent session: the last tool definition, the system prompt, the first user message, and the last text-bearing message. Each turn then reuses the previous turn's cached prefix instead of re-paying full input price for tools and history - the savings show most in agent mode.
+On chat-completions models whose LiteLLM model info advertises prompt-caching support (currently Anthropic Claude models), the extension spends Anthropic's four cache breakpoints per request on the parts that stay identical across the turns of an agent session: the last tool definition, the system prompt, the first user message, and the last text-bearing message.
+
+Each turn then reuses the previous turn's cached prefix instead of re-paying full input price for tools and history - the savings show most in agent mode. A model routed to the [Responses endpoint](models.md#the-endpoint) sends no markers (OpenAI caches Responses requests on its own).
 
 Two limits: the markers are the provider's ephemeral cache markers (Anthropic's default lifetime, about 5 minutes; the extension cannot extend it), and models without declared support are never sent markers. Set `chat.promptCaching` to `false` to turn the feature off.
 
