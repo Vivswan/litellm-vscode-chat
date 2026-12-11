@@ -1,9 +1,8 @@
-import * as assert from "node:assert";
-import * as vscode from "vscode";
+import type * as vscode from "vscode";
+import type { ConversationFlow } from "./conversationFlows";
+import { conversationFlowTests } from "./conversationFlows";
 import { STACK_DEFAULTS } from "./envFile";
-import { COMMAND_SIGIL } from "./fakeStack/commands";
 import { PLAYBACK_MODEL } from "./fakeStack/models";
-import { logFuzzSeed, resolveDockerFuzzSeed } from "./fuzzSeed";
 import {
 	assertIdsUnserved,
 	restoreServersSettingAfterRun,
@@ -11,107 +10,17 @@ import {
 	uniqueName,
 	writeServerEntry,
 } from "./groupApiHelpers";
-import {
-	catalogOff,
-	collectStream,
-	ensureActivated,
-	extractText,
-	extractToolCalls,
-	modelRoutedTo,
-	requestUrlsAfter,
-	sessionLogLines,
-	waitForHostModels,
-} from "./hostApiHelpers";
+import { catalogOff, ensureActivated, modelRoutedTo, waitForHostModels } from "./hostApiHelpers";
 import { expectDefined } from "./pureHelpers";
 
 /**
  * Conversations run against gpt-5.2-mini, a single deployment so responses cannot vary by routing, and assert on
- * extracted content only because LiteLLM stamps its own created on every chunk.
- *
- *   its oracle is relational, and a directed docker test covers it -> %deployment excluded
- *   CONVERSATION_ITERATIONS (default 10) -> own knob
- *   own knob -> nightly's FUZZ_ITERATIONS=500 cannot multiply multi-round-trip conversations into the job budget
- *   FUZZ_SEED=<seed> -> reproduces a run (shared with the stream fuzzer, always logged)
+ * extracted content only because LiteLLM stamps its own created on every chunk. The flows themselves and their knobs
+ * (CONVERSATION_ITERATIONS, FUZZ_SEED) live in conversationFlows.ts, shared with the native Responses leg.
  */
 
 const BASE_URL = process.env.LITELLM_DOCKER_BASE_URL || "";
 const API_KEY = process.env.LITELLM_DOCKER_API_KEY || STACK_DEFAULTS.LITELLM_MASTER_KEY;
-const FAKE_URL = process.env.LITELLM_DOCKER_FAKE_URL || "";
-
-// An explicit FUZZ_SEED reproduces exactly: one seed means one conversation walk (see src/test/fuzzSeed.ts).
-const SEED = resolveDockerFuzzSeed();
-const ITERATIONS = Math.max(1, Math.floor(Number(process.env.CONVERSATION_ITERATIONS)) || 10);
-
-/** Deterministic PRNG, same family as the stream fuzzer. */
-function mulberry32(seed: number): () => number {
-	let state = seed >>> 0;
-	return () => {
-		state = (state + 0x6d2b79f5) >>> 0;
-		let t = state;
-		t = Math.imul(t ^ (t >>> 15), t | 1);
-		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-	};
-}
-
-const ECHO_WORDS = ["harbor", "signal", "meadow", "circuit", "lantern", "granite", "willow", "beacon"];
-const TOOL = {
-	name: "get_weather",
-	description: "Get the weather",
-	inputSchema: { type: "object", properties: { location: { type: "string" } } },
-};
-
-interface TurnPlan {
-	command: string;
-	/** Assert the turn's extracted content; returns the assistant text to append to history. */
-	check(parts: unknown[]): string;
-}
-
-function makeTurn(random: () => number, iteration: number, turnIndex: number, registered: string): TurnPlan {
-	const roll = random();
-	if (roll < 0.3) {
-		const word = expectDefined(ECHO_WORDS[Math.floor(random() * ECHO_WORDS.length)]);
-		const text = `${word} ${iteration}-${turnIndex}`;
-		return {
-			command: `${COMMAND_SIGIL}echo:${text}`,
-			check(parts) {
-				assert.strictEqual(extractText(parts), text, "echo must round-trip verbatim");
-				return text;
-			},
-		};
-	}
-	if (roll < 0.55) {
-		const words = 5 + Math.floor(random() * 40);
-		const seed = Math.floor(random() * 100000);
-		return {
-			command: `${COMMAND_SIGIL}text:${words}:${seed}`,
-			check(parts) {
-				const text = extractText(parts);
-				assert.strictEqual(text.trim().split(/\s+/).length, words, `${COMMAND_SIGIL}text must produce exactly n words`);
-				return text;
-			},
-		};
-	}
-	if (roll < 0.75) {
-		const steps = 1 + Math.floor(random() * 5);
-		return {
-			command: `${COMMAND_SIGIL}think:${steps}`,
-			check(parts) {
-				const text = extractText(parts);
-				assert.strictEqual(text, `Finished thinking in ${steps} steps.`, "the closing text is fixed");
-				return text;
-			},
-		};
-	}
-	return {
-		command: `${COMMAND_SIGIL}play:${registered}`,
-		check(parts) {
-			const text = extractText(parts);
-			assert.strictEqual(text, `custom body for ${registered}`, "the registered scenario plays verbatim");
-			return text;
-		},
-	};
-}
 
 suite("Docker LiteLLM multi-turn conversations", () => {
 	if (!BASE_URL) {
@@ -138,6 +47,11 @@ suite("Docker LiteLLM multi-turn conversations", () => {
 		model = await selectPlaybackModel();
 	}
 
+	/** Both passes play the same model under the same scenario names; only the route they must take differs. */
+	function flow(expectedPath: string): ConversationFlow {
+		return { model: () => model, scenarioPrefix: "conversation", expectedPath };
+	}
+
 	suiteSetup(async function () {
 		this.timeout(90000);
 		await ensureActivated();
@@ -148,104 +62,8 @@ suite("Docker LiteLLM multi-turn conversations", () => {
 		await serveEntry({});
 	});
 
-	async function sendTurns(
-		history: vscode.LanguageModelChatMessage[],
-		options: vscode.LanguageModelChatRequestOptions = {}
-	): Promise<unknown[]> {
-		const response = await model.sendRequest(history, options, new vscode.CancellationTokenSource().token);
-		return collectStream(response);
-	}
-
-	async function runGeneratedConversations(): Promise<void> {
-		// scripts/ci/nightly-fuzz-leg.ts parses this line (parseLastFuzzSeedLine) for the replay command.
-		logFuzzSeed(SEED, ITERATIONS, "conversation");
-		const random = mulberry32(SEED ^ 0x2545f491);
-
-		for (let iteration = 0; iteration < ITERATIONS; iteration++) {
-			const registered = `conversation-${SEED}-${iteration}`;
-			const registration = await fetch(`${FAKE_URL}/_test/custom-scenario`, {
-				method: "PUT",
-				body: JSON.stringify({
-					name: registered,
-					config: {
-						type: "sse",
-						chunks: [
-							{ choices: [{ index: 0, delta: { role: "assistant", content: `custom body for ${registered}` } }] },
-							{ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
-						],
-					},
-				}),
-			});
-			assert.ok(registration.ok, `custom-scenario registration failed: ${registration.status}`);
-
-			const history: vscode.LanguageModelChatMessage[] = [];
-			const turnCount = 1 + Math.floor(random() * 4);
-			for (let turn = 0; turn < turnCount; turn++) {
-				const plan = makeTurn(random, iteration, turn, registered);
-				history.push(vscode.LanguageModelChatMessage.User(plan.command));
-				const parts = await sendTurns(history);
-				const assistantText = plan.check(parts);
-				history.push(vscode.LanguageModelChatMessage.Assistant(assistantText));
-			}
-		}
-	}
-
-	async function runToolFlow(): Promise<void> {
-		const random = mulberry32(SEED ^ 0x9e3779b9);
-		const location = expectDefined(ECHO_WORDS[Math.floor(random() * ECHO_WORDS.length)]);
-		const command = `${COMMAND_SIGIL}tool:get_weather {"location":"${location}"}`;
-
-		const callTurn = await sendTurns([vscode.LanguageModelChatMessage.User(command)], { tools: [TOOL] });
-		const calls = extractToolCalls(callTurn);
-		assert.strictEqual(calls.length, 1);
-		const call = expectDefined(calls[0]);
-		assert.strictEqual(call.name, "get_weather");
-		assert.deepStrictEqual(call.input, { location });
-
-		const result = `sunny in ${location}`;
-		const summaryTurn = await sendTurns(
-			[
-				vscode.LanguageModelChatMessage.User(command),
-				new vscode.LanguageModelChatMessage(vscode.LanguageModelChatMessageRole.Assistant, [
-					new vscode.LanguageModelToolCallPart(call.callId, "get_weather", { location }),
-				]),
-				new vscode.LanguageModelChatMessage(vscode.LanguageModelChatMessageRole.User, [
-					new vscode.LanguageModelToolResultPart(call.callId, [new vscode.LanguageModelTextPart(result)]),
-				]),
-			],
-			{ tools: [TOOL] }
-		);
-		assert.strictEqual(extractText(summaryTurn), `tool get_weather returned: ${result}`);
-	}
-
-	/** The pass's tests, closed by the route check: the proxy forwards a chat body either way, so only the log tells. */
-	function conversationTests(expectedPath: string): void {
-		let logLinesBefore = 0;
-
-		suiteSetup(async () => {
-			logLinesBefore = (await sessionLogLines()).length;
-		});
-
-		test(`runs ${ITERATIONS} generated conversations (seed ${SEED})`, async function () {
-			this.timeout(Math.max(120000, ITERATIONS * 20000));
-			await runGeneratedConversations();
-		});
-
-		test("the two-turn tool flow pairs the call and its result across turns", async function () {
-			this.timeout(60000);
-			await runToolFlow();
-		});
-
-		test(`every request of this pass went to ${expectedPath}`, async () => {
-			const urls = requestUrlsAfter(await sessionLogLines(), logLinesBefore);
-			assert.ok(urls.length > 0, "the pass must have logged its requests");
-			const strays = urls.filter((url) => !url.endsWith(expectedPath));
-			assert.deepStrictEqual(strays, [], `every request must take ${expectedPath}`);
-		});
-	}
-
 	suite("over chat completions", () => {
-		conversationTests("/v1/chat/completions");
+		conversationFlowTests(flow("/v1/chat/completions"));
 	});
 
 	suite("over the Responses API", () => {
@@ -257,6 +75,6 @@ suite("Docker LiteLLM multi-turn conversations", () => {
 			model = await modelRoutedTo(selectPlaybackModel, "/v1/responses");
 		});
 
-		conversationTests("/v1/responses");
+		conversationFlowTests(flow("/v1/responses"));
 	});
 });

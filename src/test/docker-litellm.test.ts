@@ -38,8 +38,16 @@ const BASE_URL = process.env.LITELLM_DOCKER_BASE_URL || "";
 const API_KEY = process.env.LITELLM_DOCKER_API_KEY || STACK_DEFAULTS.LITELLM_MASTER_KEY;
 const FAKE_URL = process.env.LITELLM_DOCKER_FAKE_URL || "";
 
-/** The six host-visible consolidated survivors; gpt-4-turbo is blocked and must never appear. */
-const SURVIVOR_IDS = ["claude-opus-4-5", "deepseek-r2", "gpt-5.2", "gpt-5.2-mini", "gpt-5.2-omni", "llama-4-scout"];
+/** The seven host-visible consolidated survivors; gpt-4-turbo is blocked and must never appear. */
+const SURVIVOR_IDS = [
+	"claude-opus-4-5",
+	"deepseek-r2",
+	"gpt-5.2",
+	"gpt-5.2-mini",
+	"gpt-5.2-mini-native",
+	"gpt-5.2-omni",
+	"llama-4-scout",
+];
 
 const CANCEL_STREAM_COMMAND = `${COMMAND_SIGIL}stream:50:100`;
 const CANCEL_STREAM_COUNT = Number(CANCEL_STREAM_COMMAND.split(":")[1]);
@@ -157,7 +165,7 @@ suite("Docker LiteLLM stack", () => {
 	});
 
 	suite("consolidated registration", () => {
-		test("the entry's group registers exactly the six survivors", () => {
+		test("the entry's group registers exactly the seven survivors", () => {
 			// Deterministic because the test orchestrator always generates the config without real-provider wildcard
 			// routes.
 			assert.deepStrictEqual([...registeredModelIds].sort(), SURVIVOR_IDS);

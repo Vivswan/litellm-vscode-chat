@@ -129,6 +129,7 @@ const dockerSuites = {
 	"docker-resolution": { timeout: 120000 },
 	"docker-fuzz": { timeout: 120000, extraEnv: passthroughEnv("FUZZ_SEED", "FUZZ_ITERATIONS") },
 	"docker-conversation": { timeout: 120000, extraEnv: passthroughEnv("FUZZ_SEED", "CONVERSATION_ITERATIONS") },
+	"docker-responses-native": { timeout: 120000, extraEnv: passthroughEnv("FUZZ_SEED", "CONVERSATION_ITERATIONS") },
 	// Its own host: the provider group it creates is add-only for the host
 	// lifetime and would linger into any suite sharing the label.
 	"docker-group-path": { timeout: 120000 },
