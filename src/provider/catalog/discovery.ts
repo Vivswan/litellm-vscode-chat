@@ -147,22 +147,32 @@ function replayRequirementOf(providerName: string): boolean | null {
 /**
  * LiteLLM reads a supported_endpoints entry the way its endpoint_eligibility module does
  * (docs/proxy/model_management#reject-chat-calls-on-non-chat-models): case folded, slashes trimmed, then one /openai,
- * one /v1beta, and one /v1 prefix peeled in that order. So /openai/v1/responses names Responses, while an Azure
- * deployment path (/openai/deployments/<name>/chat/completions) or a /v2 prefix names nothing.
+ * one /v1beta, and one /v1 prefix peeled in that order, then everything through the last colon dropped. So
+ * /openai/v1/responses and a Gemini-style /v1/models/<name>:responses both name Responses, while an Azure deployment
+ * path (/openai/deployments/<name>/chat/completions) or a /v2 prefix names nothing.
  */
 const CHAT_ENDPOINT_PATH = "/chat/completions";
 const RESPONSES_ENDPOINT_PATH = "/responses";
-const ENDPOINT_ENTRY = new RegExp(
-	`^(?:/openai)?(?:/v1beta)?(?:/v1)?(${CHAT_ENDPOINT_PATH}|${RESPONSES_ENDPOINT_PATH})$`
-);
+const ENDPOINT_PREFIXES = ["/openai", "/v1beta", "/v1"] as const;
 
 /** The chat or Responses path an entry names; undefined for every other entry. */
 function endpointPathOf(entry: string): string | undefined {
-	const bare = entry
+	let path = `/${entry
 		.trim()
 		.replace(/^\/+|\/+$/g, "")
-		.toLowerCase();
-	return ENDPOINT_ENTRY.exec(`/${bare}`)?.[1];
+		.toLowerCase()}`;
+	for (const prefix of ENDPOINT_PREFIXES) {
+		if (path.startsWith(prefix)) {
+			path = path.slice(prefix.length);
+		}
+	}
+
+	const colon = path.lastIndexOf(":");
+	if (colon !== -1) {
+		path = `/${path.slice(colon + 1)}`;
+	}
+
+	return path === CHAT_ENDPOINT_PATH || path === RESPONSES_ENDPOINT_PATH ? path : undefined;
 }
 
 /**

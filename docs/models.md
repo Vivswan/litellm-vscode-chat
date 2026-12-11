@@ -352,7 +352,9 @@ The first two ride `_fallback` because the old settings only filled gaps below t
 }
 ```
 
-A `supported_endpoints` entry is read the way LiteLLM reads it: case folded, its edge slashes trimmed and one leading slash restored, then one `/openai`, one `/v1beta`, and one `/v1` prefix peeled in that order; what remains must be `/chat/completions` or `/responses` whole, so an Azure deployment path does not count. One-shot features keep chat completions and inline completions keep `/completions`; neither reads the capability, which is for chat requests only.
+A `supported_endpoints` entry is read as LiteLLM reads it: whitespace and edge slashes trimmed, case folded, one leading slash restored, then one `/openai`, one `/v1beta`, and one `/v1` prefix peeled in that order, then everything through the last colon dropped and a leading slash restored, so `/v1/models/<name>:responses` names Responses. What remains must be `/chat/completions` or `/responses` whole, so an Azure deployment path does not count.
+
+One-shot features keep chat completions and inline completions keep `/completions`; neither reads the capability, which is for chat requests only.
 
 ## Parameters
 

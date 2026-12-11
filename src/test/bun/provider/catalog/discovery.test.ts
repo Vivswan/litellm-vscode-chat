@@ -282,7 +282,8 @@ describe("the endpoint a deployment's model info selects", () => {
 	test(
 		"LiteLLM reads a supported_endpoints entry the way its endpoint_eligibility module does (docs/proxy/" +
 			"model_management#reject-chat-calls-on-non-chat-models): case folded, slashes trimmed, then one /openai, one " +
-			"/v1beta, and one /v1 prefix peeled in that order; an Azure deployment path or an unknown prefix names no endpoint",
+			"/v1beta, and one /v1 prefix peeled in that order, then everything through the last colon dropped; an Azure " +
+			"deployment path or an unknown prefix names no endpoint",
 		() => {
 			const cases: readonly [paths: readonly string[], endpoint: Endpoint | undefined][] = [
 				[["/v1/responses", "/openai/chat/completions"], "chat"],
@@ -291,6 +292,10 @@ describe("the endpoint a deployment's model info selects", () => {
 				[["/V1Beta/Responses/"], "responses"],
 				[["v1/responses"], "responses"],
 				[["/openai/chat/completions"], "chat"],
+				// A Gemini-style path names its action after the colon, as LiteLLM's helper reads it.
+				[["/v1/models/example:responses"], "responses"],
+				[["/v1/responses", "/v1/models/example:chat/completions"], "chat"],
+				[["/v1beta/models/example:generateContent"], undefined],
 				// The deployment path does not count, so this list names Responses alone.
 				[["/v1/responses", "/openai/deployments/example/chat/completions"], "responses"],
 				[["/v2/responses"], undefined],

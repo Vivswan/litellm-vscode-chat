@@ -352,7 +352,9 @@
 }
 ```
 
-`supported_endpoints` 項目按 LiteLLM 的讀法讀取: 不分大小寫、去掉首尾斜線並補回一個開頭斜線, 再依次剝去一個 `/openai`、一個 `/v1beta`、一個 `/v1` 前綴; 剩下的必須整體等於 `/chat/completions` 或 `/responses`, 因此 Azure 部署路徑不算數。一次性功能仍走聊天補全, 行內補全仍走 `/completions`; 兩者都不讀取該能力, 它只面向聊天請求。
+`supported_endpoints` 項目按 LiteLLM 的讀法讀取: 去掉首尾空白和斜線、不分大小寫並補回一個開頭斜線, 再依次剝去一個 `/openai`、一個 `/v1beta`、一個 `/v1` 前綴, 然後丟棄最後一個冒號及其之前的全部內容並補回一個開頭斜線, 因此 `/v1/models/<name>:responses` 指向 Responses。剩下的必須整體等於 `/chat/completions` 或 `/responses`, 因此 Azure 部署路徑不算數。
+
+一次性功能仍走聊天補全, 行內補全仍走 `/completions`; 兩者都不讀取該能力, 它只面向聊天請求。
 
 ## 參數
 
