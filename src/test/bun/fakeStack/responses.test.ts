@@ -68,8 +68,8 @@ function pacedStampAfterText(first: string): Scenario {
 
 // Hand-authored shapes the built-in library lacks: parallel calls whose argument deltas interleave across chunks (chat
 // allows it), one call's argument deltas interleaved with text, a call the output limit cuts off before its arguments,
-// a reasoning-only stream that aborts, a paced stream whose stamped reasoning item closes two frames in, a usage
-// trailer in OpenAI's cache-write spelling, and a finish reason that names an inherited object property.
+// a reasoning-only stream that aborts, a paced stream whose stamped reasoning item closes two frames in, usage trailers
+// whose cache-write count rides each nested spelling alone, and a finish reason that names an inherited object property.
 scenarios.set("interleaved-calls", {
 	type: "sse",
 	chunks: [
@@ -116,6 +116,22 @@ scenarios.set("usage-cache-write", {
 				completion_tokens: 2,
 				total_tokens: 32,
 				prompt_tokens_details: { cached_tokens: 9, cache_write_tokens: 7 },
+			},
+		},
+	],
+});
+scenarios.set("usage-cache-creation-nested", {
+	type: "sse",
+	chunks: [
+		chunk({ role: "assistant", content: "cached" }),
+		chunk({}, "stop"),
+		{
+			choices: [],
+			usage: {
+				prompt_tokens: 30,
+				completion_tokens: 2,
+				total_tokens: 32,
+				prompt_tokens_details: { cached_tokens: 9, cache_creation_input_tokens: 7 },
 			},
 		},
 	],
@@ -413,6 +429,7 @@ describe("fakeStack responses: the event grammar per scenario kind", () => {
 			payloads.map((_, index) => index),
 			"sequence numbers count the events from zero"
 		);
+		assert.ok(!("output_text" in finalResponse(payloads)), "output_text is the SDK's own join, never a wire field");
 		assert.ok(lastServed().res.writableEnded, "the fake ended the response cleanly");
 	});
 
@@ -495,18 +512,26 @@ describe("fakeStack responses: the event grammar per scenario kind", () => {
 		);
 	});
 
-	test("the second tool turn arrives as function_call and function_call_output items and still summarizes", async () => {
+	test("a function_call_output item reaches the dispatcher as the tool message its summary reads, under the call's own id", async () => {
 		const command = `${COMMAND_SIGIL}tool:get_weather {"location":"Paris"}`;
-		const { parsed } = await play(
-			responsesBody(command, {
-				input: [
-					{ role: "user", content: command },
-					{ type: "function_call", call_id: "call_fake_0", name: "get_weather", arguments: '{"location":"Paris"}' },
-					{ type: "function_call_output", call_id: "call_fake_0", output: "sunny in Paris" },
-				],
-				tools: [WEATHER_TOOL],
-			})
-		);
+		const body = responsesBody(command, {
+			input: [
+				{ role: "user", content: command },
+				{ type: "function_call", call_id: "call_fake_0", name: "get_weather", arguments: '{"location":"Paris"}' },
+				{ type: "function_call_output", call_id: "call_fake_0", output: "sunny in Paris" },
+			],
+			tools: [WEATHER_TOOL],
+		});
+		// The conversion boundary: the call and its output keep one id, or the dispatcher would pair nothing.
+		const messages = chatRequestOf(body).messages as Array<Record<string, unknown>>;
+		const assistant = messages[1] ?? {};
+		const tool = messages[2] ?? {};
+		const calls = assistant.tool_calls as Array<{ id: string }>;
+		assert.strictEqual(calls[0]?.id, "call_fake_0");
+		assert.strictEqual(tool.tool_call_id, "call_fake_0");
+		assert.strictEqual(tool.role, "tool");
+
+		const { parsed } = await play(body);
 		assert.strictEqual(deltasOf(parsed, "response.output_text.delta"), "tool get_weather returned: sunny in Paris");
 	});
 
@@ -534,7 +559,7 @@ describe("fakeStack responses: the event grammar per scenario kind", () => {
 		assert.deepStrictEqual(done.summary, [{ text: "Thinking step 1 of 2. Thinking step 2 of 2. " }]);
 	});
 
-	test("a usage trailer lands on response.completed under the Responses names, cache counts from either spelling", async () => {
+	test("a usage trailer lands on response.completed under the Responses names, cache counts from every spelling", async () => {
 		const detailed = await play(responsesBody(`${COMMAND_SIGIL}play:usage-token-details`));
 		const completed = detailed.parsed[detailed.parsed.length - 1];
 		assert.ok(completed?.type === "response.completed");
@@ -546,15 +571,19 @@ describe("fakeStack responses: the event grammar per scenario kind", () => {
 			output_tokens_details: { reasoning_tokens: 40 },
 		});
 
-		// OpenAI's nested cache_write_tokens and LiteLLM's root cache_creation_input_tokens both reach the wire as the
-		// Responses cache_write_tokens, read off the raw payload: the extension's Responses parser keeps cached_tokens alone,
-		// so the write count is the fake's contract, not its.
+		// Every chat spelling of the cache-write count (OpenAI's nested cache_write_tokens, LiteLLM's nested or root
+		// cache_creation_input_tokens) reaches the wire as the Responses cache_write_tokens, read off the raw payload: the
+		// extension's Responses parser keeps cached_tokens alone, so the write count is the fake's contract, not its.
 		const cacheDetails = async (name: string): Promise<unknown> => {
 			const { payloads } = await play(responsesBody(`${COMMAND_SIGIL}play:${name}`));
 			const usage = finalResponse(payloads).usage as { input_tokens_details: unknown };
 			return usage.input_tokens_details;
 		};
 		assert.deepStrictEqual(await cacheDetails("usage-cache-write"), { cached_tokens: 9, cache_write_tokens: 7 });
+		assert.deepStrictEqual(await cacheDetails("usage-cache-creation-nested"), {
+			cached_tokens: 9,
+			cache_write_tokens: 7,
+		});
 		assert.deepStrictEqual(await cacheDetails("usage-with-cache-tokens"), {
 			cached_tokens: 50,
 			cache_write_tokens: 150,
@@ -631,22 +660,17 @@ describe("fakeStack responses: the event grammar per scenario kind", () => {
 });
 
 describe("fakeStack responses: the encrypted-reasoning round trip", () => {
-	test("store: false alone returns the reasoning item with the fake's stamp, OpenAI's stateless default", async () => {
-		const { parsed, state } = await play(responsesBody(`${COMMAND_SIGIL}think:1`, { include: [] }));
-		assert.ok(reasoningDone(parsed).encrypted_content?.startsWith(ENCRYPTED_REASONING_PREFIX), "the stamp's prefix");
-		assert.strictEqual(state.encryptedReasoningIssued, 1);
-	});
-
-	test("the legacy include still asks for it on a stored request", async () => {
-		const { parsed, state } = await play(responsesBody(`${COMMAND_SIGIL}think:1`, { store: true }));
-		assert.ok(reasoningDone(parsed).encrypted_content?.startsWith(ENCRYPTED_REASONING_PREFIX), "the stamp's prefix");
-		assert.strictEqual(state.encryptedReasoningIssued, 1);
-	});
-
-	test("a stored request without the include gets no encrypted_content and nothing is counted as issued", async () => {
-		const { parsed, state } = await play(responsesBody(`${COMMAND_SIGIL}think:1`, { store: true, include: [] }));
-		assert.strictEqual(reasoningDone(parsed).encrypted_content, undefined);
-		assert.strictEqual(state.encryptedReasoningIssued, 0);
+	// OpenAI's rule for when a reasoning item carries encrypted_content: store: false alone (the stateless default), or
+	// the legacy include on a stored request; a stored request without the include gets none, and nothing is issued.
+	test.each([
+		{ options: "store: false alone", extra: { include: [] }, stamped: true },
+		{ options: "the legacy include on a stored request", extra: { store: true }, stamped: true },
+		{ options: "a stored request without the include", extra: { store: true, include: [] }, stamped: false },
+	])("$options: the reasoning item is stamped $stamped", async ({ extra, stamped }) => {
+		const { parsed, state } = await play(responsesBody(`${COMMAND_SIGIL}think:1`, extra));
+		const content = reasoningDone(parsed).encrypted_content;
+		assert.strictEqual(content?.startsWith(ENCRYPTED_REASONING_PREFIX) ?? false, stamped, "the stamp's prefix");
+		assert.strictEqual(state.encryptedReasoningIssued, stamped ? 1 : 0);
 	});
 
 	test("a stamp counts as issued when its frame goes out, not when the reply is built: a peer that hangs up first never gets one", async () => {
@@ -787,7 +811,7 @@ describe("fakeStack responses: the encrypted-reasoning round trip", () => {
 describe("fakeStack responses: what goes out on the socket", () => {
 	test("a streaming reply is verbatim SSE frames, one per chat chunk, each event an event line and a data line, no [DONE]", async () => {
 		// An e-acute is two UTF-8 bytes; the frames spell bytes as latin1 characters, and the peer must read it back whole.
-		const text = "café";
+		const text = "caf\u00e9";
 		const { response, body, reply, chat, payloads } = await play(responsesBody(`${COMMAND_SIGIL}echo:${text}`));
 		assert.strictEqual(response.status, 200);
 		assert.strictEqual(response.headers.get("content-type"), "text/event-stream");
@@ -817,6 +841,7 @@ describe("fakeStack responses: what goes out on the socket", () => {
 		assert.strictEqual(parsed.object, "response");
 		assert.strictEqual(parsed.status, "completed");
 		assert.strictEqual(parsed.output[0]?.content[0]?.text, "plain");
+		assert.ok(!("output_text" in parsed), "output_text is the SDK's own join, never a wire field");
 	});
 
 	test("a non-streaming reasoning reply issues its stamp with the JSON body", async () => {

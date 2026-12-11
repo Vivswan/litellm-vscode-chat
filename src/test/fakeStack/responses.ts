@@ -98,18 +98,29 @@ export interface ResponsesRequest {
 	serial: number;
 }
 
+/**
+ * The SDK's Response without output_text: the reference marks that field the SDK's own join of the text parts, so the
+ * wire never carries it. Everything else stays the SDK's, which keeps every lifecycle event checkable against the typings.
+ */
+type ResponsesWireResponse = Omit<ResponsesResponse, "output_text">;
+
+/** A stream event as the wire carries it: the SDK's, with each lifecycle event's response in the wire shape. */
+type ResponsesWireEvent<E = ResponseStreamEvent> = E extends { response: ResponsesResponse }
+	? Omit<E, "response"> & { response: ResponsesWireResponse }
+	: E;
+
 export interface ResponsesRendering {
-	response: ResponsesResponse;
+	response: ResponsesWireResponse;
 	/** Every event in stream order: the lifecycle head, the chunks' events, the closing tail. */
-	events: readonly ResponseStreamEvent[];
+	events: readonly ResponsesWireEvent[];
 	/** The streamed events grouped by the chat chunk that produced them, the lifecycle head in the first group. */
-	streamed: ReadonlyArray<readonly ResponseStreamEvent[]>;
+	streamed: ReadonlyArray<readonly ResponsesWireEvent[]>;
 	/** The events that close the response: the open items' closing events and the final event. An abort never sends them. */
-	closing: readonly ResponseStreamEvent[];
+	closing: readonly ResponsesWireEvent[];
 }
 
-/** A stream event before its place in the stream is known; emit stamps sequence_number with that place. */
-type Unsequenced<E = ResponseStreamEvent> = E extends ResponseStreamEvent ? Omit<E, "sequence_number"> : never;
+/** A wire event before its place in the stream is known; emit stamps sequence_number with that place. */
+type Unsequenced<E = ResponsesWireEvent> = E extends unknown ? Omit<E, "sequence_number"> : never;
 
 type RawScenario = Extract<Scenario, { type: "raw" }>;
 
@@ -158,7 +169,7 @@ export function responsesStats(state: ResponsesState): ResponsesStats {
 	};
 }
 
-// ── The dispatcher's view of the request ─────────────────────────────────────
+// The dispatcher's view of the request
 
 function chatContentPart(part: unknown): unknown {
 	if (!isRecord(part)) {
@@ -260,7 +271,7 @@ export function observeResponsesRequest(state: ResponsesState, body: Record<stri
 	};
 }
 
-// ── Chat chunks to events ────────────────────────────────────────────────────
+// Chat chunks to events
 
 /** The first reasoning spelling a chunk carries wins: thinking-blocks chunks repeat their text under two of them. */
 function reasoningTextOf(delta: Record<string, unknown>): string | undefined {
@@ -300,34 +311,32 @@ function encryptedContentOf(request: ResponsesRequest, item: Extract<OpenItem, {
 }
 
 /**
- * The chat usage keys the Responses usage has names for. The cache counts arrive under prompt_tokens_details on
- * OpenAI chunks and at the usage root, as cache_read_input_tokens and cache_creation_input_tokens, on Anthropic's.
+ * The chat usage keys the Responses usage has names for. The cache counts arrive nested under prompt_tokens_details on
+ * OpenAI chunks (cached_tokens, cache_write_tokens) and in LiteLLM's spelling, cache_creation_input_tokens, nested or
+ * at the usage root on its Anthropic routes; the extension reads the cache_creation spellings the same way
+ * (streaming/usage.ts).
  */
 function usageOf(chat: Record<string, unknown>): ResponseUsage {
-	const count = (value: unknown): number => (typeof value === "number" ? value : 0);
+	const first = (...values: unknown[]): number => {
+		const found = values.find((value) => typeof value === "number");
+		return typeof found === "number" ? found : 0;
+	};
 	const prompt = isRecord(chat.prompt_tokens_details) ? chat.prompt_tokens_details : {};
 	const completion = isRecord(chat.completion_tokens_details) ? chat.completion_tokens_details : {};
-	const cached = typeof prompt.cached_tokens === "number" ? prompt.cached_tokens : count(chat.cache_read_input_tokens);
-	const written =
-		typeof prompt.cache_write_tokens === "number" ? prompt.cache_write_tokens : count(chat.cache_creation_input_tokens);
 	return {
-		input_tokens: count(chat.prompt_tokens),
-		output_tokens: count(chat.completion_tokens),
-		total_tokens: count(chat.total_tokens),
-		input_tokens_details: { cached_tokens: cached, cache_write_tokens: written },
-		output_tokens_details: { reasoning_tokens: count(completion.reasoning_tokens) },
+		input_tokens: first(chat.prompt_tokens),
+		output_tokens: first(chat.completion_tokens),
+		total_tokens: first(chat.total_tokens),
+		input_tokens_details: {
+			cached_tokens: first(prompt.cached_tokens, chat.cache_read_input_tokens),
+			cache_write_tokens: first(
+				prompt.cache_write_tokens,
+				prompt.cache_creation_input_tokens,
+				chat.cache_creation_input_tokens
+			),
+		},
+		output_tokens_details: { reasoning_tokens: first(completion.reasoning_tokens) },
 	};
-}
-
-/**
- * The SDK defines output_text as this join and lists it among the response's fields, so the fake sends it: typing the
- * response as the SDK's own Response is what keeps every lifecycle event checkable against the typings.
- */
-function outputTextOf(output: ResponseOutputItem[]): string {
-	return output
-		.flatMap((item) => (item.type === "message" ? item.content : []))
-		.flatMap((part) => (part.type === "output_text" ? [part.text] : []))
-		.join("");
 }
 
 function responseOf(
@@ -336,7 +345,7 @@ function responseOf(
 	output: ResponseOutputItem[],
 	usage: ResponseUsage | undefined,
 	incompleteReason: IncompleteReason | undefined
-): ResponsesResponse {
+): ResponsesWireResponse {
 	return {
 		id: RESPONSE_ID,
 		object: "response",
@@ -344,7 +353,6 @@ function responseOf(
 		status,
 		model: request.model,
 		output,
-		output_text: outputTextOf(output),
 		error: null,
 		incomplete_details: incompleteReason === undefined ? null : { reason: incompleteReason },
 		instructions: null,
@@ -371,16 +379,16 @@ function callFields(item: OpenCall): { call_id: string; name: string } {
  * with text across chunks. What is still open when a finish reason cuts the response closes as incomplete.
  */
 class EventStream {
-	readonly events: ResponseStreamEvent[] = [];
-	readonly streamed: ResponseStreamEvent[][] = [];
-	readonly closing: ResponseStreamEvent[] = [];
+	readonly events: ResponsesWireEvent[] = [];
+	readonly streamed: ResponsesWireEvent[][] = [];
+	readonly closing: ResponsesWireEvent[] = [];
 	/** Indexed by output_index; dense once every open item has closed. */
 	private readonly output: ResponseOutputItem[] = [];
 	/** The message or reasoning item streaming its text, if one is; any other item's start closes it. */
 	private openText: OpenText | undefined;
 	/** The open tool calls by chat tool-call index; they close only when the stream ends. */
 	private readonly openCalls = new Map<number, OpenCall>();
-	private sink: ResponseStreamEvent[];
+	private sink: ResponsesWireEvent[];
 	private usage: ResponseUsage | undefined;
 	private finishReason: string | undefined;
 
@@ -391,8 +399,8 @@ class EventStream {
 		this.emit({ type: "response.in_progress", response: opened });
 	}
 
-	private nextGroup(): ResponseStreamEvent[] {
-		const group: ResponseStreamEvent[] = [];
+	private nextGroup(): ResponsesWireEvent[] {
+		const group: ResponsesWireEvent[] = [];
 		this.streamed.push(group);
 		return group;
 	}
@@ -680,18 +688,18 @@ export function renderResponses(chunks: unknown[], request: ResponsesRequest): R
 	return stream.finish();
 }
 
-// ── The reply, and the stamps it issues as its bytes go out ──────────────────
+// The reply, and the stamps it issues as its bytes go out
 
 /** Raw frames are written as latin1, one character per byte, so the UTF-8 bytes are spelled as latin1 characters. */
 function latin1(text: string): string {
 	return Buffer.from(text, "utf8").toString("latin1");
 }
 
-function sseText(events: readonly ResponseStreamEvent[]): string {
+function sseText(events: readonly ResponsesWireEvent[]): string {
 	return latin1(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""));
 }
 
-function doneItemsOf(events: readonly ResponseStreamEvent[]): ResponseOutputItem[] {
+function doneItemsOf(events: readonly ResponsesWireEvent[]): ResponseOutputItem[] {
 	return events.flatMap((event) => (event.type === "response.output_item.done" ? [event.item] : []));
 }
 
@@ -746,7 +754,7 @@ export type ResponsesReply =
 	/** An error or raw bytes: the chat scenario as it is. */
 	| { type: "verbatim"; scenario: Extract<Scenario, { type: "error" | "raw" }> }
 	/** A non-streaming request: the complete response object. */
-	| { type: "json"; response: ResponsesResponse }
+	| { type: "json"; response: ResponsesWireResponse }
 	/** A streaming request: the events as SSE frames, and the stamps each frame carries, issued as that frame goes out. */
 	| { type: "stream"; scenario: RawScenario; frameStamps: ReadonlyArray<readonly ReasoningStamp[]> };
 
