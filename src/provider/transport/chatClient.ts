@@ -38,7 +38,6 @@ import {
 import type { AuthOverlayScope } from "./authOverlay";
 import { applyAuthOverlay, hasHeader } from "./authOverlay";
 import { isHostCancellation } from "./cancellation";
-import type { ToolCallIdSource } from "./chat/processor";
 import { StreamProcessor } from "./chat/processor";
 import { buildRequestBody, resolveMaxTokens } from "./chat/request";
 import { CHAT_COMPLETIONS_PATH, chatCompletionsUrl, ServerClientCache } from "./clients";
@@ -46,6 +45,7 @@ import { mapSdkError } from "./errorMapping";
 import type { TransportFetch } from "./nodeHttpFetch";
 import { nodeHttpFetch } from "./nodeHttpFetch";
 import { chatSessionId } from "./sessionId";
+import type { ToolCallIdSource } from "./streaming/partEmitter";
 import { bodylessResponseError, timeoutRequestError } from "./transportErrors";
 
 export interface ChatRequestContext {

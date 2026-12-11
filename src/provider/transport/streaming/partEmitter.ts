@@ -1,0 +1,355 @@
+import * as l10n from "@vscode/l10n";
+import * as vscode from "vscode";
+import type { DataPartCtor } from "../../../shared/conversion/dataPart";
+import {
+	dataPartCtor,
+	logDataPartProbeErrorOnce,
+	logMissingDataPartSupportOnce,
+} from "../../../shared/conversion/dataPart";
+import type { ThinkingPartCtor } from "../../../shared/conversion/thinkingPart";
+import {
+	logMissingThinkingPartSupportOnce,
+	logThinkingPartProbeErrorOnce,
+	thinkingPartCtor,
+} from "../../../shared/conversion/thinkingPart";
+import { Logger } from "../../../shared/logger";
+import type { MirroredError } from "../../../shared/mirroredError";
+import { chatErrorMessage, localizedError } from "../../../shared/mirroredError";
+import { knownUsageCounts, usageDataPartPayload } from "./usage";
+
+/**
+ * A thrown error rather than a fallback text part: text parts round-trip into replayed chat history, and an error
+ * surfaces in the chat UI and flows through the provider boundary's single-point logging. Static string only; nothing
+ * response-derived.
+ */
+const REASONING_ONLY_RESPONSE_MESSAGE =
+	"The model produced only reasoning output, which this version of VS Code could not display: the LanguageModelThinkingPart API is missing or failed. Update VS Code to a version that supports thinking parts, or use a model that returns final text.";
+
+/**
+ * Shared across concurrent requests, so next() must advance state synchronously: two overlapping streams may
+ * interleave calls but can never receive the same ID.
+ */
+export interface ToolCallIdSource {
+	next(): number;
+}
+
+/** A tool call whose arguments parsed as an object; a provisional inline call qualifies. The id is the server's. */
+export interface DecodedToolCall {
+	id?: string | undefined;
+	name: string;
+	parsedArgs: Record<string, unknown>;
+}
+
+export interface ThinkingContent {
+	text: string;
+	id?: string | undefined;
+	metadata?: unknown;
+}
+
+/**
+ * Per-request aggregate of reasoning dropped because no thinking part could be built: counts and lengths only, never
+ * the text. "parts" counts thinking items, not SSE chunks.
+ */
+interface DroppedReasoning {
+	parts: number;
+	length: number;
+}
+
+interface EmitterState {
+	hasEmittedAssistantText: boolean;
+	emittedBeginToolCallsHint: boolean;
+	loggedRefusal: boolean;
+	citations: Map<string, string>;
+	usage: Record<string, unknown> | undefined;
+	/**
+	 * Parts the model produced. The trailers emitTrailers adds are not counted, so they cannot stand in for a
+	 * response.
+	 */
+	contentParts: number;
+	droppedReasoning: DroppedReasoning;
+}
+
+/** Lazy so the display string resolves through the l10n bundle at throw time, not module load. */
+function reasoningOnlyResponseMessage(): string {
+	return l10n.t(
+		"The model produced only reasoning output, which this version of VS Code could not display: the LanguageModelThinkingPart API is missing or failed. Update VS Code to a version that supports thinking parts, or use a model that returns final text."
+	);
+}
+
+function freshDroppedReasoning(): DroppedReasoning {
+	return { parts: 0, length: 0 };
+}
+
+function freshEmitterState(): EmitterState {
+	return {
+		hasEmittedAssistantText: false,
+		emittedBeginToolCallsHint: false,
+		loggedRefusal: false,
+		citations: new Map(),
+		usage: undefined,
+		contentParts: 0,
+		droppedReasoning: freshDroppedReasoning(),
+	};
+}
+
+/**
+ * The end-of-stream error for tool calls whose arguments never parsed; invalidCount is how many, and cutByOutputLimit
+ * says the output limit ended the stream, so the advice points at the limit instead of at the model.
+ */
+export function toolCallFlushError(invalidCount: number, cutByOutputLimit: boolean): MirroredError {
+	// The English mirror is what the output channel and issue-report buffer record: count only - tool names and
+	// argument snippets are response text and must never join it.
+	if (cutByOutputLimit) {
+		const lengthDetail =
+			invalidCount === 1
+				? l10n.t("the output limit cut 1 tool call off mid-arguments")
+				: l10n.t("the output limit cut {0} tool calls off mid-arguments", invalidCount);
+		return localizedError(
+			chatErrorMessage(
+				l10n.t(
+					"The response hit the model's output limit in the middle of a tool call. Raise the model's max output tokens (a models.capabilities override, or max_tokens in models.parameters), or trim the request."
+				),
+				lengthDetail
+			),
+			`Tool call flush failed at end of stream: output limit cut ${invalidCount} tool call(s) mid-arguments`
+		);
+	}
+	const detail =
+		invalidCount === 1
+			? l10n.t("1 tool call arrived with arguments that were not valid JSON")
+			: l10n.t("{0} tool calls arrived with arguments that were not valid JSON", invalidCount);
+	return localizedError(
+		chatErrorMessage(
+			l10n.t(
+				"The model sent a broken tool call, so this response could not be completed. Trying again usually fixes it."
+			),
+			detail
+		),
+		`Tool call flush failed at end of stream: ${invalidCount} tool call(s) with invalid JSON arguments`
+	);
+}
+
+/**
+ * The host-facing half of a response decoder: decoded content becomes VS Code response parts, in arrival order, and
+ * the per-request facts the trailers and the end-of-request log lines need live here. A decoder owns the wire and the
+ * cross-channel bookkeeping; this owns the parts.
+ */
+export class PartEmitter {
+	private _state: EmitterState;
+	private readonly _toolCallIds: ToolCallIdSource;
+	private readonly _log: (message: string, data?: unknown) => void;
+	private readonly _progress: vscode.Progress<vscode.LanguageModelResponsePart>;
+	private readonly _thinkingPartCtor: ThinkingPartCtor | undefined;
+	private readonly _dataPartCtor: DataPartCtor | undefined;
+	private readonly _hostToolName: (wireName: string) => string;
+
+	/**
+	 * partCtor and dataCtor default to the probed host classes; null switches that kind of part off. hostToolName is
+	 * the host's name for a tool the model called by its wire name (shared/conversion/tools.ts); a name the request
+	 * never defined passes through, so the host reports it as unknown.
+	 */
+	constructor(
+		toolCallIds: ToolCallIdSource,
+		log: (message: string, data?: unknown) => void,
+		progress: vscode.Progress<vscode.LanguageModelResponsePart>,
+		partCtor: ThinkingPartCtor | null | undefined = thinkingPartCtor,
+		dataCtor: DataPartCtor | null | undefined = dataPartCtor,
+		hostToolName: (wireName: string) => string = (wireName) => wireName
+	) {
+		this._state = freshEmitterState();
+		this._toolCallIds = toolCallIds;
+		this._log = log;
+		this._progress = progress;
+		this._thinkingPartCtor = partCtor ?? undefined;
+		if (partCtor === thinkingPartCtor) {
+			logThinkingPartProbeErrorOnce(this._log);
+		}
+		this._dataPartCtor = dataCtor ?? undefined;
+		if (dataCtor === dataPartCtor) {
+			logDataPartProbeErrorOnce(this._log);
+		}
+		this._hostToolName = hostToolName;
+	}
+
+	private emit(part: vscode.LanguageModelResponsePart): void {
+		this._state.contentParts += 1;
+		this._progress.report(part);
+	}
+
+	/**
+	 * Delta text streams as received: a chunk can split a value, so no mask here. The emitter masks only the Sources
+	 * trailer it builds whole (emitTrailers).
+	 */
+	emitText(text: string): void {
+		this.emit(new vscode.LanguageModelTextPart(text));
+		this._state.hasEmittedAssistantText = true;
+	}
+
+	/** The refusal streams as assistant text; the one log per request says only that a refusal happened. */
+	emitRefusal(text: string): void {
+		if (!this._state.loggedRefusal) {
+			this._state.loggedRefusal = true;
+			// No content: refusal text can echo user data into issue reports.
+			this._log("Model refused the request");
+		}
+		this.emitText(text);
+	}
+
+	/** Aggregate only (part count and character length); the reasoning text never reaches the logs. */
+	private recordDroppedReasoning(thinking: ThinkingContent): void {
+		this._state.droppedReasoning.parts += 1;
+		this._state.droppedReasoning.length += thinking.text.length;
+	}
+
+	/**
+	 * Returns whether the host got the part; otherwise it counts as dropped reasoning. Thinking parts pass through
+	 * as-is: the host merges adjacent thinking parts itself, so ids minted here would risk colliding with wire ids or
+	 * the host's thinking-title cache.
+	 */
+	emitThinking(thinking: ThinkingContent): boolean {
+		if (!this._thinkingPartCtor) {
+			logMissingThinkingPartSupportOnce(this._log);
+			this.recordDroppedReasoning(thinking);
+			return false;
+		}
+
+		let part: vscode.LanguageModelResponsePart | undefined;
+		try {
+			part = new this._thinkingPartCtor(thinking.text, thinking.id, thinking.metadata);
+		} catch (e) {
+			this._log("Failed to construct thinking part", { error: String(e) });
+		}
+		if (!part) {
+			this.recordDroppedReasoning(thinking);
+			return false;
+		}
+
+		this.emit(part);
+		return true;
+	}
+
+	/** Once per request, when assistant text already went out: the spacer before the first structured tool call. */
+	beginToolCalls(): void {
+		if (this._state.emittedBeginToolCallsHint || !this._state.hasEmittedAssistantText) {
+			return;
+		}
+		this.emit(new vscode.LanguageModelTextPart(" "));
+		this._state.emittedBeginToolCallsHint = true;
+	}
+
+	/** The id is the server's when it minted one, else call_<n> from the shared source. */
+	emitToolCall(call: DecodedToolCall): void {
+		const id = call.id ?? `call_${this._toolCallIds.next()}`;
+		this.emit(new vscode.LanguageModelToolCallPart(id, this._hostToolName(call.name), call.parsedArgs));
+	}
+
+	/** False, with the once-per-process log, when the host has no LanguageModelDataPart class. */
+	canEmitDataParts(): boolean {
+		if (this._dataPartCtor) {
+			return true;
+		}
+		logMissingDataPartSupportOnce(this._log);
+		return false;
+	}
+
+	private constructDataPart(bytes: Uint8Array, mime: string): vscode.LanguageModelResponsePart | undefined {
+		if (!this._dataPartCtor) {
+			return undefined;
+		}
+		try {
+			return new this._dataPartCtor(bytes, mime);
+		} catch (e) {
+			this._log("Failed to construct data part", { error: String(e) });
+			return undefined;
+		}
+	}
+
+	/** Returns whether a part went out; a missing or throwing constructor drops the bytes. */
+	emitDataPart(bytes: Uint8Array, mime: string): boolean {
+		const part = this.constructDataPart(bytes, mime);
+		if (!part) {
+			return false;
+		}
+		this.emit(part);
+		return true;
+	}
+
+	/**
+	 * Truthiness, not presence: an empty-string title is no title, so it can neither label a source nor block a later
+	 * upgrade.
+	 */
+	recordSource(url: string | undefined, title: string | undefined): void {
+		if (!url) {
+			return;
+		}
+		const existing = this._state.citations.get(url);
+		if (existing === undefined) {
+			this._state.citations.set(url, title || url);
+		} else if (existing === url && title && title !== url) {
+			this._state.citations.set(url, title);
+		}
+	}
+
+	/** Kept for the end-of-stream usage DataPart and log line; the last trailer wins. */
+	retainUsage(usage: Record<string, unknown>): void {
+		this._state.usage = usage;
+	}
+
+	/** Decoration, not response: the trailers report around the contentParts count, so they never satisfy a check. */
+	private emitTrailers(): void {
+		if (this._state.citations.size > 0) {
+			const escapeTitle = (title: string) => title.replace(/[\r\n]+/g, " ").replace(/[[\]\\]/g, "\\$&");
+			// encodeURIComponent leaves "(" and ")" alone, and those break markdown link targets; everything else needs
+			// UTF-8-safe encoding.
+			const escapeUrl = (url: string) =>
+				url.replace(/[\s()]/g, (c) => (c === "(" ? "%28" : c === ")" ? "%29" : encodeURIComponent(c)));
+			const lines = Array.from(this._state.citations.entries()).map(
+				// Masked before escaping: an escaped spelling of a value would no longer match the registered one.
+				([url, title]) => `- [${escapeTitle(Logger.redact(title))}](${escapeUrl(Logger.redact(url))})`
+			);
+			this._progress.report(new vscode.LanguageModelTextPart(`\n\nSources:\n${lines.join("\n")}`));
+		}
+
+		// The retained usage trailer rides out as one DataPart with the bare mimeType "usage", the convention the
+		// host-side consumer decodes into its token accounting. A host without the DataPart class drops it silently.
+		if (this._state.usage !== undefined) {
+			const payload = usageDataPartPayload(this._state.usage);
+			if (payload !== undefined && this._dataPartCtor) {
+				const part = this.constructDataPart(new TextEncoder().encode(JSON.stringify(payload)), "usage");
+				if (part !== undefined) {
+					this._progress.report(part);
+				}
+			}
+		}
+	}
+
+	/**
+	 * The end of a stream that completed. A stream that produced nothing the host can show, but did drop reasoning,
+	 * fails loudly instead of resolving empty; otherwise the trailers go out.
+	 */
+	finish(): void {
+		if (this._state.contentParts === 0 && this._state.droppedReasoning.parts > 0) {
+			throw localizedError(reasoningOnlyResponseMessage(), REASONING_ONLY_RESPONSE_MESSAGE);
+		}
+		this.emitTrailers();
+	}
+
+	/**
+	 * The two end-of-request log lines, then a fresh state. Usage is one line per request, never one per chunk: a
+	 * server that stamps running usage on every chunk (vLLM's continuous_usage_stats, some proxies) would otherwise
+	 * push the real errors out of the issue report's bounded line buffer.
+	 */
+	close(): void {
+		const { droppedReasoning: dropped, usage } = this._state;
+		if (dropped.parts > 0) {
+			this._log("Dropped reasoning output; LanguageModelThinkingPart missing or failed", {
+				parts: dropped.parts,
+				totalLength: dropped.length,
+			});
+		}
+		if (usage !== undefined) {
+			this._log("Token usage", knownUsageCounts(usage));
+		}
+		this._state = freshEmitterState();
+	}
+}
