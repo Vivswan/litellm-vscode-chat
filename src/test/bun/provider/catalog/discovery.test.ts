@@ -14,7 +14,7 @@ import {
 	discoveredCapabilityBaseline,
 	replaysReasoningContent,
 } from "../../../../provider/catalog/modelCatalog";
-import type { OutputLimitSource } from "../../../../provider/catalog/schemas";
+import type { ContextLimit, LimitSource } from "../../../../provider/catalog/schemas";
 import type { TransportFetch } from "../../../../provider/transport/nodeHttpFetch";
 import type { BackoffSleep } from "../../../../provider/transport/retry";
 import { retryBudgetMs } from "../../../../provider/transport/retry";
@@ -437,7 +437,7 @@ describe("the endpoint a deployment's model info selects", () => {
 			const derived = routesOf("routed").map((route) => deriveTokenConstraints(route));
 			expect(derived[0]?.output.value).toBe(8192);
 			expect(derived[2]?.output.value).toBe(4096);
-			expect(derived[3]?.contextLength).toBe(32000);
+			expect(derived[3]?.context.value).toBe(32000);
 			expect(limitsOf("nested")).toEqual([[300000, undefined]]);
 			// The rich listing reads a nested max_tokens as the output limit when max_output_tokens is absent; so does this one.
 			expect(limitsOf("legacy-nested")).toEqual([[undefined, 16384]]);
@@ -455,14 +455,14 @@ describe("the endpoint a deployment's model info selects", () => {
 			// default passes the window. A context_length under twice the floor halves the fill (an input budget standing
 			// in bounds it whole): a ceiling, never a server report, so a user fallback output still fills under it at the
 			// walk.
-			const windows: [id: string, window: number, contextLength: number, source: OutputLimitSource][] = [
+			const windows: [id: string, window: number, contextLength: number, source: LimitSource][] = [
 				["windowed", 16384, 16384, "ceiling"],
 				["narrow", 2048, 2048, "ceiling"],
 				["narrow-input", 2048, FLOOR_CONTEXT_LENGTH, "ceiling"],
 			];
 			for (const [id, window, contextLength, source] of windows) {
 				const [route] = routesOf(id).map((route) => deriveTokenConstraints(route));
-				expect(route?.contextLength).toBe(contextLength);
+				expect(route?.context.value).toBe(contextLength);
 				expect(route?.output.value).toBeLessThanOrEqual(window);
 				expect(route?.defaultMaxTokens).toBeLessThanOrEqual(window);
 				expect([route?.output.source, route?.declaredWindow]).toEqual([source, window]);
@@ -553,6 +553,28 @@ describe("the endpoint a deployment's model info selects", () => {
 			]);
 			expect([capped.limits.output.value, capped.limits.maxInputTokens]).toEqual([4000, 100000]);
 			expect(serverValues(capped)).toMatchObject({ max_input_tokens: 100000, max_output_tokens: 4000 });
+		}
+	);
+
+	test(
+		"a merged pool's server level carries the strictest context window a deployment reported, never the floor " +
+			"guess of one that reported none, and the collapsed context says which it rests on",
+		() => {
+			const rows: [
+				pool: Record<string, unknown>[],
+				serverContext: number | undefined,
+				source: ContextLimit["source"],
+			][] = [
+				[[{ max_input_tokens: 200000 }, {}], 200000, "reported"],
+				[[{ max_input_tokens: 200000 }, { max_input_tokens: 32000 }], 32000, "reported"],
+				[[{}, {}], undefined, "guess"],
+			];
+			for (const [pool, serverContext, source] of rows) {
+				const [first, ...rest] = pool.map(deployment);
+				const merged = mergeModelDeployments([expectParsed(first), ...rest]);
+				expect(serverValues(merged).context_length).toBe(serverContext);
+				expect(merged.limits.context).toEqual({ value: serverContext ?? FLOOR_CONTEXT_LENGTH, source });
+			}
 		}
 	);
 

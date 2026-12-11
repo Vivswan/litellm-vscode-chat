@@ -1328,7 +1328,7 @@ suite("provider/catalog/discovery", () => {
 			const { provider, limits } = expectShape(model, "deployment");
 			assert.strictEqual(limits.maxInputTokens, 64000);
 			assert.strictEqual(limits.output.value, 8000);
-			assert.strictEqual(limits.contextLength, 64000);
+			assert.strictEqual(limits.context.value, 64000);
 			assert.strictEqual(
 				limits.defaultMaxTokens,
 				8000,
@@ -2074,10 +2074,10 @@ suite("provider/catalog/discovery", () => {
 			const standalone = [a, b].map((d) => d.limits);
 			const constraints = merged.limits;
 			assert.strictEqual(constraints.output.value, Math.min(...standalone.map((c) => c.output.value)));
-			assert.strictEqual(constraints.contextLength, Math.min(...standalone.map((c) => c.contextLength)));
+			assert.strictEqual(constraints.context.value, Math.min(...standalone.map((c) => c.context.value)));
 			assert.strictEqual(constraints.maxInputTokens, Math.min(...standalone.map((c) => c.maxInputTokens)));
 			assert.strictEqual(constraints.output.value, 8000);
-			assert.strictEqual(constraints.contextLength, 8000);
+			assert.strictEqual(constraints.context.value, 8000);
 			assert.strictEqual(constraints.maxInputTokens, 1);
 		});
 
@@ -2101,13 +2101,23 @@ suite("provider/catalog/discovery", () => {
 			}
 		});
 
-		test("a limit one deployment reported outranks another's floor fill in the collapse, and the reporting deployment's context collapses too", () => {
+		test("a limit one deployment reported outranks another's floor fill in the collapse, for the output and for the context window alike: the server level carries the reported window, never the floor guess of the deployment that reported none", () => {
 			const merged = mergeModelDeployments([deployment({ max_output_tokens: 32000 }), deployment({})]);
 			assert.strictEqual(merged.limits.output.value, 32000, "a floor fill is a guess, not a contributor");
 			// mapModelInfoEntry grounds context_length in max_tokens, so the reporting deployment reports context too
 			// and the collapse carries it.
-			assert.strictEqual(merged.limits.contextLength, 32000);
-			assert.strictEqual(merged.limits.reported.context, true);
+			assert.deepStrictEqual(merged.limits.context, { value: 32000, source: "reported" });
+
+			const windowed = mergeModelDeployments([deployment({ max_input_tokens: 200000 }), deployment({})]);
+			const { infos } = buildModelInfos(
+				[{ id: "balanced", shape: { kind: "deployment", provider: windowed.provider, limits: windowed.limits } }],
+				{ id: "srv1", label: "Default", baseUrl: TEST_BASE_URL, apiKey: fixedHeaderValue("k") },
+				1,
+				() => {}
+			);
+			const declared = expectDefined(infos[0]).litellm.serverDeclared;
+			assert.ok(declared.kind === "discovered");
+			assert.strictEqual(declared.values.context_length, 200000, "the one reported window, not the 128000 floor");
 		});
 
 		test("tool support holds only when every deployment supports it", () => {

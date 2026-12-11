@@ -14,6 +14,7 @@ import { supportsTools } from "../../../provider/catalog/schemas";
 import { isHostCancellation } from "../../../provider/transport/cancellation";
 import { createServerClient } from "../../../provider/transport/clients";
 import { nodeHttpFetch } from "../../../provider/transport/nodeHttpFetch";
+import { FLOOR_CONTEXT_LENGTH } from "../../../shared/config/capabilityResolution";
 import { fixedHeaderValue } from "../../../shared/util/headers";
 import { resolveFuzzSeed } from "../../fuzzStream";
 import { emptyErrorResponse, MODEL_INFO_URL, MODELS_URL, mswServer, TEST_BASE_URL, useMsw } from "../../mocks/handlers";
@@ -61,11 +62,17 @@ function strictestOutput(standalones: readonly TokenConstraints[]): number {
 /** The input a collapse advertises: a reported figure as reported, else the window minus the pool's output. */
 function strictestInput(standalones: readonly TokenConstraints[]): number {
 	const output = strictestOutput(standalones);
-	return Math.min(...standalones.map((c) => c.reportedMaxInputTokens ?? Math.max(1, c.contextLength - output)));
+	return Math.min(...standalones.map((c) => c.reportedMaxInputTokens ?? Math.max(1, c.context.value - output)));
+}
+
+/** The window a collapse advertises: the strictest reported one, else the floor guess every unreported record carries. */
+function strictestContext(standalones: readonly TokenConstraints[]): number {
+	const reported = standalones.flatMap((c) => (c.context.source === "reported" ? [c.context.value] : []));
+	return reported.length > 0 ? Math.min(...reported) : FLOOR_CONTEXT_LENGTH;
 }
 
 suite("provider/discovery deployment merge properties", () => {
-	test("merged token constraints: the output is the reporters' strictest figure under the other windows, the input budget derives under the merged output, the context and the request default never exceed a deployment's own", () => {
+	test("merged token constraints: the output is the reporters' strictest figure under the other windows, the context their strictest window, the input budget derives under the merged output, the request default never exceeds a deployment's own", () => {
 		fc.assert(
 			fc.property(fc.array(modelInfoArb, { minLength: 1, maxLength: 5 }), (infos) => {
 				const deployments = infos.map((modelInfo) =>
@@ -92,8 +99,12 @@ suite("provider/discovery deployment merge properties", () => {
 						mergedConstraints.defaultMaxTokens <= standalone.defaultMaxTokens,
 						`defaultMaxTokens exceeds ${detail}`
 					);
-					assert.ok(mergedConstraints.contextLength <= standalone.contextLength, `contextLength exceeds ${detail}`);
 				}
+				assert.strictEqual(
+					mergedConstraints.context.value,
+					strictestContext(deployments.map((d) => d.limits)),
+					`context is not the reporting deployments' minimum ${detail}`
+				);
 			}),
 			{ numRuns: NUM_RUNS, seed: SEED }
 		);

@@ -94,24 +94,26 @@ export interface LiteLLMArchitecture {
 	output_modalities?: string[];
 }
 
-/** Which limits the server grounds; the capability baseline stores the window only when its flag is on. */
-interface ReportedLimits {
-	readonly context: boolean;
-}
-
 /**
- * What an output figure rests on; the server level carries a reported one alone.
- *   reported -> the server's limit as reported, in a pool bounded by the windows of the routes that reported none
- *   ceiling  -> a declared window halves the fill (an input budget standing in bounds it whole); no server report, so a
- *               user fallback fills
+ * What a limit figure rests on; the server level carries a reported one alone.
+ *   reported -> the server's figure as reported; a pooled output is bounded by the windows of the routes that reported
+ *               none
+ *   ceiling  -> a declared window halves the output fill (an input budget standing in bounds it whole); no server
+ *               report, so a user fallback fills
  *   guess    -> the built-in floor
  */
-export type OutputLimitSource = "reported" | "ceiling" | "guess";
+export type LimitSource = "reported" | "ceiling" | "guess";
 
-export interface OutputLimit {
+export interface TokenLimit<Source extends LimitSource = LimitSource> {
 	readonly value: number;
-	readonly source: OutputLimitSource;
+	readonly source: Source;
 }
+
+/** The output limit: reported, a ceiling under a declared window, or the floor guess. */
+export type OutputLimit = TokenLimit;
+
+/** The context window: reported, or the floor guess; nothing declared bounds a window. */
+export type ContextLimit = TokenLimit<"reported" | "guess">;
 
 export interface TokenConstraints {
 	/** The output limit registration advertises, with what it rests on. */
@@ -124,7 +126,8 @@ export interface TokenConstraints {
 	 */
 	readonly defaultMaxTokens: number;
 
-	readonly contextLength: number;
+	/** The context window, with what it rests on; a pool keeps the strictest reported one, else the guess. */
+	readonly context: ContextLimit;
 
 	/** The input limit the server reported, the strictest in a pool; undefined when none did. */
 	readonly reportedMaxInputTokens: number | undefined;
@@ -143,8 +146,6 @@ export interface TokenConstraints {
 
 	/** The window the record declared (context_length, else max_input_tokens); it bounds a fill, never a report. */
 	readonly declaredWindow: number | undefined;
-
-	readonly reported: ReportedLimits;
 }
 
 /**
