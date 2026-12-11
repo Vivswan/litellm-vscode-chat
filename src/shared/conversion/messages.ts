@@ -3,6 +3,7 @@ import { type DataPartWireForm, type DataPartWireGates, dataPartWireForm } from 
 import { isImageMimeType, isTextMimeType, loggedMimeFamily } from "./mime";
 import { encryptedReasoningStampSchema, thinkingPartCtor } from "./thinkingPart";
 import { isToolResultPart, pairToolCallIds, wireIdKey } from "./toolCallIds";
+import { toolResultOrdering } from "./toolResultOrdering";
 import { wireToolName } from "./tools";
 import type {
 	OpenAIChatContentBlock,
@@ -273,61 +274,21 @@ export function convertMessages(
 	};
 	const replayReasoningContent = options?.replayReasoningContent === true;
 	const out: OpenAIChatMessage[] = [];
-	// OpenAI requires every tool message of a tool_calls turn to directly follow its assistant message, so the flush
-	// waits for the first non-tool message: exactly one image message per turn, after its last tool message, never
-	// interleaved.
-	let pendingToolImages: OpenAIChatImageUrlContentBlock[] = [];
-	// Tool calls may ride non-assistant messages with their answers arriving messages later, so the backend adjacency
-	// rule above needs a wire-level guarantee: while any call is open, everything but its answers defers until the
-	// turns close.
-	const openCalls = new Map<string, number>();
-	let openTotal = 0;
-	const deferred: { message: OpenAIChatMessage; toolImages?: OpenAIChatImageUrlContentBlock[] | undefined }[] = [];
-	const emit = (message: OpenAIChatMessage, toolImages?: OpenAIChatImageUrlContentBlock[]): void => {
-		if (message.role !== "tool" && pendingToolImages.length > 0) {
-			out.push({ role: "user", content: [{ type: "text", text: TOOL_IMAGES_LEAD_IN }, ...pendingToolImages] });
-			pendingToolImages = [];
-		}
-		if (message.role === "assistant") {
-			for (const call of message.tool_calls ?? []) {
-				openCalls.set(call.id, (openCalls.get(call.id) ?? 0) + 1);
-				openTotal++;
-			}
-		} else if (message.role === "tool") {
-			const count = openCalls.get(message.tool_call_id) ?? 0;
-			if (count > 0) {
-				openCalls.set(message.tool_call_id, count - 1);
-				openTotal--;
-			}
-		}
-		out.push(message);
-		if (toolImages) {
-			// Attached only now, so a deferred tool message's images cannot flush ahead of the tool message they came
-			// from.
-			pendingToolImages.push(...toolImages);
-		}
-	};
-	const mustDefer = (message: OpenAIChatMessage): boolean =>
-		openTotal > 0 && !(message.role === "tool" && (openCalls.get(message.tool_call_id) ?? 0) > 0);
-	const push = (message: OpenAIChatMessage, toolImages?: OpenAIChatImageUrlContentBlock[]): void => {
-		if (mustDefer(message)) {
-			deferred.push({ message, toolImages });
-			return;
-		}
-		emit(message, toolImages);
-		// Drain by first-emittable, not head-only: emitting a deferred tool_calls message reopens a turn, and its
-		// answers may sit behind other deferrals. Terminates because every iteration removes one entry.
-		for (;;) {
-			const index = deferred.findIndex((entry) => !mustDefer(entry.message));
-			if (index < 0) {
-				break;
-			}
-			const [entry] = deferred.splice(index, 1);
-			if (entry) {
-				emit(entry.message, entry.toolImages);
-			}
-		}
-	};
+	const ordering = toolResultOrdering<OpenAIChatMessage, OpenAIChatImageUrlContentBlock>({
+		place: (message) => {
+			out.push(message);
+		},
+		placeToolImages: (images) => {
+			out.push({ role: "user", content: [{ type: "text", text: TOOL_IMAGES_LEAD_IN }, ...images] });
+		},
+	});
+	const push = (message: OpenAIChatMessage, toolImages?: OpenAIChatImageUrlContentBlock[]): void =>
+		ordering.push({
+			unit: message,
+			opens: message.role === "assistant" ? message.tool_calls?.map((call) => call.id) : undefined,
+			answers: message.role === "tool" ? message.tool_call_id : undefined,
+			toolImages,
+		});
 	const logDroppedDataPart = logOnce(log);
 	// One pairing decides every wire id; validation rejects on the same analysis, so both halves of a pair always ship
 	// the same id.
@@ -434,13 +395,6 @@ export function convertMessages(
 			}
 		}
 	}
-	// Only a call that never got its answer leaves a deferral behind; validation rejects such histories before send,
-	// but conversion stays total.
-	for (const entry of deferred) {
-		emit(entry.message, entry.toolImages);
-	}
-	if (pendingToolImages.length > 0) {
-		out.push({ role: "user", content: [{ type: "text", text: TOOL_IMAGES_LEAD_IN }, ...pendingToolImages] });
-	}
+	ordering.finish();
 	return out;
 }

@@ -23,6 +23,7 @@ import {
 	toolCallArguments,
 } from "./messages";
 import { isToolResultPart, pairToolCallIds, wireIdKey } from "./toolCallIds";
+import { toolResultOrdering } from "./toolResultOrdering";
 import { wireToolName } from "./tools";
 
 type ConvertResponsesInputOptions = Pick<ConvertMessagesOptions, "log" | "imageInput" | "audioInput">;
@@ -69,16 +70,6 @@ function toolImagesMessage(urls: readonly string[]): EasyInputMessage {
 	return { role: "user", content: [{ type: "input_text", text: TOOL_IMAGES_LEAD_IN }, ...urls.map(inputImage)] };
 }
 
-function outputCallId(item: ResponseInputItem): string | undefined {
-	return item.type === "function_call_output" ? (item.call_id ?? undefined) : undefined;
-}
-
-/** What the emitter places as one unit: a message's function calls travel together, every other item alone. */
-interface Placement {
-	items: readonly ResponseInputItem[];
-	toolImages?: readonly string[] | undefined;
-}
-
 /**
  * The flat input list of a Responses request, from the same history convertMessages reads. Per message: reasoning
  * items, the assistant text, function calls, function call outputs, then the images their results carried as one
@@ -99,59 +90,17 @@ export function convertResponsesInput(
 	// the same id.
 	const pairing = pairToolCallIds(messages);
 	const out: ResponseInputItem[] = [];
-	// Tool-result images wait for the run of outputs to end, so one lead-in covers every output of the turn.
-	let pendingToolImages: string[] = [];
-	// Tool calls may ride non-assistant messages with their answers arriving messages later, and a bridged backend
-	// wants every answer directly after its call: while any call is open, everything but its answers defers until the
-	// turns close, the chat path's rule.
-	const openCalls = new Map<string, number>();
-	let openTotal = 0;
-	const deferred: Placement[] = [];
-	const place = ({ items, toolImages }: Placement): void => {
-		if (items[0]?.type !== "function_call_output" && pendingToolImages.length > 0) {
-			out.push(toolImagesMessage(pendingToolImages));
-			pendingToolImages = [];
-		}
-		for (const item of items) {
-			const answered = outputCallId(item);
-			if (item.type === "function_call") {
-				openCalls.set(item.call_id, (openCalls.get(item.call_id) ?? 0) + 1);
-				openTotal++;
-			} else if (answered !== undefined && (openCalls.get(answered) ?? 0) > 0) {
-				openCalls.set(answered, (openCalls.get(answered) ?? 0) - 1);
-				openTotal--;
+	// A message's function calls travel as one unit: pushed one by one, the second would wait on the first's answer.
+	const ordering = toolResultOrdering<readonly ResponseInputItem[], string>({
+		place: (items) => {
+			for (const item of items) {
+				out.push(item);
 			}
-			out.push(item);
-		}
-		if (toolImages) {
-			// Attached only now, so a deferred output's images cannot flush ahead of the output they came from.
-			pendingToolImages.push(...toolImages);
-		}
-	};
-	const mustDefer = ({ items }: Placement): boolean => {
-		const [first] = items;
-		const answered = first === undefined ? undefined : outputCallId(first);
-		return openTotal > 0 && !(answered !== undefined && (openCalls.get(answered) ?? 0) > 0);
-	};
-	const emit = (placement: Placement): void => {
-		if (mustDefer(placement)) {
-			deferred.push(placement);
-			return;
-		}
-		place(placement);
-		// Drain by first-emittable, not head-only: deferred function calls reopen a turn, and their answers may sit
-		// behind other deferrals. Terminates because every iteration removes one entry.
-		for (;;) {
-			const index = deferred.findIndex((entry) => !mustDefer(entry));
-			if (index < 0) {
-				break;
-			}
-			const [entry] = deferred.splice(index, 1);
-			if (entry) {
-				place(entry);
-			}
-		}
-	};
+		},
+		placeToolImages: (urls) => {
+			out.push(toolImagesMessage(urls));
+		},
+	});
 
 	for (const [messageIndex, m] of messages.entries()) {
 		const role = mapRole(m, log);
@@ -206,21 +155,22 @@ export function convertResponsesInput(
 		}
 
 		for (const item of reasoning) {
-			emit({ items: [item] });
+			ordering.push({ unit: [item] });
 		}
 
 		const text = textParts.join("");
 		if (role === "assistant" && text) {
-			emit({ items: [{ role, content: text }] });
+			ordering.push({ unit: [{ role, content: text }] });
 		}
 
 		if (calls.length > 0) {
-			emit({ items: calls });
+			ordering.push({ unit: calls, opens: calls.map((item) => item.call_id) });
 		}
 
 		for (const result of results) {
-			emit({
-				items: [{ type: "function_call_output", call_id: result.callId, output: result.content.text }],
+			ordering.push({
+				unit: [{ type: "function_call_output", call_id: result.callId, output: result.content.text }],
+				answers: result.callId,
 				toolImages: result.content.imageUrls,
 			});
 		}
@@ -229,19 +179,12 @@ export function convertResponsesInput(
 			if (textParts.length > 0) {
 				contentBlocks.push({ type: "input_text", text });
 			}
-			emit({ items: [{ role, content: contentBlocks }] });
+			ordering.push({ unit: [{ role, content: contentBlocks }] });
 		} else if (role !== "assistant" && text) {
-			emit({ items: [{ role, content: text }] });
+			ordering.push({ unit: [{ role, content: text }] });
 		}
 	}
 
-	// Only a call that never got its answer leaves a deferral behind; validation rejects such histories before send,
-	// but conversion stays total.
-	for (const entry of deferred) {
-		place(entry);
-	}
-	if (pendingToolImages.length > 0) {
-		out.push(toolImagesMessage(pendingToolImages));
-	}
+	ordering.finish();
 	return out;
 }
