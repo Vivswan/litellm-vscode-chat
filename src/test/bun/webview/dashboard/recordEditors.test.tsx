@@ -984,6 +984,24 @@ test("the endpoint capability edits through a dropdown: a stored path keeps the 
 	expect((editor.querySelector("select.value") as HTMLSelectElement).value).toBe('"chat"');
 });
 
+test("a capability row's endpoint draft is decoded as JSON before the dropdown is chosen: an escaped spelling of the word gets the dropdown showing that word, and the record saves it bare", () => {
+	const root = mount(<App />);
+	pushToWebview(statePush(makeState({ settings: settingsWithCaps({ "legacy*": { endpoint: "/v1/responses" } }) })));
+	const section = () => sectionByHeading(root, "Model capabilities");
+
+	fireClick(chipFor(section(), "endpoint"));
+	fireInput(popoverOf(section()).querySelector("input.value") as HTMLInputElement, '"\\u0072esponses"');
+	const select = popoverOf(section()).querySelector("select") as HTMLSelectElement | null;
+	expect(select?.value).toBe('"responses"');
+	fireKeyDown(popoverOf(section()), "Escape");
+
+	resetPosted();
+	fireClick(buttonByText(section(), "Apply"));
+	expect(postedRecordWrites()).toEqual([
+		{ type: "setModelCapabilities", value: { "legacy*": { endpoint: "responses" } } },
+	]);
+});
+
 test("an open add popover follows its matcher key through a push that reorders the record", () => {
 	const root = mount(<App />);
 	pushToWebview(

@@ -1,6 +1,7 @@
 import * as l10n from "@vscode/l10n";
 import type { FocusEvent, KeyboardEvent } from "react";
 import { useEffect, useId, useRef, useState } from "react";
+import { parseJsonValue } from "../../dashboard/presenters";
 import type { CapabilityGroupIssues, GroupHints, GroupProblems, PrefixGroup } from "../../dashboard/recordDraft";
 import {
 	directiveEligible,
@@ -20,7 +21,7 @@ import {
 	CONSUMED_CAPABILITY_FIELDS,
 	consumedFieldKind,
 } from "../../shared/config/capabilityResolution";
-import { ENDPOINTS, type Endpoint } from "../../shared/config/endpoints";
+import { ENDPOINTS, type Endpoint, isEndpoint } from "../../shared/config/endpoints";
 import {
 	FALLBACK_DIRECTIVE,
 	FORCE_DIRECTIVE,
@@ -690,10 +691,11 @@ export function capabilityValueKind(key: string): Exclude<CapabilityValueKind, "
 	return kind === undefined || kind === "string-array" ? "json" : kind;
 }
 
-/** The endpoint words as a capability row stores them: the JSON string spelling the row parser reads. */
-const ENDPOINT_VALUE_TEXTS: ReadonlyMap<string, Endpoint> = new Map(
-	ENDPOINTS.map((endpoint) => [JSON.stringify(endpoint), endpoint])
-);
+/** The endpoint word a capability row's draft decodes to, whatever JSON spelling it uses; undefined for any other draft. */
+function draftEndpoint(valueText: string): Endpoint | undefined {
+	const parsed = parseJsonValue(valueText);
+	return parsed.ok && isEndpoint(parsed.value) ? parsed.value : undefined;
+}
 
 /** Resolved at call time, like every localized label. */
 function endpointLabel(endpoint: Endpoint): string {
@@ -715,7 +717,10 @@ export function capabilitySeedText(key: string): string | undefined {
 	}
 }
 
-/** The endpoint words as a native dropdown; the draft keeps the JSON string spelling the row parser reads. */
+/**
+ * The endpoint words as a native dropdown over a draft that decodes to one (capabilityControlKind's gate); the draft
+ * keeps whatever JSON spelling it has until a pick hands back the canonical one the options carry.
+ */
 export function EndpointSelect({
 	value,
 	disabled,
@@ -731,12 +736,12 @@ export function EndpointSelect({
 		<Select
 			className="value"
 			aria-label={ariaLabel}
-			value={trimHttpWhitespace(value)}
+			value={JSON.stringify(draftEndpoint(value))}
 			disabled={disabled}
 			onChange={(event) => onValue(event.currentTarget.value)}
 		>
-			{[...ENDPOINT_VALUE_TEXTS].map(([text, endpoint]) => (
-				<option key={endpoint} value={text}>
+			{ENDPOINTS.map((endpoint) => (
+				<option key={endpoint} value={JSON.stringify(endpoint)}>
 					{endpointLabel(endpoint)}
 				</option>
 			))}
@@ -770,8 +775,9 @@ export function capabilityControlKind(key: string, valueText: string): ReturnTyp
 		return trimmed === "" || trimmed === "true" || trimmed === "false" ? kind : "json";
 	}
 	if (kind === "endpoint") {
-		// No option can stand for an empty draft, so only a stored word gets the dropdown; the key pick seeds one.
-		return ENDPOINT_VALUE_TEXTS.has(trimHttpWhitespace(valueText)) ? kind : "json";
+		// No option can stand for an empty or foreign draft, so only one decoding to a word gets the dropdown; the key
+		// pick seeds one.
+		return draftEndpoint(valueText) === undefined ? "json" : kind;
 	}
 	if (kind === "number" || kind === "cost") {
 		return valueText === "" || NUMBER_INPUT_TEXT.test(valueText) ? kind : "json";
