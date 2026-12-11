@@ -1,7 +1,9 @@
 import type { CapabilityCatalogLookup, ModelCapabilitiesRecord } from "../../shared/config/capabilityResolution";
 import type { ModelResolutionTable } from "../../shared/config/resolutionTable";
 import { getModelCapabilitiesConfig } from "../../shared/config/settings";
+import { logOnce } from "../../shared/conversion/messages";
 import type { ServerConfig } from "../../shared/servers";
+import { hostApiTypeProbe } from "./apiTypeProbe";
 import type { CapabilityOverrideOptions } from "./capabilityOverrides";
 import { applyCapabilityOverrides, synthesizeDeclaredModels } from "./capabilityOverrides";
 import type { PreAttachModelInfo } from "./groupModels";
@@ -38,8 +40,12 @@ export interface ServedModelDecoratorOptions {
 export class ServedModelDecorator {
 	private readonly _options: ServedModelDecoratorOptions;
 
+	/** One line per session, at the first serve pass: whether the host exposes LanguageModelChatApiType. */
+	private readonly _logApiTypeProbe: (message: string, data?: unknown) => void;
+
 	constructor(options: ServedModelDecoratorOptions) {
 		this._options = options;
+		this._logApiTypeProbe = logOnce((message, data) => options.log(message, data));
 	}
 
 	/**
@@ -72,6 +78,7 @@ export class ServedModelDecorator {
 		server: ServerConfig,
 		entryLabel: string | undefined
 	): ServedModelSets {
+		this._logApiTypeProbe("LanguageModelChatApiType probe", hostApiTypeProbe);
 		const opts = this.capabilityOptions(server, entryLabel);
 		const overridden = applyCapabilityOverrides(discovered.infos, server, opts);
 		const declared = synthesizeDeclaredModels(

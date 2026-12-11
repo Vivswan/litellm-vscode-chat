@@ -142,9 +142,11 @@ const BUNDLE_READ_FILES = new Set(
  * localization. Everything else in them stays under the rule.
  */
 const VSCODE_VALUE_USE_FILES = new Set(
-	["src/shared/conversion/dataPart.ts", "src/shared/conversion/thinkingPart.ts", "src/provider/catalog/apiType.ts"].map(
-		(file) => path.join(process.cwd(), file)
-	)
+	[
+		"src/shared/conversion/dataPart.ts",
+		"src/shared/conversion/thinkingPart.ts",
+		"src/provider/catalog/apiTypeProbe.ts",
+	].map((file) => path.join(process.cwd(), file))
 );
 
 /** The one-API rule: the shipped source localizes through @vscode/l10n's canonical import form only. */

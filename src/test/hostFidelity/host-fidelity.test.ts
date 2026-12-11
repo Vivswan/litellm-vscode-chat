@@ -1,6 +1,6 @@
 import * as assert from "node:assert";
 import * as vscode from "vscode";
-import { probeApiType } from "../../provider/catalog/apiType";
+import { probeApiType } from "../../provider/catalog/apiTypeProbe";
 import { CONFIG_SECTION } from "../../shared/config/settingSpec";
 import { statusClassification } from "../../shared/servers";
 import { type CaptureServer, createCaptureServer } from "../capture-server";
