@@ -17,6 +17,7 @@ import type {
 	ResolvedParamCell,
 } from "../../dashboard/viewModels";
 import type { ServerModelsSnapshot } from "../../provider/catalog/statusWindow";
+import { bareCapabilityText } from "../../shared/config/capabilityDisplay";
 import type {
 	CapabilityCatalogLookup,
 	ModelCapabilitiesRecord,
@@ -73,9 +74,9 @@ interface WalkModel {
 	readonly serverDeclared: ServerDeclaredCapabilities;
 }
 
-/** The endpoint word reads bare, as the inspector shows it; every other value keeps its JSON form. */
+/** A capability value as the inspector shows it: the endpoint word bare, every other value in its JSON form. */
 function capabilityValueText(name: string, value: unknown): string {
-	return name === "endpoint" && typeof value === "string" ? value : formatJsonValue(value);
+	return bareCapabilityText(name, value) ?? formatJsonValue(value);
 }
 
 function inheritDisplay(parsed: ParsedRecord): { barrier: boolean; inheritFrom?: string } {

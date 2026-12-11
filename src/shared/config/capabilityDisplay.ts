@@ -6,7 +6,7 @@
 import * as l10n from "@vscode/l10n";
 import { trimHttpWhitespace } from "../util/headers";
 import type { ConsumedCapabilityField, CostCapabilityField } from "./capabilityResolution";
-import { consumedFieldsOfKind } from "./capabilityResolution";
+import { consumedFieldKind, consumedFieldsOfKind } from "./capabilityResolution";
 
 const COST_FIELD_DISPLAY_RANK = {
 	input_cost_per_token: 0,
@@ -39,6 +39,14 @@ const TOKEN_FIELD_SET: ReadonlySet<string> = new Set(consumedFieldsOfKind("numbe
 /** Whether a capability key's numbers render as token counts; other numbers (costs aside) render plain. */
 export function isTokenCapabilityField(name: string): boolean {
 	return TOKEN_FIELD_SET.has(name);
+}
+
+/**
+ * The endpoint word renders bare on every surface (the inspector, the Resolved models view): JSON quotes would read
+ * as a user-typed string. Undefined for every other value, which keeps its surface's JSON form.
+ */
+export function bareCapabilityText(name: string, value: unknown): string | undefined {
+	return consumedFieldKind(name) === "endpoint" && typeof value === "string" ? value : undefined;
 }
 
 /**

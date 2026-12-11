@@ -21,6 +21,7 @@ import { capabilityList } from "../../dashboard/modelFilters";
 import { formatJsonValue } from "../../dashboard/presenters";
 import type { DashboardModel } from "../../dashboard/viewModels";
 import {
+	bareCapabilityText,
 	COST_CAPABILITY_FIELDS,
 	capabilityDisplayLabel,
 	costUnitLabel,
@@ -266,9 +267,9 @@ function formatValue(name: string, value: CapabilityJsonValue, currencySymbol: s
 		// A user-written empty list (no levels) falls through to its JSON form rather than a blank cell.
 		return value.join(", ");
 	}
-	if (name === "endpoint" && typeof value === "string") {
-		// The vocabulary's word bare: JSON quotes would read as a user-typed string.
-		return value;
+	const bare = bareCapabilityText(name, value);
+	if (bare !== undefined) {
+		return bare;
 	}
 	return JSON.stringify(value) ?? "";
 }
