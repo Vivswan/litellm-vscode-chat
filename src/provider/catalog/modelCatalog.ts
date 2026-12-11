@@ -119,9 +119,9 @@ export function deriveTokenConstraints(limits: TokenLimitFields | undefined): To
 }
 
 /**
- * A provider-less /v1/models row's own limits. LiteLLM lists the widest output limit any deployment behind the listed
- * name declares (proxy/utils.py, _group_token_limit), so the figure is advertised whole and the request default stays
- * under the cap, as for any other guessed limit.
+ * A provider-less /v1/models row's own limits. LiteLLM lists a configured group limit first, else the widest any
+ * deployment behind the listed name declares (proxy/utils.py, create_model_info_response over _group_token_limit), so
+ * the figure is advertised whole and the request default stays under the cap, as for any other guessed limit.
  */
 export function deriveListingRowConstraints(limits: TokenLimitFields): TokenConstraints {
 	const constraints = deriveTokenConstraints(limits);
