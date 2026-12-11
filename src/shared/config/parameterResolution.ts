@@ -33,13 +33,13 @@ export const DEFAULT_MAX_TOKENS_CAP = 4096;
 
 export type ModelParametersRecord = ModelRecordMap;
 
-export type ParameterSkipReason = "underscore" | "provider-owned";
+type ParameterSkipReason = "underscore" | "provider-owned";
 
 /**
  * Underscore-prefixed keys are internal on every source (VS Code injects them into modelOptions; extension directives
  * live there in user configuration); the endpoint's provider-owned keys (PROVIDER_OWNED_KEYS) cannot be overridden.
  */
-export function parameterSkipReason(key: string, endpoint: Endpoint): ParameterSkipReason | undefined {
+function parameterSkipReason(key: string, endpoint: Endpoint): ParameterSkipReason | undefined {
 	if (key.startsWith("_")) {
 		return "underscore";
 	}

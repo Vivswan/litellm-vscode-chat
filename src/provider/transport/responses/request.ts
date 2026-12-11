@@ -3,7 +3,7 @@ import { passThroughParameters } from "../../../shared/config/parameterResolutio
 import type { ResponsesToolConfig } from "../../../shared/conversion/tools";
 import type { ModelConfigurationRequestParams } from "../../catalog/modelConfiguration";
 
-export interface ResponsesRequestBodyParams {
+interface ResponsesRequestBodyParams {
 	rawModelId: string;
 	input: readonly ResponseInputItem[];
 	/** The output cap the caller already resolved (resolveMaxTokens); no source's max_tokens is read here. */

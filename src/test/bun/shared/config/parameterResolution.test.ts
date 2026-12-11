@@ -9,7 +9,7 @@ import * as assert from "node:assert";
 import type { ModelParametersRecord, ParameterConfigLayer } from "../../../../shared/config/parameterResolution";
 import {
 	DEFAULT_MAX_TOKENS_CAP,
-	parameterSkipReason,
+	passThroughParameters,
 	projectEffectiveParameters,
 	resolveMaxTokens,
 	resolveModelParameters,
@@ -261,7 +261,8 @@ describe("shared/config parameterResolution resolveModelParameters", () => {
 		assert.deepStrictEqual(resolved.params, { temperature: 0.5 });
 		assert.ok(!Object.hasOwn(resolved.params, "__proto__"), "underscore keys never become fields");
 		assert.strictEqual(({} as Record<string, unknown>).polluted, undefined, "no prototype pollution");
-		assert.strictEqual(parameterSkipReason("__proto__", "chat"), "underscore", "and the wire would drop it anyway");
+		const body = passThroughParameters({}, "chat", JSON.parse('{"__proto__": {"polluted": true}}'));
+		assert.deepStrictEqual(body, {}, "and the wire drops it as an underscore key, prototype untouched");
 	});
 });
 

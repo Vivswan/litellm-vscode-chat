@@ -7,10 +7,9 @@ import * as fc from "fast-check";
 import type { ResponseInputItem } from "openai/resources/responses/responses";
 import { buildRequestBody } from "../../../provider/transport/chat/request";
 import { buildResponsesRequestBody } from "../../../provider/transport/responses/request";
-import type { Endpoint } from "../../../shared/config/endpoints";
+import { type Endpoint, PROVIDER_OWNED_KEYS } from "../../../shared/config/endpoints";
 import type { ModelParametersRecord, ResolvedModelParameters } from "../../../shared/config/parameterResolution";
 import {
-	parameterSkipReason,
 	projectEffectiveParameters,
 	resolveMaxTokens,
 	resolveModelParameters,
@@ -288,7 +287,7 @@ suite("shared/config parameterResolution equivalence properties", () => {
 						}
 					}
 					for (const [key, value] of Object.entries(modelOptions ?? {})) {
-						if (parameterSkipReason(key, side.endpoint) === undefined) {
+						if (!key.startsWith("_") && !PROVIDER_OWNED_KEYS[side.endpoint].has(key)) {
 							expected.set(key, value);
 						}
 					}
