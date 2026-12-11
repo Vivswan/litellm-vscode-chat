@@ -1,7 +1,7 @@
 import type { LanguageModelChatInformation } from "vscode";
 import { ThemeIcon } from "vscode";
 import { guessedMaxTokensDefault, type ServerDeclaredCapabilities } from "../../shared/config/capabilityResolution";
-import { DEFAULT_ENDPOINT, type Endpoint, isEndpoint } from "../../shared/config/endpoints";
+import { type Endpoint, endpointOrDefault } from "../../shared/config/endpoints";
 import { transportClassificationOf } from "../../shared/errorClassification";
 import type { FailureCause, FailureTexts } from "../../shared/failureCause";
 import { failureTexts } from "../../shared/failureCause";
@@ -670,8 +670,7 @@ function modelReplaysReasoningContent(model: LiteLLMModelInfo): boolean {
 
 /** Absent (older metadata) or a word outside the vocabulary reads as chat, the route every model took before. */
 function modelEndpoint(model: LiteLLMModelInfo): Endpoint {
-	const endpoint = model.litellm?.endpoint;
-	return isEndpoint(endpoint) ? endpoint : DEFAULT_ENDPOINT;
+	return endpointOrDefault(model.litellm?.endpoint);
 }
 
 function modelDefaultMaxTokens(model: LiteLLMModelInfo): number {

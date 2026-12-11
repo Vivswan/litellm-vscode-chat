@@ -9,14 +9,29 @@ import type { DiscoveredGroupModels } from "../provider/catalog/groupDiscovery";
 import type { GroupServer, LiteLLMModelInfo, PreAttachModelInfo } from "../provider/catalog/groupModels";
 import { attachGroup, groupClientId } from "../provider/catalog/groupModels";
 import { groupIdentity } from "../provider/catalog/statusWindow";
+import type { Endpoint } from "../shared/config/endpoints";
 import type { TransportErrorClassification } from "../shared/errorClassification";
 import type { FailureCause } from "../shared/failureCause";
 import { Logger, markLogSafe, publicErrorText } from "../shared/logger";
 import type { ServerStatus } from "../shared/servers";
 import { normalizeBaseUrl } from "../shared/util/baseUrl";
 import { fixedHeaderValue, type HeaderValue } from "../shared/util/headers";
-import { CHAT_COMPLETIONS_URL, discoveryHandlers, mswServer, sseTextResponse, TEST_BASE_URL } from "./mocks/handlers";
+import {
+	CHAT_COMPLETIONS_URL,
+	discoveryHandlers,
+	mswServer,
+	RESPONSES_URL,
+	responsesSseTextResponse,
+	sseTextResponse,
+	TEST_BASE_URL,
+} from "./mocks/handlers";
 import { DEFAULT_DISCOVERY_PAYLOAD, expectDefined, toHeaderMap } from "./pureHelpers";
+
+/** Where each endpoint's chat request is captured, and the least reply its decoder completes on. */
+const CAPTURE_ENDPOINTS: Readonly<Record<Endpoint, { url: string; reply: () => Response }>> = {
+	chat: { url: CHAT_COMPLETIONS_URL, reply: () => sseTextResponse("ok") },
+	responses: { url: RESPONSES_URL, reply: () => responsesSseTextResponse("ok") },
+};
 
 export function fakeFingerprintSaltSession(state: FingerprintSaltState = "durable"): FingerprintSaltSession {
 	return { state: () => state, confirmDurable: async () => state };
@@ -160,14 +175,16 @@ export interface CaptureRequestOverrides {
 	useDiscoveredModel?: boolean;
 	/** The group the host serves and the request routes through, as its flat host configuration; defaults to testGroupServer(). */
 	group?: Pick<GroupServer, "baseUrl" | "apiKey" | "label">;
+	/** The endpoint the request is expected at, captured there and answered in its stream shape; defaults to chat. */
+	endpoint?: Endpoint;
 }
 
 /**
  * Serve one provider group followed by a chat request against msw handlers, the way the host drives the provider: the
  * group's refresh with its configuration, then a request with a model carrying that group's identity. Discovery
- * endpoints return `discoveryPayload` (default: a valid "test-model" listing), and POST /v1/chat/completions captures
- * the request body and headers before answering with a minimal SSE stream. The calling suite must have installed the
- * msw lifecycle via useMsw().
+ * endpoints return `discoveryPayload` (default: a valid "test-model" listing), and the endpoint's POST (chat completions
+ * unless `endpoint` names another) captures the request body and headers before answering with a minimal SSE stream.
+ * The calling suite must have installed the msw lifecycle via useMsw().
  */
 export async function captureRequest(
 	provider: LiteLLMChatModelProvider,
@@ -177,14 +194,15 @@ export async function captureRequest(
 ): Promise<CapturedRequest> {
 	let captured: Omit<CapturedRequest, "model"> | undefined;
 	const discoveryPayload = overrides.discoveryPayload ?? DEFAULT_DISCOVERY_PAYLOAD;
+	const endpoint = CAPTURE_ENDPOINTS[overrides.endpoint ?? "chat"];
 	mswServer.use(
 		...discoveryHandlers(discoveryPayload),
-		http.post(CHAT_COMPLETIONS_URL, async ({ request }) => {
+		http.post(endpoint.url, async ({ request }) => {
 			captured = {
 				body: (await request.json()) as Record<string, unknown>,
 				headers: toHeaderMap(request.headers),
 			};
-			return sseTextResponse("ok");
+			return endpoint.reply();
 		})
 	);
 	const group = overrides.group ?? testGroupServer();

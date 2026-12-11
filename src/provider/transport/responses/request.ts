@@ -1,5 +1,5 @@
 import type { ResponseIncludable, ResponseInputItem } from "openai/resources/responses/responses";
-import { parameterSkipReason } from "../../../shared/config/parameterResolution";
+import { passThroughParameters } from "../../../shared/config/parameterResolution";
 import type { ResponsesToolConfig } from "../../../shared/conversion/tools";
 import type { ModelConfigurationRequestParams } from "../../catalog/modelConfiguration";
 
@@ -49,38 +49,25 @@ export function buildResponsesRequestBody(params: ResponsesRequestBodyParams): R
 	} = params;
 
 	// store: false opts out of retention for later retrieval, so the encrypted reasoning rides the reply for the next
-	// turn's replay.
-	const body: Record<string, unknown> = {
-		model: rawModelId,
-		input,
-		stream: true,
-		max_output_tokens: maxOutputTokens,
-		store: false,
-		include: ["reasoning.encrypted_content"] satisfies ResponseIncludable[],
-	};
-
-	// parameterSkipReason owns the drop rules: the Responses endpoint's provider-owned keys (max_tokens included; the
-	// caller resolved the cap into maxOutputTokens) and underscore-prefixed internal keys never pass through, on any
-	// source.
-	const passThrough = (source: Readonly<Record<string, unknown>>) => {
-		for (const [key, value] of Object.entries(source)) {
-			if (parameterSkipReason(key, "responses") !== undefined) {
-				continue;
-			}
-			body[key] = value;
-		}
-	};
-
-	passThrough(modelParams);
-	if (modelConfiguration) {
-		passThrough(responsesParamsFromModelConfiguration(modelConfiguration));
-	}
-	if (modelOptions) {
-		passThrough(modelOptions);
-	}
-	if (forcedParams) {
-		passThrough(forcedParams);
-	}
+	// turn's replay. max_tokens is owned too: the caller resolved the cap into maxOutputTokens, so no source's own
+	// spelling passes through.
+	const pickerParams =
+		modelConfiguration === undefined ? undefined : responsesParamsFromModelConfiguration(modelConfiguration);
+	const body = passThroughParameters(
+		{
+			model: rawModelId,
+			input,
+			stream: true,
+			max_output_tokens: maxOutputTokens,
+			store: false,
+			include: ["reasoning.encrypted_content"] satisfies ResponseIncludable[],
+		},
+		"responses",
+		modelParams,
+		pickerParams,
+		modelOptions,
+		forcedParams
+	);
 
 	if (toolConfig) {
 		body.tools = toolConfig.tools;

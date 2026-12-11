@@ -7,8 +7,8 @@ import { thinkingPartCtor } from "../../../shared/conversion/thinkingPart";
 import { errorLabel } from "../../../shared/util/errorLabel";
 import { tryParseJSONObject } from "../../../shared/util/json";
 import { decodeBase64Strict } from "../streaming/media";
-import type { ToolCallIdSource } from "../streaming/partEmitter";
-import { PartEmitter, toolCallFlushError } from "../streaming/partEmitter";
+import type { RequestFacts, ToolCallIdSource } from "../streaming/partEmitter";
+import { flushArgsText, PartEmitter, toolCallFlushError } from "../streaming/partEmitter";
 import { sseFrames } from "../streaming/sse";
 import { streamErrorFrame } from "../transportErrors";
 import type { ResponsesEvent, ResponsesOutputItem, ResponsesUsage } from "./wire";
@@ -24,15 +24,6 @@ const IMAGE_FORMAT_MIMES: Readonly<Record<string, string>> = {
 type FunctionCallItem = Extract<ResponsesOutputItem, { type: "function_call" }>;
 type ReasoningItem = Extract<ResponsesOutputItem, { type: "reasoning" }>;
 type ImageGenerationItem = Extract<ResponsesOutputItem, { type: "image_generation_call" }>;
-
-/** What the request declared and the response cannot be read without. */
-interface RequestFacts {
-	/**
-	 * The host's name for a tool the model called by its wire name (shared/conversion/tools.ts). A name the request
-	 * never defined passes through, so the host reports it as unknown.
-	 */
-	hostToolName?: ((wireName: string) => string) | undefined;
-}
 
 /** The keys an event may name a function_call item by: argument events carry the first two, item events all three. */
 interface CallKeys {
@@ -187,14 +178,6 @@ function freshRequestState(): RequestState {
 		ignoredEvents: 0,
 		loggedImageSkip: false,
 	};
-}
-
-/**
- * An empty accumulation reads as the empty object, the rule the chat decoder applies to a complete call and
- * shared/conversion/messages.ts applies to a missing input.
- */
-function flushArgsText(args: string): string {
-	return args.trim() === "" ? "{}" : args;
 }
 
 /**

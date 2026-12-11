@@ -178,6 +178,33 @@ describe("fakeStack proxyConfig emission", () => {
 		assert.deepStrictEqual(modeLines, ["      mode: completion"], "exactly one mode line in the whole config");
 	});
 
+	test("every fake deployment bridges Responses requests onto chat completions under litellm_params; a real provider's route does not", () => {
+		// The fake upstream serves no /v1/responses, and LiteLLM forwards an openai/ deployment's Responses requests
+		// natively unless its litellm_params say use_chat_completions_api; the flag anywhere else is inert.
+		interface ModelListEntry {
+			model_name: string;
+			litellm_params: { model: string; use_chat_completions_api?: unknown };
+		}
+		const entriesOf = (yaml: string): ModelListEntry[] =>
+			(Bun.YAML.parse(yaml) as { model_list: ModelListEntry[] }).model_list;
+		const deployments = FAKE_MODELS.reduce((count, model) => count + model.deployments.length, 0);
+		const fakeEntries = entriesOf(config);
+		assert.strictEqual(fakeEntries.length, deployments, "one model_list entry per fake deployment");
+		assert.ok(
+			fakeEntries.every((entry) => entry.litellm_params.use_chat_completions_api === true),
+			"every fake deployment's litellm_params carry the bridge flag"
+		);
+		const real = generateConfig({ realProviders: true, copilotModels: [] }, (name) =>
+			name === "OPENAI_API_KEY" ? "sk-real" : ""
+		);
+		const wildcard = entriesOf(real).filter((entry) => entry.litellm_params.model === "openai/*");
+		assert.strictEqual(wildcard.length, 1, "the wildcard route is in the config under test");
+		assert.ok(
+			wildcard.every((entry) => !("use_chat_completions_api" in entry.litellm_params)),
+			"the wildcard route serves Responses natively: no bridge flag at all"
+		);
+	});
+
 	test("costLiteral throws outside its plain-decimal window", () => {
 		assert.throws(() => costLiteral(4e-13), /plain-decimal window/);
 		assert.throws(() => costLiteral(1e21), /plain-decimal window/);

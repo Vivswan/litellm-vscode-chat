@@ -50,6 +50,27 @@ export function parameterSkipReason(key: string, endpoint: Endpoint): ParameterS
 }
 
 /**
+ * The request body: the endpoint's owned fields plus every user key parameterSkipReason lets through, each source in
+ * turn so a later one wins a shared key. An absent source adds nothing. Both body builders run this one loop, so the
+ * drop rules and the inspector's sent/not-sent rows cannot disagree.
+ */
+export function passThroughParameters(
+	owned: Readonly<Record<string, unknown>>,
+	endpoint: Endpoint,
+	...sources: readonly (Readonly<Record<string, unknown>> | undefined)[]
+): Record<string, unknown> {
+	const body: Record<string, unknown> = { ...owned };
+	for (const source of sources) {
+		for (const [key, value] of Object.entries(source ?? {})) {
+			if (parameterSkipReason(key, endpoint) === undefined) {
+				body[key] = value;
+			}
+		}
+	}
+	return body;
+}
+
+/**
  * The record editors' force checkboxes consult this too, so the editor and the wire cannot disagree about
  * forceability.
  */

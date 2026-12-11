@@ -18,7 +18,7 @@ import {
 	capabilityField,
 	consumedFieldsOfKind,
 } from "../../shared/config/capabilityResolution";
-import { DEFAULT_ENDPOINT, type Endpoint, isEndpoint } from "../../shared/config/endpoints";
+import { type Endpoint, endpointOrDefault } from "../../shared/config/endpoints";
 import type { ModelResolutionTable } from "../../shared/config/resolutionTable";
 import { getCurrencySymbol } from "../../shared/config/settings";
 import type { ServerConfig } from "../../shared/servers";
@@ -100,8 +100,7 @@ function reasoningReplayFrom(fields: EffectiveCapabilityFields): boolean {
 }
 
 function endpointFrom(fields: EffectiveCapabilityFields): Endpoint {
-	const value = capabilityField(fields, "endpoint")?.value;
-	return isEndpoint(value) ? value : DEFAULT_ENDPOINT;
+	return endpointOrDefault(capabilityField(fields, "endpoint")?.value);
 }
 
 /**

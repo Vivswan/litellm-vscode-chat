@@ -40,6 +40,17 @@ export interface DecodedToolCall {
 	parsedArgs: Record<string, unknown>;
 }
 
+/** What the request declared and the response cannot be read without. */
+export interface RequestFacts {
+	/** The user-set audio.format parameter, the only statement of a returned clip's encoding; chat completions only. */
+	audioFormat?: string | undefined;
+	/**
+	 * The host's name for a tool the model called by its wire name (shared/conversion/tools.ts). A name the request
+	 * never defined passes through, so the host reports it as unknown.
+	 */
+	hostToolName?: ((wireName: string) => string) | undefined;
+}
+
 export interface ThinkingContent {
 	text: string;
 	id?: string | undefined;
@@ -90,6 +101,15 @@ function freshEmitterState(): EmitterState {
 		contentParts: 0,
 		droppedReasoning: freshDroppedReasoning(),
 	};
+}
+
+/**
+ * An empty accumulation reads as the empty object, the rule textToolCallParser.ts applies to a call with no
+ * argument-begin token and shared/conversion/messages.ts applies to a missing input. Both decoders apply it to a call
+ * whose arguments are complete: a closed inline call, a done item, or the leftovers of a stream that ended uncut.
+ */
+export function flushArgsText(args: string): string {
+	return args.trim() === "" ? "{}" : args;
 }
 
 /**

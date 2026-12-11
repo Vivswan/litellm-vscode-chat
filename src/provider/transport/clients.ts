@@ -36,7 +36,7 @@ export const MODELS_PATH = "/models";
 /** LiteLLM serves this one at the server root only, with no /v1 twin. */
 export const MODEL_GROUP_INFO_PATH = "/model_group/info";
 export const CHAT_COMPLETIONS_PATH = "/chat/completions";
-const RESPONSES_PATH = "/responses";
+export const RESPONSES_PATH = "/responses";
 const COMPLETIONS_PATH = "/completions";
 
 export function modelInfoUrl(baseUrl: string, apiVersion: string | undefined): string {

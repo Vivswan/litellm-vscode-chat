@@ -8,8 +8,8 @@ import { errorLabel } from "../../../shared/util/errorLabel";
 import { tryParseJSONObject } from "../../../shared/util/json";
 import type { AudioBuffer } from "../streaming/media";
 import { audioMimeForFormat, decodeBase64DataUrl, decodeBase64Strict } from "../streaming/media";
-import type { DecodedToolCall, ToolCallIdSource } from "../streaming/partEmitter";
-import { PartEmitter, toolCallFlushError } from "../streaming/partEmitter";
+import type { DecodedToolCall, RequestFacts, ToolCallIdSource } from "../streaming/partEmitter";
+import { flushArgsText, PartEmitter, toolCallFlushError } from "../streaming/partEmitter";
 import { sseFrames } from "../streaming/sse";
 import { streamErrorFrame } from "../transportErrors";
 import { ToolCallLedger } from "./dedup";
@@ -19,17 +19,6 @@ import { extractThinking } from "./thinking";
 import { type ToolCallSlot, ToolCallSlots } from "./toolCallSlots";
 import type { ChatCompletionChunk, ChunkAudio, ChunkDelta, ChunkSearchResult } from "./wire";
 import { parseChunk } from "./wire";
-
-/** What the request declared and the response cannot be read without. */
-export interface RequestFacts {
-	/** The user-set audio.format parameter, the only statement of a returned clip's encoding. */
-	audioFormat?: string | undefined;
-	/**
-	 * The host's name for a tool the model called by its wire name (shared/conversion/tools.ts). A name the request
-	 * never defined passes through, so the host reports it as unknown.
-	 */
-	hostToolName?: ((wireName: string) => string) | undefined;
-}
 
 interface RequestState {
 	toolCalls: ToolCallSlots;
@@ -320,7 +309,7 @@ export class StreamProcessor {
 			// A COMPLETE call's end token arrived, so its argument section is final: an explicit-but-empty section
 			// reads as the no-argument call (the parser only synthesizes "{}" when the argument-begin token itself is
 			// absent).
-			const parsed = tryParseJSONObject(StreamProcessor.flushArgsText(call.args));
+			const parsed = tryParseJSONObject(flushArgsText(call.args));
 			if (!parsed.ok) {
 				// Classification only: the name and arguments are response text.
 				this._log("Dropping inline tool call with invalid JSON arguments", { argsLength: call.args.length });
@@ -394,14 +383,6 @@ export class StreamProcessor {
 	}
 
 	/**
-	 * An empty accumulation reads as the empty object, the same rule textToolCallParser.ts applies to a call with no
-	 * argument-begin token and shared/conversion/messages.ts applies to a missing input.
-	 */
-	private static flushArgsText(args: string): string {
-		return args.trim() === "" ? "{}" : args;
-	}
-
-	/**
 	 * finishedNormally is false only when the request was cancelled: unparseable leftovers then downgrade to logged
 	 * drops and accumulated media is discarded. flushArgsText's empty-argument reading applies only to a complete,
 	 * uncut stream: a call cut off before any argument bytes (cancelled, or finish_reason "length") classifies instead
@@ -409,7 +390,7 @@ export class StreamProcessor {
 	 */
 	private finishStream(finishedNormally: boolean): void {
 		const emptyArgsAreNoArgs = finishedNormally && this._req.lastFinishReason !== "length";
-		const finalArgsText = (args: string) => (emptyArgsAreNoArgs ? StreamProcessor.flushArgsText(args) : args);
+		const finalArgsText = (args: string) => (emptyArgsAreNoArgs ? flushArgsText(args) : args);
 		let invalidCount = 0;
 
 		for (const [slot, buf] of this._req.toolCalls.entries()) {

@@ -28,6 +28,12 @@ const BASE_URL = process.env.LITELLM_DOCKER_BASE_URL || "";
 const API_KEY = fixedHeaderValue(process.env.LITELLM_DOCKER_API_KEY || STACK_DEFAULTS.LITELLM_MASTER_KEY);
 const FAKE_URL = process.env.LITELLM_DOCKER_FAKE_URL || "";
 
+/**
+ * The alias one proxy-leg test routes over the Responses API: single-deployment, and targeted by no other suite in
+ * this host, so the chat target keeps its route for the suites after.
+ */
+const RESPONSES_ALIAS = "gpt-5.2-omni";
+
 /** Raw scenarios register on the fake backend; the proxy leg reaches them through %play like any other scenario. */
 async function registerScenario(name: string, config: Record<string, unknown>): Promise<void> {
 	const registered = await fetch(`${FAKE_URL}/_test/custom-scenario`, {
@@ -62,11 +68,62 @@ async function runToOutcome(model: vscode.LanguageModelChat, text: string): Prom
 	return { parts, error, elapsedMs: Date.now() - started };
 }
 
+/** The urls the "Sending chat request" log lines after `from` name: the one trace of the path each request took. */
+function requestUrlsAfter(lines: readonly string[], from: number): string[] {
+	const marker = "Sending chat request: ";
+	return lines
+		.slice(from)
+		.filter((line) => line.includes(marker))
+		.map((line) => {
+			const payload = JSON.parse(line.slice(line.indexOf(marker) + marker.length)) as { url?: unknown };
+			if (typeof payload.url !== "string") {
+				throw new Error(`a request log line must carry its url: ${line}`);
+			}
+			return payload.url;
+		});
+}
+
+/** The RequestError classifications logged after `from`: the mirrored class and status each rejected request records. */
+function classificationsAfter(lines: readonly string[], from: number): string[] {
+	return lines.slice(from).flatMap((line) => /RequestError\([^)]*\)/.exec(line)?.[0] ?? []);
+}
+
+/**
+ * The host ingests a re-served model asynchronously, so a model selected right after its entry was rewritten may still
+ * route the old way: probes with an echo until a request's logged url takes `expectedPath`, re-selecting between probes.
+ */
+async function modelRoutedTo(
+	select: () => Promise<vscode.LanguageModelChat>,
+	expectedPath: string
+): Promise<vscode.LanguageModelChat> {
+	const deadline = Date.now() + 30000;
+	for (;;) {
+		const candidate = await select();
+		const before = (await sessionLogLines()).length;
+		await runToOutcome(candidate, `${COMMAND_SIGIL}echo:route-probe`);
+		const urls = requestUrlsAfter(await sessionLogLines(), before);
+		if (urls.length > 0 && urls.every((url) => url.endsWith(expectedPath))) {
+			return candidate;
+		}
+		assert.ok(
+			Date.now() < deadline,
+			`timed out waiting for a model routed to ${expectedPath}, last ${JSON.stringify(urls)}`
+		);
+		await new Promise((resolve) => setTimeout(resolve, 500));
+	}
+}
+
 /** A minimal but valid streaming chunk for raw frames; parseChunk needs nothing beyond choices. */
 const rawChunk = (content: string): Record<string, unknown> => ({ choices: [{ index: 0, delta: { content } }] });
 const sseEvent = (chunk: unknown): string => `data: ${JSON.stringify(chunk)}\n\n`;
 const SSE_DONE = "data: [DONE]\n\n";
 const SSE_CONTENT_TYPE = { "Content-Type": "text/event-stream" };
+
+interface TargetEntry {
+	/** The declared entry's label, what a suite rewrites the entry under to add a capability. */
+	label: string;
+	model: vscode.LanguageModelChat;
+}
 
 /**
  * One declared entry and resolved model per target (proxy/direct) for the whole label host, shared by the transport and
@@ -74,10 +131,10 @@ const SSE_CONTENT_TYPE = { "Content-Type": "text/event-stream" };
  * twins. The memo key IS the target, and each target's URL and key are derived here so the memo cannot disagree with a
  * caller's arguments.
  */
-const targetModels = new Map<string, Promise<vscode.LanguageModelChat>>();
-function resolveTargetModel(directMode: boolean): Promise<vscode.LanguageModelChat> {
+const targets = new Map<string, Promise<TargetEntry>>();
+function resolveTarget(directMode: boolean): Promise<TargetEntry> {
 	const target = directMode ? "direct" : "proxy";
-	let resolved = targetModels.get(target);
+	let resolved = targets.get(target);
 	if (resolved === undefined) {
 		resolved = (async () => {
 			await ensureActivated();
@@ -85,9 +142,10 @@ function resolveTargetModel(directMode: boolean): Promise<vscode.LanguageModelCh
 			// Single-deployment on purpose: responses cannot vary by routing.
 			const wantedId = directMode ? "fake-mini" : "gpt-5.2-mini";
 			await assertIdsUnserved([wantedId]);
+			const label = uniqueName(`transport-${target}`);
 			await writeServerEntry(
 				{
-					label: uniqueName(`transport-${target}`),
+					label,
 					baseUrl: directMode ? FAKE_URL : BASE_URL,
 					auth: { apiKey: directMode ? "fake-key" : API_KEY },
 				},
@@ -98,9 +156,9 @@ function resolveTargetModel(directMode: boolean): Promise<vscode.LanguageModelCh
 				(candidates) => candidates.some((m) => m.id === wantedId),
 				`host to expose ${wantedId}`
 			);
-			return expectDefined(models.find((m) => m.id === wantedId));
+			return { label, model: expectDefined(models.find((m) => m.id === wantedId)) };
 		})();
-		targetModels.set(target, resolved);
+		targets.set(target, resolved);
 	}
 	return resolved;
 }
@@ -118,7 +176,7 @@ function transportSuite(title: string, directMode: boolean): void {
 
 		suiteSetup(async function () {
 			this.timeout(90000);
-			model = await resolveTargetModel(directMode);
+			model = (await resolveTarget(directMode)).model;
 		});
 
 		test(`${COMMAND_SIGIL}abort:3 fails promptly with the streamed text intact and leaves the model usable: a classified death direct, a classified error frame through the proxy`, async function () {
@@ -428,7 +486,7 @@ function errorMappingSuite(title: string, directMode: boolean): void {
 
 		suiteSetup(async function () {
 			this.timeout(90000);
-			model = await resolveTargetModel(directMode);
+			model = (await resolveTarget(directMode)).model;
 		});
 
 		suite("deliberate HTTP error statuses", () => {
@@ -452,6 +510,64 @@ function errorMappingSuite(title: string, directMode: boolean): void {
 				this.timeout(60000);
 				await assertModelStillAnswers();
 			});
+
+			// The fake upstream has no /v1/responses, so only the proxy leg can route a model over the Responses API
+			// (LiteLLM bridges it onto chat completions: use_chat_completions_api in the stack config).
+			if (!directMode) {
+				test(`${COMMAND_SIGIL}error:500 through a Responses-routed model rejects with the mirrored class the chat case surfaces`, async function () {
+					this.timeout(120000);
+					// The proxy entry rewritten with one other alias routed over Responses; the chat target keeps its route.
+					const { label } = await resolveTarget(false);
+					await writeServerEntry(
+						{
+							label,
+							baseUrl: BASE_URL,
+							auth: { apiKey: API_KEY },
+							models: { capabilities: { [RESPONSES_ALIAS]: { endpoint: "responses" } } },
+						},
+						60000
+					);
+					const routed = await modelRoutedTo(async () => {
+						const models = await waitForHostModels(
+							60000,
+							(candidates) => candidates.some((m) => m.id === RESPONSES_ALIAS),
+							`host to expose ${RESPONSES_ALIAS}`
+						);
+						return expectDefined(models.find((m) => m.id === RESPONSES_ALIAS));
+					}, "/v1/responses");
+
+					const chatMark = (await sessionLogLines()).length;
+					const viaChat = await runToOutcome(model, `${COMMAND_SIGIL}error:500`);
+					const responsesMark = (await sessionLogLines()).length;
+					const viaResponses = await runToOutcome(routed, `${COMMAND_SIGIL}error:500`);
+					const lines = await sessionLogLines();
+					// The log's url is the one trace of the route the proxy hides: the bridge forwards a chat body either way.
+					const routedUrls = requestUrlsAfter(lines, responsesMark);
+					assert.ok(
+						routedUrls.length > 0 && routedUrls.every((url) => url.endsWith("/v1/responses")),
+						`the routed request must take /v1/responses, got ${JSON.stringify(routedUrls)}`
+					);
+					assert.ok(viaChat.error !== undefined, "a deliberate 500 must reject the chat request");
+					assert.ok(viaResponses.error !== undefined, "a deliberate 500 must reject the Responses-routed request");
+					assert.match(
+						String(viaResponses.error),
+						/LiteLLM 500\b/,
+						"the forwarded status rides the Responses path too"
+					);
+					const viaChatClasses = classificationsAfter(lines.slice(0, responsesMark), chatMark);
+					const viaResponsesClasses = classificationsAfter(lines, responsesMark);
+					assert.match(
+						viaResponsesClasses.join("\n"),
+						/^RequestError\(http, status 500/m,
+						"the Responses route logs the http classification with its status"
+					);
+					assert.deepStrictEqual(
+						viaResponsesClasses,
+						viaChatClasses,
+						"both routes record the one mirrored classification"
+					);
+				});
+			}
 		});
 
 		suite("real whole-call timeout bound", () => {
