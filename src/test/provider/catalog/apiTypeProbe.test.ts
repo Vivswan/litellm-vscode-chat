@@ -1,7 +1,7 @@
 /**
  * The host's LanguageModelChatApiType is a proposed enum (`{ ChatCompletions: 1, Responses: 2, Messages: 3 }`), read at
  * module load behind a guard because hosts may expose proposed members through throwing getters. These pin the probe's
- * reading of each host shape and the one line per session the served-model decorator logs about it.
+ * classification of each host shape and the one line per session the served-model decorator logs about it.
  */
 import * as assert from "node:assert";
 import { mock } from "node:test";
@@ -41,37 +41,45 @@ function recordingDecorator() {
 
 suite("provider/catalog/apiTypeProbe", () => {
 	suite("probeApiType", () => {
-		test("a host exposing the proposal's enum reads as exposed, whatever number it assigned the member", () => {
-			assert.deepStrictEqual(probeApiType({ LanguageModelChatApiType: PROPOSAL_ENUM }), { exposed: true });
-			assert.deepStrictEqual(probeApiType({ LanguageModelChatApiType: { Responses: 7 } }), { exposed: true });
+		test("a host exposing the proposal's enum classifies as exposed and carries the member's number, whatever it is", () => {
+			assert.deepStrictEqual(probeApiType({ LanguageModelChatApiType: PROPOSAL_ENUM }), {
+				state: "exposed",
+				responses: 2,
+			});
+			assert.deepStrictEqual(probeApiType({ LanguageModelChatApiType: { Responses: 7 } }), {
+				state: "exposed",
+				responses: 7,
+			});
 		});
 
-		const unexposed: { name: string; host: object }[] = [
+		const absent: { name: string; host: object }[] = [
 			{ name: "a host without the member", host: {} },
 			{ name: "an enum without a numeric Responses member", host: { LanguageModelChatApiType: { Responses: "2" } } },
 		];
-		for (const { name, host } of unexposed) {
-			test(`${name} reads as not exposed, with no error`, () => {
-				assert.deepStrictEqual(probeApiType(host), { exposed: false });
+		for (const { name, host } of absent) {
+			test(`${name} classifies as absent`, () => {
+				assert.deepStrictEqual(probeApiType(host), { state: "absent" });
 			});
 		}
 
-		test("a throwing getter reads as not exposed and keeps the error text for the log", () => {
+		test("a throwing getter classifies as read-failed and none of the host's error text survives into the log", () => {
+			// The line reaches the public issue report, so a path or a message the host put in its error must not.
 			const host = {};
 			Object.defineProperty(host, "LanguageModelChatApiType", {
 				get() {
-					throw new Error("proposed API not enabled");
+					throw new Error("proposed API unavailable at /home/synthetic-user/host.js");
 				},
 			});
 			const probe = probeApiType(host);
-			assert.strictEqual(probe.exposed, false);
-			assert.ok(probe.error?.includes("proposed API not enabled"), `the getter's error must survive: ${probe.error}`);
+			assert.deepStrictEqual(probe, { state: "read-failed" });
+			const rendered = JSON.stringify(probe);
+			assert.ok(!rendered.includes("synthetic-user") && !rendered.includes("unavailable"), rendered);
 		});
 	});
 
-	test("each served-model decorator logs the module-load probe once, at its first serve pass, through its own sink", () => {
-		// The expected flag is read off the same host the module read at load: a stub exposes no proposed enum, the
-		// real extension host may.
+	test("each served-model decorator logs the probe once, at its first serve pass, through its own sink", () => {
+		// The expected classification is read off the same host the module read at load: a stub exposes no proposed
+		// enum, the real extension host may.
 		const expected = ["LanguageModelChatApiType probe", probeApiType(vscode)];
 
 		const first = recordingDecorator();

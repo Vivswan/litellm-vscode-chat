@@ -379,7 +379,7 @@ The keys the provider owns on each endpoint are under [the pass-through contract
 Reasoning on a Responses model:
 
 - **Summaries show as thinking.** Reasoning summaries the server returns stream as thinking parts; the Thinking Effort control asks for them with its `"summary": "auto"`.
-- **The request opts out of a stored response.** `store` false asks the server not to keep the response for later retrieval, and `include` asks for the reasoning as encrypted content instead. The returned encrypted reasoning replays across a turn's tool calls; across user turns only once VS Code lets a Marketplace extension declare the Responses capability (the proposed `apiType`).
+- **The request opts out of a stored response.** `store` false asks the server not to keep the response for later retrieval, and `include` asks for the reasoning as encrypted content instead. The encrypted reasoning replays across a turn's tool calls. Across user turns, Copilot replays an earlier turn's reasoning only for a model that declares the Responses capability and served that turn; this extension declares none today.
 
 Three chat-completions mechanisms do not apply on Responses: prompt-cache markers (`cache_control`), the parser that recovers tool calls a model wrote as text, and `replay_reasoning_content`.
 

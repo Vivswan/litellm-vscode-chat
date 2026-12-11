@@ -78,6 +78,7 @@ export class ServedModelDecorator {
 		server: ServerConfig,
 		entryLabel: string | undefined
 	): ServedModelSets {
+		// Diagnostics for the session's first issue report; a busy session's history may have evicted the line by a later one.
 		this._logApiTypeProbe("LanguageModelChatApiType probe", hostApiTypeProbe);
 		const opts = this.capabilityOptions(server, entryLabel);
 		const overridden = applyCapabilityOverrides(discovered.infos, server, opts);

@@ -1068,8 +1068,8 @@ suite("Host-Fidelity Tests (API type)", () => {
 	});
 
 	/**
-	 * The urls the model's requests take, read off the request log. The capture server answers no Responses route, so
-	 * the probe's failure is the expected end of the request; its url was logged on the way out.
+	 * The urls the model's requests take, read off the request log: the logged url is what proves the route. The
+	 * request's own outcome is not asserted; the capture server serves no Responses route, so it ends in an error.
 	 */
 	async function servedRouteUrls(): Promise<string[]> {
 		const before = (await sessionLogLines()).length;
@@ -1081,7 +1081,7 @@ suite("Host-Fidelity Tests (API type)", () => {
 			);
 			await collectStream(response);
 		} catch {
-			// The 404 is the capture server's; the route is what this probe reads.
+			// Expected on this capture server; only the logged url matters here.
 		}
 		return requestUrlsAfter(await sessionLogLines(), before);
 	}
@@ -1102,10 +1102,7 @@ suite("Host-Fidelity Tests (API type)", () => {
 			entryInfos.find((candidate) => candidate.id === modelId),
 			`${modelId} in refreshEntryModels`
 		);
-		assert.ok(
-			!Object.hasOwn(info.capabilities, "apiType"),
-			"the extension's own declaration must carry no apiType key: a declared one makes the host drop the group's models"
-		);
+		assert.ok(!Object.hasOwn(info.capabilities, "apiType"), "this layer declares no apiType key at all");
 		// The consumer-side `capabilities` object is newer than the pinned typings, so both reads go through Reflect.
 		const capabilities: unknown = Reflect.get(model, "capabilities");
 		const declared: unknown =

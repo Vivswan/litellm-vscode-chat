@@ -379,7 +379,7 @@
 Responses 模型上的推理:
 
 - **摘要显示为思维。**服务器返回的推理摘要以思维部件流式到达; Thinking Effort 控件用它的 `"summary": "auto"` 索要它们。
-- **请求选择不存储响应。**`store` 为 false 让服务器不把响应留作日后检索, `include` 则转而索要加密形式的推理。返回的加密推理在一轮内的各次工具调用之间重放; 跨用户轮次则要等 VS Code 允许 Marketplace 扩展声明 Responses 能力 (提议中的 `apiType`) 之后才会重放。
+- **请求选择不存储响应。**`store` 为 false 让服务器不把响应留作日后检索, `include` 则转而索要加密形式的推理。加密推理在一轮内的各次工具调用之间重放。跨用户轮次时, Copilot 只为声明了 Responses 能力且服务过该轮的模型重放先前轮次的推理; 本扩展目前不声明该能力。
 
 三个聊天补全机制在 Responses 上不适用: 提示缓存标记 (`cache_control`)、恢复模型以文本写出的工具调用的解析器, 以及 `replay_reasoning_content`。
 
