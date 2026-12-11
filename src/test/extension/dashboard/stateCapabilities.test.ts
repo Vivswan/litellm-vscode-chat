@@ -349,25 +349,30 @@ suite("extension/dashboard/state: capabilities", () => {
 			},
 		];
 
-		test("resolves through the shared walk: entry beats global beats the floor, shadowed values kept", () => {
+		test("resolves through the shared walk: entry beats global beats the floor, shadowed values kept, the floor's output guess half the resolved window and its request default a capped guess", () => {
 			const capabilities = resolveDashboardModelCapabilities(
 				{
 					snapshots,
-					reader: makeReader({ "models.capabilities": { "gpt-4": { context_length: 111 } } }),
-					resolveEntryCapabilities: () => ({ "gpt-4": { context_length: 222 } }),
+					reader: makeReader({ "models.capabilities": { "gpt-4": { context_length: 11000 } } }),
+					resolveEntryCapabilities: () => ({ "gpt-4": { context_length: 22000 } }),
 					catalog: EMPTY_CATALOG_LOOKUP,
 				},
 				modelScopeKey("g1"),
 				"gpt-4"
 			);
 			assert.ok(capabilities !== undefined);
-			assert.strictEqual(capabilities.fields.context_length.value, 222);
+			assert.strictEqual(capabilities.fields.context_length.value, 22000);
 			assert.strictEqual(capabilities.fields.context_length.level, "entry");
 			assert.deepStrictEqual(
 				capabilities.fields.context_length.shadowed.map((shadow) => [shadow.level, shadow.value]),
-				[["global", 111]]
+				[["global", 11000]]
 			);
 			assert.strictEqual(capabilities.fields.supports_vision.level, "floor");
+			assert.deepStrictEqual(
+				[capabilities.fields.max_output_tokens.value, capabilities.fields.max_output_tokens.level],
+				[11000, "floor"],
+				"the floor's output guess is half the user's 22000-token window"
+			);
 			assert.strictEqual(capabilities.defaultMaxTokens, 4096, "the floor's output limit is a capped guess");
 		});
 
