@@ -6,9 +6,14 @@
  */
 import { describe, test } from "bun:test";
 import * as assert from "node:assert";
-import type { ModelParametersRecord, ParameterConfigLayer } from "../../../../shared/config/parameterResolution";
+import type {
+	ModelParametersRecord,
+	ParameterConfigLayer,
+	ParameterSkipReason,
+} from "../../../../shared/config/parameterResolution";
 import {
 	DEFAULT_MAX_TOKENS_CAP,
+	isForceableParameter,
 	parameterSkipReason,
 	projectEffectiveParameters,
 	resolveMaxTokens,
@@ -29,11 +34,49 @@ function paramsFor(rawModelId: string, globalParameters: ModelParametersRecord):
 }
 
 describe("shared/config parameterResolution parameterSkipReason", () => {
-	test("classifies underscore keys, provider-owned keys, and pass-through keys", () => {
-		assert.strictEqual(parameterSkipReason("_replaceDefaults"), "underscore");
-		assert.strictEqual(parameterSkipReason("_"), "underscore");
-		assert.strictEqual(parameterSkipReason("model"), "provider-owned");
-		assert.strictEqual(parameterSkipReason("temperature"), undefined);
+	test("classifies per endpoint: underscore keys everywhere, each endpoint's owned keys, the rest passes through", () => {
+		// What would drift silently: a chat-owned name refused on Responses (messages, stream_options) breaks the
+		// unchanged pass-through on the endpoint that never writes it; a Responses-owned name (store, include) let
+		// through on Responses lets a record override the fields the stateless reasoning replay relies on.
+		const cases: readonly [
+			key: string,
+			chat: ParameterSkipReason | undefined,
+			responses: ParameterSkipReason | undefined,
+		][] = [
+			["_replaceDefaults", "underscore", "underscore"],
+			["_", "underscore", "underscore"],
+			["model", "provider-owned", "provider-owned"],
+			["max_tokens", "provider-owned", "provider-owned"],
+			["messages", "provider-owned", undefined],
+			["stream_options", "provider-owned", undefined],
+			["input", undefined, "provider-owned"],
+			["max_output_tokens", undefined, "provider-owned"],
+			["store", undefined, "provider-owned"],
+			["include", undefined, "provider-owned"],
+			["temperature", undefined, undefined],
+		];
+		assert.deepStrictEqual(
+			cases.map(([key]) => [key, parameterSkipReason(key, "chat"), parameterSkipReason(key, "responses")]),
+			cases
+		);
+	});
+
+	test("isForceableParameter refuses a key either endpoint owns, input and messages alike; max_tokens alone escapes", () => {
+		// The record editors know no model, so the refusal is the union: a chat-only refusal would let a record force
+		// `input` and have the Responses body builder drop the mark silently.
+		const keys = ["input", "messages", "store", "stream_options", "_hidden", "max_tokens", "temperature"];
+		assert.deepStrictEqual(
+			keys.map((key) => `${key}:${isForceableParameter(key)}`),
+			[
+				"input:false",
+				"messages:false",
+				"store:false",
+				"stream_options:false",
+				"_hidden:false",
+				"max_tokens:true",
+				"temperature:true",
+			]
+		);
 	});
 });
 
@@ -270,7 +313,7 @@ describe("shared/config parameterResolution resolveModelParameters", () => {
 		assert.deepStrictEqual(resolved.params, { temperature: 0.5 });
 		assert.ok(!Object.hasOwn(resolved.params, "__proto__"), "underscore keys never become fields");
 		assert.strictEqual(({} as Record<string, unknown>).polluted, undefined, "no prototype pollution");
-		assert.strictEqual(parameterSkipReason("__proto__"), "underscore", "and the wire would drop it anyway");
+		assert.strictEqual(parameterSkipReason("__proto__", "chat"), "underscore", "and the wire would drop it anyway");
 	});
 });
 
@@ -379,6 +422,7 @@ describe("shared/config parameterResolution projectEffectiveParameters", () => {
 				"*": { top_p: 0.9, _inheritable: true },
 				"gpt-5*": { temperature: 0.3, _reserved: 1, stream: false },
 			},
+			endpoint: "chat",
 			maxOutputTokens: 32000,
 			defaultMaxTokens: 32000,
 		});
@@ -396,6 +440,7 @@ describe("shared/config parameterResolution projectEffectiveParameters", () => {
 		const numeric = projectEffectiveParameters({
 			rawModelId: "m1",
 			globalParameters: { m1: { max_tokens: 1234 } },
+			endpoint: "chat",
 			maxOutputTokens: 32000,
 			defaultMaxTokens: 4096,
 		});
@@ -409,6 +454,7 @@ describe("shared/config parameterResolution projectEffectiveParameters", () => {
 		const junk = projectEffectiveParameters({
 			rawModelId: "m1",
 			globalParameters: { m1: { max_tokens: "lots" } },
+			endpoint: "chat",
 			maxOutputTokens: 32000,
 			defaultMaxTokens: 4096,
 		});
@@ -421,6 +467,7 @@ describe("shared/config parameterResolution projectEffectiveParameters", () => {
 		const projection = projectEffectiveParameters({
 			rawModelId: "m1",
 			globalParameters: { m1: { max_tokens: 9000, _force: true } },
+			endpoint: "chat",
 			maxOutputTokens: 32000,
 			defaultMaxTokens: 32000,
 		});

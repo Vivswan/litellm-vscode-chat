@@ -335,7 +335,10 @@ export function parseGroups(groups: readonly PrefixGroup[]): GroupsParse {
 					const unset = parsed.value.find((name) => !groupKeys.has(name));
 					paramHints[index] =
 						unforceable !== undefined
-							? l10n.t('"{0}" cannot be forced: provider-owned fields and _ keys stay extension-owned', unforceable)
+							? l10n.t(
+									'"{0}" cannot be forced: fields the extension owns on any endpoint and _ keys stay extension-owned',
+									unforceable
+								)
 							: unset !== undefined
 								? l10n.t('"{0}" is not a parameter this record sets; its force mark is ignored', unset)
 								: undefined;

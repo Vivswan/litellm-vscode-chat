@@ -39,6 +39,7 @@ function makeProjection(overrides: Partial<EffectiveParametersProjection> = {}):
 			},
 		],
 		maxTokens: { source: "limit", value: 16384 },
+		endpoint: "chat",
 		diagnostics: [],
 		...overrides,
 	};

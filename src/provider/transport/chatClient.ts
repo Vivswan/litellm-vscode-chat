@@ -1,6 +1,7 @@
 import * as l10n from "@vscode/l10n";
 import type { LanguageModelChatRequestMessage, ProvideLanguageModelChatResponseOptions } from "vscode";
 import * as vscode from "vscode";
+import { resolveMaxTokens } from "../../shared/config/parameterResolution";
 import { ModelResolutionTable } from "../../shared/config/resolutionTable";
 import { SESSION_ID_HEADER_NAME } from "../../shared/config/sessionId";
 import { SessionMemory } from "../../shared/config/sessionMemory";
@@ -39,7 +40,7 @@ import type { AuthOverlayScope } from "./authOverlay";
 import { applyAuthOverlay, hasHeader } from "./authOverlay";
 import { isHostCancellation } from "./cancellation";
 import { StreamProcessor } from "./chat/processor";
-import { buildRequestBody, resolveMaxTokens } from "./chat/request";
+import { buildRequestBody } from "./chat/request";
 import { CHAT_COMPLETIONS_PATH, chatCompletionsUrl, ServerClientCache } from "./clients";
 import { mapSdkError } from "./errorMapping";
 import type { TransportFetch } from "./nodeHttpFetch";

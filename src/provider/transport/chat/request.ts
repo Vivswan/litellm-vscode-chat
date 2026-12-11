@@ -3,11 +3,6 @@ import type { ToolConfig } from "../../../shared/conversion/tools";
 import type { OpenAIChatMessage } from "../../../shared/conversion/wire";
 import type { ModelConfigurationRequestParams } from "../../catalog/modelConfiguration";
 
-// The matcher resolution, precedence merge, and max_tokens machinery live in
-// the shared module (the dashboard's inspector consumes the same functions);
-// these re-exports keep this module the transport-side entry point.
-export { DEFAULT_MAX_TOKENS_CAP, resolveMaxTokens } from "../../../shared/config/parameterResolution";
-
 export interface RequestBodyParams {
 	rawModelId: string;
 	openaiMessages: OpenAIChatMessage[];
@@ -47,11 +42,11 @@ export function buildRequestBody(params: RequestBodyParams): Record<string, unkn
 		max_tokens: maxTokens,
 	};
 
-	// parameterSkipReason owns the drop rules: provider-owned keys (max_tokens included; the chain above already
-	// decided its value) and underscore-prefixed internal keys never pass through, on any source.
+	// parameterSkipReason owns the drop rules: the chat endpoint's provider-owned keys (max_tokens included; the chain
+	// above already decided its value) and underscore-prefixed internal keys never pass through, on any source.
 	const passThrough = (source: Readonly<Record<string, unknown>>) => {
 		for (const [key, value] of Object.entries(source)) {
-			if (parameterSkipReason(key) !== undefined) {
+			if (parameterSkipReason(key, "chat") !== undefined) {
 				continue;
 			}
 			body[key] = value;

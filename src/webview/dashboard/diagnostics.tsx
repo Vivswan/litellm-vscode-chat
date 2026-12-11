@@ -252,7 +252,10 @@ function recordProblemText(diagnostic: RecordDiagnostic): string {
 		case "unforceable-key":
 			// "_ fields" earns its three words: this lint also fires on underscore directive names, and blaming only
 			// provider-owned fields would make the sentence wrong for half the cases it covers.
-			return l10n.t('Forcing "{0}" has no effect: provider-owned and _ fields stay extension-owned.', diagnostic.key);
+			return l10n.t(
+				'Forcing "{0}" has no effect: fields the extension owns on any endpoint and _ fields stay extension-owned.',
+				diagnostic.key
+			);
 		case "unknown-inherit-key":
 			return l10n.t(
 				'Record "{0}" inherits nothing from "{1}": no record has that name.',

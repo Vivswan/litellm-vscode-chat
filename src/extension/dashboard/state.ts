@@ -29,6 +29,7 @@ import {
 	observedEvidenceSet,
 	resolveModelCapabilities,
 } from "../../shared/config/capabilityResolution";
+import { DEFAULT_ENDPOINT, type Endpoint } from "../../shared/config/endpoints";
 import { matchChain } from "../../shared/config/modelMatcher";
 import type { EffectiveParametersProjection } from "../../shared/config/parameterResolution";
 import { projectResolvedParameters, resolveModelParameters } from "../../shared/config/parameterResolution";
@@ -932,6 +933,12 @@ export interface ModelParametersQuery {
 	readonly resolveEntryParameters: (serverId: string) => EntryParametersResolution | undefined;
 	/** The provider's shared flat resolution table; absent, the responder runs the same pure walk uncached. */
 	readonly resolution?: ModelResolutionTable | undefined;
+	/**
+	 * The model's live-resolved endpoint capability, what the readModelCapabilities responder answers with, so both
+	 * inspector feeds read one endpoint inside the provider's re-serve debounce. Absent (headless callers), the
+	 * snapshot's stamp stands in: the endpoint the provider last served.
+	 */
+	readonly endpoint?: Endpoint | undefined;
 }
 
 /** Undefined when the key or model no longer resolves, like resolveDashboardModelCapabilities. */
@@ -961,6 +968,7 @@ export function resolveDashboardModelParameters(
 			maxOutputTokens: info.maxOutputTokens,
 			defaultMaxTokens: info.litellm.defaultMaxTokens,
 		},
+		query.endpoint ?? info.litellm.endpoint ?? DEFAULT_ENDPOINT,
 		entry?.entryLabel
 	);
 }

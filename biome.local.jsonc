@@ -441,7 +441,7 @@
 		// Floor debt at single sites, listed until each site is reworked (hits / files).
 		//   seven parameters   src/extension 4/4, src/test 1/1: an options object per function
 		//   bare pin           src/extension 1/1, src/test 4/3: a compile-time `satisfies` wrapped in void
-		//   re-export shim     two modules whose importers move to the defining module
+		//   re-export shim     one module whose importers move to the defining module
 		{
 			"includes": [
 				"src/extension/dashboard/resolvedModels.ts",
@@ -474,7 +474,7 @@
 			}
 		},
 		{
-			"includes": ["src/extension/migrations/index.ts", "src/provider/transport/chat/request.ts"],
+			"includes": ["src/extension/migrations/index.ts"],
 			"linter": {
 				"rules": {
 					"performance": {

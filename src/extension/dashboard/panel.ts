@@ -33,7 +33,9 @@ import type {
 import type { LiteLLMChatModelProvider } from "../../provider";
 import type { ServerModelsSnapshot } from "../../provider/catalog/statusWindow";
 import type { CapabilityCatalogLookup } from "../../shared/config/capabilityResolution";
+import { capabilityField } from "../../shared/config/capabilityResolution";
 import { CMD } from "../../shared/config/commandIds";
+import { endpointOrDefault } from "../../shared/config/endpoints";
 import { searchCatalogModels } from "../../shared/config/openRouterCatalog";
 import type { ModelResolutionTable } from "../../shared/config/resolutionTable";
 import { CONFIG_SECTION, FEATURE_MODEL_IDS } from "../../shared/config/settingSpec";
@@ -86,7 +88,13 @@ import {
 	readInlineSecretValues,
 } from "./intents";
 import { buildResolvedModelsView, resolveModelRecordChains } from "./resolvedModels";
-import type { EntryCapabilitiesRecord, EntryParametersResolution, RemovedGroupsView, SettingsReader } from "./state";
+import type {
+	EntryCapabilitiesRecord,
+	EntryParametersResolution,
+	ModelCapabilitiesQuery,
+	RemovedGroupsView,
+	SettingsReader,
+} from "./state";
 import {
 	buildDashboardState,
 	mostSpecificGlobalRecordKey,
@@ -464,6 +472,22 @@ export class DashboardController implements vscode.Disposable {
 	}
 
 	/**
+	 * The capability query both inspector feeds resolve through: readModelCapabilities answers with it, and
+	 * readModelParameters reads the model's endpoint from the same resolution (a cache hit on the shared table), so the
+	 * rows' not-sent marks and the always-sent list cannot name different endpoints inside the provider's re-serve
+	 * debounce.
+	 */
+	private modelCapabilitiesQuery(reader: SettingsReader): ModelCapabilitiesQuery {
+		return {
+			snapshots: this.env.getSnapshots(),
+			reader,
+			resolveEntryCapabilities: (serverId) => this.env.serverResolution.resolveEntryCapabilities(serverId),
+			catalog: this.env.getCatalogLookup(),
+			resolution: this.env.serverResolution.getResolutionTable?.(),
+		};
+	}
+
+	/**
 	 * The read responders: each answers with its own correlated response envelope - no state push, no outcome notice,
 	 * and no logging (the readInlineSecrets answer is secret material, so the read arm stays log-free). Concrete per
 	 * entry so the method-payload correlation the request union erases is rebuilt without a cast.
@@ -498,13 +522,7 @@ export class DashboardController implements vscode.Disposable {
 				method: "readModelCapabilities",
 				payload: {
 					capabilities: resolveDashboardModelCapabilities(
-						{
-							snapshots: this.env.getSnapshots(),
-							reader: capabilitiesReader,
-							resolveEntryCapabilities: (serverId) => this.env.serverResolution.resolveEntryCapabilities(serverId),
-							catalog: this.env.getCatalogLookup(),
-							resolution: this.env.serverResolution.getResolutionTable?.(),
-						},
+						this.modelCapabilitiesQuery(capabilitiesReader),
 						scopeKey,
 						rawId
 					),
@@ -516,12 +534,21 @@ export class DashboardController implements vscode.Disposable {
 		readModelParameters: (request) => {
 			const { scopeKey, rawId } = request.payload;
 			const parametersReader = this.env.settingsReader();
+			const capabilities = resolveDashboardModelCapabilities(
+				this.modelCapabilitiesQuery(parametersReader),
+				scopeKey,
+				rawId
+			);
 			const answer = resolveDashboardModelParameters(
 				{
 					snapshots: this.env.getSnapshots(),
 					reader: parametersReader,
 					resolveEntryParameters: (serverId) => this.env.serverResolution.resolveEntryParameters(serverId),
 					resolution: this.env.serverResolution.getResolutionTable?.(),
+					endpoint:
+						capabilities === undefined
+							? undefined
+							: endpointOrDefault(capabilityField(capabilities.fields, "endpoint")?.value),
 				},
 				scopeKey,
 				rawId

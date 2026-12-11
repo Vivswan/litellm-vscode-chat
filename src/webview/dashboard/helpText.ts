@@ -9,7 +9,13 @@
 
 import * as l10n from "@vscode/l10n";
 import type { ServerFormField } from "../../dashboard/serverForm";
+import { type Endpoint, PROVIDER_OWNED_KEYS } from "../../shared/config/endpoints";
 import type { BooleanSettingId, LanguageFilterMode, NumberSettingId } from "../../shared/config/settingSpec";
+
+/** The one source of the owned sets, spelled out so the help can never list a key the wire does not own. */
+function ownedKeyList(endpoint: Endpoint): string {
+	return [...PROVIDER_OWNED_KEYS[endpoint]].join(", ");
+}
 
 export function helpServersSection(): string {
 	return l10n.t(
@@ -231,7 +237,9 @@ export function helpForceFlag(): string {
 
 export function helpForceFlagDisabled(): string {
 	return l10n.t(
-		"Cannot be forced: provider-owned fields like model and keys starting with _ always stay extension-owned."
+		"Cannot be forced: request fields the extension owns on either endpoint and keys starting with _ stay extension-owned (chat: {0}; responses: {1}). Of these, only max_tokens may be forced.",
+		ownedKeyList("chat"),
+		ownedKeyList("responses")
 	);
 }
 

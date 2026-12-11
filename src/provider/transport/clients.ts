@@ -36,6 +36,7 @@ export const MODELS_PATH = "/models";
 /** LiteLLM serves this one at the server root only, with no /v1 twin. */
 export const MODEL_GROUP_INFO_PATH = "/model_group/info";
 export const CHAT_COMPLETIONS_PATH = "/chat/completions";
+const RESPONSES_PATH = "/responses";
 const COMPLETIONS_PATH = "/completions";
 
 export function modelInfoUrl(baseUrl: string, apiVersion: string | undefined): string {
@@ -52,6 +53,10 @@ export function modelGroupInfoUrl(baseUrl: string, apiVersion: string | undefine
 
 export function chatCompletionsUrl(baseUrl: string, apiVersion: string | undefined): string {
 	return `${apiRootOf(baseUrl, apiVersion)}${CHAT_COMPLETIONS_PATH}`;
+}
+
+export function responsesUrl(baseUrl: string, apiVersion: string | undefined): string {
+	return `${apiRootOf(baseUrl, apiVersion)}${RESPONSES_PATH}`;
 }
 
 export function completionsUrl(baseUrl: string, apiVersion: string | undefined): string {

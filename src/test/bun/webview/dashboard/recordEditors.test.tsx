@@ -776,14 +776,18 @@ test("the popover's force toggle writes the _force list without a raw chip, and 
 	expect(chipFlagsOf(section(), "temperature")).toEqual([]);
 });
 
-test("the popover disables force for provider-owned keys with the reason in its help", () => {
+test("the popover disables force for a key either endpoint owns, with the reason in its help", () => {
+	// A record knows no model: input is owned on Responses alone, yet its Force control is disabled for every record,
+	// as the wire's isForceableParameter refuses it.
 	const root = mount(<App />);
-	pushToWebview(statePush(makeState({ settings: settingsWithParams({ "gpt-4": { model: "other" } }) })));
+	pushToWebview(statePush(makeState({ settings: settingsWithParams({ "gpt-4": { input: "never" } }) })));
 	const section = () => sectionByHeading(root, "Model parameters");
-	fireClick(chipFor(section(), "model"));
-	const force = popoverOf(section()).querySelector<HTMLInputElement>(`input[aria-label='Force "model"']`);
+	fireClick(chipFor(section(), "input"));
+	const force = popoverOf(section()).querySelector<HTMLInputElement>(`input[aria-label='Force "input"']`);
 	expect(force?.disabled).toBe(true);
-	expect(popoverOf(section()).textContent).toContain("Cannot be forced: provider-owned fields like model");
+	expect(popoverOf(section()).textContent).toContain(
+		"Cannot be forced: request fields the extension owns on either endpoint"
+	);
 });
 
 test("Remove field lives in the popover and drops the row from the draft", () => {
