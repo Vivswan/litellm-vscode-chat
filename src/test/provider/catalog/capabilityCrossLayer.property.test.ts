@@ -524,6 +524,7 @@ function seamProjection(info: PreAttachModelInfo) {
 		supportsPromptCaching: info.litellm.supportsPromptCaching,
 		supportsAudioInput: info.litellm.supportsAudioInput === true,
 		defaultMaxTokens: info.litellm.defaultMaxTokens,
+		endpoint: info.litellm.endpoint,
 		pricing: Object.fromEntries(MODEL_PRICING_KEYS.map((key) => [key, info[key]])),
 	};
 }
@@ -768,6 +769,31 @@ suite("provider/catalog capability cross-layer properties", () => {
 				}
 			}),
 			{ numRuns: NUM_RUNS, seed: SEED }
+		);
+	});
+
+	test("the endpoint stamp VS Code receives is the resolved field, not the server baseline: a chat deployment under an entry override of responses hands responses to litellm.endpoint", () => {
+		const items: LiteLLMModelItem[] = [
+			{ id: "gpt-test", shape: deploymentShape({ provider: "openai", status: "ok", endpoint: "chat" }) },
+		];
+		const { infos } = buildModelInfos(items, SERVER, 1, () => {});
+		const [registered] = infos;
+		assert.ok(registered !== undefined);
+		assert.ok(registered.litellm.serverDeclared.kind === "discovered");
+		assert.strictEqual(registered.litellm.serverDeclared.values.endpoint, "chat");
+		assert.strictEqual(registered.litellm.endpoint, "chat");
+
+		const served = applyCapabilityOverrides(infos, SERVER, {
+			globalCapabilities: {},
+			entryCapabilities: { "gpt-test": { endpoint: "responses" } },
+			catalog: EMPTY_CATALOG_LOOKUP,
+			resolution: new ModelResolutionTable(),
+			log: () => {},
+			logAdvisory: () => {},
+		});
+		assert.deepStrictEqual(
+			served.map((info) => info.litellm.endpoint),
+			["responses"]
 		);
 	});
 
