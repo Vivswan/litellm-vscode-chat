@@ -64,6 +64,26 @@ export function chunkOf(delta: Record<string, unknown>, finishReason?: string): 
 	};
 }
 
+/**
+ * The bytes cut at the given offsets, each folded into (0, length) so no piece is empty; an offset may land inside a
+ * multi-byte UTF-8 sequence. The in-process SSE suites feed the pieces as separate reads.
+ */
+export function cutAt(bytes: Uint8Array, offsets: number[]): Uint8Array[] {
+	const sorted = Array.from(new Set(offsets.map((o) => (bytes.length > 1 ? 1 + (o % (bytes.length - 1)) : 0)))).sort(
+		(a, b) => a - b
+	);
+	const pieces: Uint8Array[] = [];
+	let start = 0;
+	for (const offset of sorted) {
+		if (offset > start) {
+			pieces.push(bytes.slice(start, offset));
+			start = offset;
+		}
+	}
+	pieces.push(bytes.slice(start));
+	return pieces;
+}
+
 // ── Event generators ─────────────────────────────────────────────────────────
 
 export interface GeneratorState {
@@ -193,7 +213,7 @@ function deltaToolFrames(
 }
 
 /** Frame i of each call before frame i + 1 of either, so two calls stream side by side. */
-function interleave<T>(first: T[], second: T[]): T[] {
+export function interleave<T>(first: T[], second: T[]): T[] {
 	const merged: T[] = [];
 	for (let i = 0; i < Math.max(first.length, second.length); i++) {
 		merged.push(...first.slice(i, i + 1), ...second.slice(i, i + 1));
@@ -642,9 +662,18 @@ function truncatedTokenTail(state: GeneratorState): FuzzEvent {
 	};
 }
 
-export function generateEvents(random: () => number, directMode: boolean): FuzzEvent[] {
+/**
+ * A stream of 1 to 7 events drawn from `kinds` by weight, with one optional tail from `tails`. The defaults are the
+ * chat decoder's full tables; the Responses targets pass the subsets the shared oracle covers there (fuzzResponses.ts).
+ */
+export function generateEvents(
+	random: () => number,
+	directMode: boolean,
+	kinds: readonly PropertyEventKindWeight[] = PROPERTY_EVENT_KIND_WEIGHTS,
+	tails: readonly TailEventKind[] = TAIL_EVENT_KINDS
+): FuzzEvent[] {
 	const state: GeneratorState = { random, toolIndex: 0, citationIndex: 0, allowSurrogateSplit: directMode };
-	const table = PROPERTY_EVENT_KIND_WEIGHTS.filter((entry) => directMode || !entry.directOnly);
+	const table = kinds.filter((entry) => directMode || !entry.directOnly);
 	const totalWeight = table.reduce((sum, entry) => sum + entry.weight, 0);
 
 	const eventCount = 1 + Math.floor(random() * 7);
@@ -664,8 +693,8 @@ export function generateEvents(random: () => number, directMode: boolean): FuzzE
 	// suites use (equal slices, ~15% each), so the docker targets exercise every tail kind too.
 	const tailRoll = random();
 	const tailIndex = Math.floor(tailRoll / 0.15);
-	if (tailIndex < TAIL_EVENT_KINDS.length) {
-		events.push(buildTailEvent(expectDefined(TAIL_EVENT_KINDS[tailIndex]), state));
+	if (tailIndex < tails.length) {
+		events.push(buildTailEvent(expectDefined(tails[tailIndex]), state));
 	}
 	return events;
 }
@@ -699,7 +728,8 @@ export const PROPERTY_EVENT_KIND_WEIGHTS = [
 	{ kind: "indexless-delta-tool", weight: 5, directOnly: true },
 	{ kind: "structured-content", weight: 4, directOnly: true },
 ] as const;
-export type PropertyEventKind = (typeof PROPERTY_EVENT_KIND_WEIGHTS)[number]["kind"];
+export type PropertyEventKindWeight = (typeof PROPERTY_EVENT_KIND_WEIGHTS)[number];
+export type PropertyEventKind = PropertyEventKindWeight["kind"];
 
 export const TAIL_EVENT_KINDS = ["unterminated-inline-tail", "truncated-token-tail", "empty-args-delta-tool"] as const;
 export type TailEventKind = (typeof TAIL_EVENT_KINDS)[number];
@@ -782,6 +812,8 @@ export interface AssembledStream {
 	 * every stream, empty included; the docker oracle skips a stream whose events declare none.
 	 */
 	expectedThinking: string;
+	/** Whether text preceded the first delta-channel call, so expectedText carries the spacer the chat decoder inserts there. */
+	spacerInserted: boolean;
 }
 
 export function assemble(events: FuzzEvent[]): AssembledStream {
@@ -819,5 +851,17 @@ export function assemble(events: FuzzEvent[]): AssembledStream {
 		const lines = Array.from(citations.entries()).map(([url, title]) => `- [${title}](${url})`);
 		expectedText += `\n\nSources:\n${lines.join("\n")}`;
 	}
-	return { chunks, expectedText, expectedToolCalls, expectedThinking };
+	return { chunks, expectedText, expectedToolCalls, expectedThinking, spacerInserted: hintInserted };
+}
+
+/**
+ * The oracle's text under the Responses decoder's spacer rule. Both decoders space once between assistant text and the
+ * first tool call: the chat decoder as a call's frames arrive, the Responses decoder also as a call dispatches
+ * (processor.test.ts pins the flush behind the text). The servers these suites face, the fake's renderer and LiteLLM's
+ * bridge, close a call after the text (its done event at the stream's end, or the terminal payload), so a stream whose
+ * text follows every call's opening ends on the spacer.
+ */
+export function responsesExpectedText(assembled: AssembledStream): string {
+	const trailing = assembled.expectedToolCalls.length > 0 && assembled.expectedText !== "" && !assembled.spacerInserted;
+	return trailing ? `${assembled.expectedText} ` : assembled.expectedText;
 }
