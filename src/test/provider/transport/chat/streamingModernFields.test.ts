@@ -1,4 +1,6 @@
 import * as assert from "node:assert";
+import { type Document, Window } from "happy-dom";
+import { marked } from "marked";
 import * as vscode from "vscode";
 import { StreamProcessor } from "../../../../provider/transport/chat/processor";
 import type { DataPartCtor } from "../../../../shared/conversion/dataPart";
@@ -8,6 +10,27 @@ import { Logger } from "../../../../shared/logger";
 import { assertContains, assertEndsWith, assertShows, expectDefined } from "../../../pureHelpers";
 import { BUILTIN_SCENARIOS } from "../../../scenarios";
 import { collector, idSource, playChunks, sseStream, visibleTextOf } from "./streamingHelpers";
+
+/**
+ * A row of the citation table: the trailer line the emitter writes for title and url, and, where what the renderer
+ * draws differs from them, the href and text it draws. A bracketed title also carries a link reference definition the
+ * response may hold before the trailer.
+ */
+interface CitationCase {
+	rule: string;
+	title: string | undefined;
+	url: string;
+	line: string;
+	href?: string;
+	text?: string;
+	definition?: string;
+}
+
+/** The anchors marked 14.0.0 draws for the Markdown, read back through a DOM: the href as written, the decoded text. */
+function anchorsDrawnBy(markdown: string, document: Document): { href: string | null; text: string }[] {
+	document.body.innerHTML = marked.parse(markdown, { gfm: true, async: false });
+	return Array.from(document.querySelectorAll("a"), (a) => ({ href: a.getAttribute("href"), text: a.textContent }));
+}
 
 suite("provider/streaming refusal and annotations", () => {
 	test("refusal deltas surface as response text and are logged once", async () => {
@@ -58,7 +81,7 @@ suite("provider/streaming refusal and annotations", () => {
 		assertContains(text, "The sky is blue.", "Content is untouched");
 		assertEndsWith(
 			text,
-			"\n\nSources:\n- [Sky](https://example.test/sky)\n- [Paren \\[redacted\\]](https://example.test/[redacted])",
+			"\n\nSources:\n- [Sky](https://example.test/sky)\n- [Paren &#x5B;redacted&#x5D;](https://example.test/[redacted])",
 			"The trailer passes the door"
 		);
 	});
@@ -103,22 +126,108 @@ suite("provider/streaming refusal and annotations", () => {
 		assert.equal(visibleTextOf(parts), "text");
 	});
 
-	test("citation titles and urls are escaped in the sources trailer", async () => {
+	// The trailer is Markdown the chat renders as GFM: a title is read under the inline rules and a URL under the link
+	// destination rules (https://spec.commonmark.org/0.31.2/#links). A title such as "Literal *title*" once rendered
+	// with emphasis inside the link label. Each row's rule names the fact it pins.
+	const citationCases: readonly CitationCase[] = [
+		{
+			rule: "an asterisk pair opens emphasis inside a label",
+			title: "Literal *title*",
+			url: "https://example.com/a",
+			line: "- [Literal \\*title\\*](https://example.com/a)",
+		},
+		{
+			rule: "a tilde pair opens GFM strikethrough inside a label",
+			title: "Literal ~~title~~",
+			url: "https://example.test/strike",
+			line: "- [Literal \\~\\~title\\~\\~](https://example.test/strike)",
+		},
+		{
+			rule: "underscores open emphasis, a backtick a code span, brackets nest, and a backslash before punctuation escapes it",
+			title: "_under_ `code` [x] back\\*slash",
+			url: "https://example.test/b",
+			line: "- [\\_under\\_ \\`code\\` &#x5B;x&#x5D; back\\\\\\*slash](https://example.test/b)",
+		},
+		{
+			rule: "a title ending in a backslash keeps the citation's own link delimiter: the escaped backslash before the closing bracket is no escaped bracket",
+			title: "See at end \\",
+			url: "https://example.test/trailing",
+			line: "- [See at end \\\\](https://example.test/trailing)",
+		},
+		{
+			rule: "a space in a destination is percent-encoded, and a parenthesis escaped so a closing one cannot end the link early",
+			title: "spaced",
+			url: "https://example.test/a (b)",
+			line: "- [spaced](https://example.test/a%20\\(b\\))",
+			href: "https://example.test/a%20(b)",
+		},
+		{
+			rule: "the chat's renderer ends a bare destination at a non-breaking space CommonMark allows, so all whitespace is percent-encoded",
+			title: "nbsp",
+			url: "https://example.test/first\u00A0second",
+			line: "- [nbsp](https://example.test/first%C2%A0second)",
+			href: "https://example.test/first%C2%A0second",
+		},
+		{
+			rule: "a label spanning lines lets its next line open a GFM table row, so a line break becomes a space",
+			title: "Table | head\n| --- | --- |\nrow [x]",
+			url: "https://example.test/line",
+			line: "- [Table | head | --- | --- | row &#x5B;x&#x5D;](https://example.test/line)",
+			text: "Table | head | --- | --- | row [x]",
+		},
+		{
+			rule: "a newline in a destination would reach the href as a character reference, so it is percent-encoded",
+			title: "newline",
+			url: "https://example.test/first\nsecond",
+			line: "- [newline](https://example.test/first%0Asecond)",
+			href: "https://example.test/first%0Asecond",
+		},
+		{
+			rule: "an untitled citation is labeled by its URL, and the renderer unescapes a label equal to its href twice, so a backslash is percent-encoded",
+			title: undefined,
+			url: "https://example.test/?q=\\*",
+			line: "- [https://example.test/?q=\\\\\\*](https://example.test/?q=%5C*)",
+			href: "https://example.test/?q=%5C*",
+			text: "https://example.test/?q=\\*",
+		},
+		{
+			rule: "the renderer strips a label's escaped brackets before it tokenizes the label, so brackets leave as character references, or the title's own link nests and a bracketed word becomes a reference link wherever the response defines one",
+			title: "See [draft](https://example.test/draft)",
+			url: "https://example.test/source",
+			line: "- [See &#x5B;draft&#x5D;(https://example.test/draft)](https://example.test/source)",
+			definition: "[draft]: https://example.test/draft",
+		},
+		{
+			rule: "an opening angle bracket in a label would open inline HTML, so it is escaped, and the renderer draws every HTML-significant character as text",
+			title: '<b>bold</b> & "quoted"',
+			url: "https://example.test/html",
+			line: '- [\\<b>bold\\</b> & "quoted"](https://example.test/html)',
+		},
+		{
+			rule: "the serializer leaves an angle bracket before a digit bare, and the renderer autolinks the address inside a label, so every opening angle bracket in a label is escaped",
+			title: "Contact <0@example.test>",
+			url: "https://example.test/contact",
+			line: "- [Contact \\<0@example.test>](https://example.test/contact)",
+		},
+		{
+			rule: "the renderer's optional math extension (chat.math.enabled) reads a dollar pair inside a label as inline math, so a dollar sign is escaped",
+			title: "Literal $x$",
+			url: "https://example.test/math",
+			line: "- [Literal \\$x\\$](https://example.test/math)",
+		},
+	];
+
+	/** Plays one content chunk citing every case and returns the trailer's lines, the ones after "Sources:". */
+	async function emittedSourceLines(cases: readonly CitationCase[]): Promise<string[]> {
 		const { parts, progress } = collector();
 		const stream = new StreamProcessor(idSource(), () => {}, progress);
-
 		await playChunks(stream, [
 			{
 				choices: [
 					{
 						delta: {
 							content: "cited",
-							annotations: [
-								{
-									type: "url_citation",
-									url_citation: { url: "https://example.test/a (b)", title: "Line]\nbreak [x]" },
-								},
-							],
+							annotations: cases.map(({ url, title }) => ({ type: "url_citation", url_citation: { url, title } })),
 						},
 					},
 				],
@@ -127,8 +236,46 @@ suite("provider/streaming refusal and annotations", () => {
 		]);
 
 		const text = visibleTextOf(parts);
-		assert.ok(text.includes("[Line\\] break \\[x\\]]"), `title must be escaped and newline-flattened, got ${text}`);
-		assertContains(text, "(https://example.test/a%20%28b%29)", `url must be percent-encoded, got ${text}`);
+		const head = "cited\n\nSources:\n";
+		assert.ok(text.startsWith(head), `the trailer follows the content, got ${JSON.stringify(text)}`);
+		return text.slice(head.length).split("\n");
+	}
+
+	test("citation titles and urls serialize to the escaped Markdown lines the table pins, one per citation in arrival order", async () => {
+		const lines = await emittedSourceLines(citationCases);
+
+		for (const [i, { rule, line }] of citationCases.entries()) {
+			assert.equal(lines[i], line, rule);
+		}
+		assert.equal(
+			lines.length,
+			citationCases.length,
+			"one item per citation in arrival order and nothing after the last link"
+		);
+	});
+
+	// VS Code 1.150.0 vendors marked 14.0.0 (src/vs/base/common/marked/marked.js), the version the devDependency pins.
+	// This pins that parser's reading of the emitted trailer: the anchor count, the href, the decoded label text. It
+	// strips a label's escaped brackets before it tokenizes the label, which the serializer does not anticipate. The
+	// table above is what pins the percent-encodings and the other repairs.
+	test("marked, the parser VS Code vendors, reads every emitted citation as one anchor to its URL with the literal title", async () => {
+		const lines = await emittedSourceLines(citationCases);
+		const window = new Window();
+
+		try {
+			for (const [i, { rule, title, url, href, text, definition }] of citationCases.entries()) {
+				const line = lines[i] ?? "";
+				const expected = [{ href: href ?? url, text: text ?? title ?? url }];
+
+				assert.deepStrictEqual(anchorsDrawnBy(line, window.document), expected, rule);
+				if (definition !== undefined) {
+					const withDefinition = `${definition}\n\n${line}`;
+					assert.deepStrictEqual(anchorsDrawnBy(withDefinition, window.document), expected, `${rule}; defined`);
+				}
+			}
+		} finally {
+			await window.happyDOM.close();
+		}
 	});
 
 	test("chunk-root citations and search_results repeated per chunk dedupe into one titled sources trailer", async () => {
