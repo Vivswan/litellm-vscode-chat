@@ -136,11 +136,7 @@ class CallLedger {
 		return distinct;
 	}
 
-	/**
-	 * The first record keeps what it has and takes the name and call id it lacks; the other's keys now reach the first.
-	 * The other's argument text is dropped: no server splits one item's arguments across disjoint keys, and keeping it
-	 * would undo an authoritative empty replacement.
-	 */
+	/** The other's argument text is dropped, on the assumption that no server splits one item's arguments across disjoint keys. */
 	private join(call: PendingCall, other: PendingCall): void {
 		call.callId = call.callId ?? other.callId;
 		call.name = call.name ?? other.name;
@@ -333,18 +329,8 @@ export class ResponsesStreamProcessor {
 				}
 				this.processEvent(event);
 			}
-		} catch (e) {
-			// A failed request has no end-of-stream finish: nothing buffered may flush behind the error.
-			this.closeRequest();
-			throw e;
-		}
-		this.endOfStream(!token.isCancellationRequested);
-	}
-
-	/** The one finish, run at EOF: the pending calls flush, then the emitter closes whatever the flush did. */
-	private endOfStream(finishedNormally: boolean): void {
-		try {
-			this.finishStream(finishedNormally);
+			// Inside the try, after the loop: a failed read flushes nothing behind its error.
+			this.finishStream(!token.isCancellationRequested);
 		} finally {
 			this.closeRequest();
 		}
