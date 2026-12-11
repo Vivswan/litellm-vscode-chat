@@ -1,5 +1,6 @@
 import * as assert from "node:assert";
 import * as vscode from "vscode";
+import { probeApiType } from "../../provider/catalog/apiType";
 import { CONFIG_SECTION } from "../../shared/config/settingSpec";
 import { statusClassification } from "../../shared/servers";
 import { type CaptureServer, createCaptureServer } from "../capture-server";
@@ -21,6 +22,8 @@ import {
 	extractThinkingParts,
 	extractToolCalls,
 	getThinkingPartClass,
+	requestUrlsAfter,
+	sessionLogLines,
 } from "../hostApiHelpers";
 import { expectDefined } from "../pureHelpers";
 import { SLOW_STREAM_CHUNK_COUNT } from "../scenarios";
@@ -1013,6 +1016,101 @@ suite("Host-Fidelity Tests (declared models)", () => {
 		const body = server.getLastRequest() ?? {};
 		assert.strictEqual(body.model, declaredId, "the declared raw ID routes to the wire");
 		assert.strictEqual(body.max_tokens, 8192, "a user-declared output limit passes uncapped, not min(4096, ...)");
+	});
+});
+
+suite("Host-Fidelity Tests (API type)", () => {
+	if (IS_LIVE) {
+		test("SKIPPED: running in live mode, capture tests disabled", () => {});
+		return;
+	}
+
+	/** The capture server's listed model; the entry's capability record routes it to the Responses API. */
+	const modelId = uniqueName("openai/hf-api-type");
+	const label = uniqueName("hf-api-type");
+
+	let server: CaptureServer;
+	let model: vscode.LanguageModelChat;
+	let entryInfos: vscode.LanguageModelChatInformation[] = [];
+
+	restoreServersSettingAfterRun();
+
+	suiteSetup(async function () {
+		this.timeout(90000);
+
+		server = createCaptureServer({ modelId });
+		await server.start();
+
+		await ensureActivated();
+		await catalogOff();
+		await writeServerEntry({
+			label,
+			baseUrl: `http://localhost:${server.port}`,
+			models: { capabilities: { [modelId]: { endpoint: "responses" } } },
+		});
+		await waitForGroupStatus(label, (status) => status.state === "ok", 20000);
+		entryInfos = await refreshEntryModels(label);
+		const models = await waitForModels(
+			scopedExact((candidate) => candidate.id === modelId, [modelId]),
+			20000,
+			`the Responses-routed model ${modelId}`
+		);
+		model = expectDefined(
+			models.find((candidate) => candidate.id === modelId),
+			"host returned no Responses-routed model"
+		);
+	});
+
+	suiteTeardown(async () => {
+		if (server) {
+			await server.close();
+		}
+	});
+
+	/**
+	 * The urls the model's requests take, read off the request log. The capture server answers no Responses route, so
+	 * the probe's failure is the expected end of the request; its url was logged on the way out.
+	 */
+	async function servedRouteUrls(): Promise<string[]> {
+		const before = (await sessionLogLines()).length;
+		try {
+			const response = await model.sendRequest(
+				[vscode.LanguageModelChatMessage.User("route probe")],
+				{},
+				new vscode.CancellationTokenSource().token
+			);
+			await collectStream(response);
+		} catch {
+			// The 404 is the capture server's; the route is what this probe reads.
+		}
+		return requestUrlsAfter(await sessionLogLines(), before);
+	}
+
+	test("a Responses-routed model carries no apiType key on any host; whether the host exposes the enum is recorded", async function () {
+		this.timeout(30000);
+		// Both readings are valid outcomes; the line is the instrument's record of what this host exposed. Exposure
+		// alone never licenses a declaration: the host throws on a declared apiType unless the extension holds the
+		// languageModelCapabilities proposal, which a Marketplace install never does.
+		console.log(`LanguageModelChatApiType probe: ${JSON.stringify(probeApiType(vscode))}`);
+		// An absent apiType means nothing on a chat-routed model, so the served route is read back first.
+		const urls = await servedRouteUrls();
+		assert.ok(
+			urls.length > 0 && urls.every((url) => url.endsWith("/v1/responses")),
+			`the entry's capability record must route the model to the Responses API, got ${JSON.stringify(urls)}`
+		);
+		const info = expectDefined(
+			entryInfos.find((candidate) => candidate.id === modelId),
+			`${modelId} in refreshEntryModels`
+		);
+		assert.ok(
+			!Object.hasOwn(info.capabilities, "apiType"),
+			"the extension's own declaration must carry no apiType key: a declared one makes the host drop the group's models"
+		);
+		// The consumer-side `capabilities` object is newer than the pinned typings, so both reads go through Reflect.
+		const capabilities: unknown = Reflect.get(model, "capabilities");
+		const declared: unknown =
+			typeof capabilities === "object" && capabilities !== null ? Reflect.get(capabilities, "apiType") : undefined;
+		assert.strictEqual(declared, undefined, "nothing reaches other extensions as an API type");
 	});
 });
 
