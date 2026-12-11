@@ -129,6 +129,21 @@ function consolidatedInfoLines(model: FakeModel, deployment: FakeModel["deployme
 	return lines;
 }
 
+/**
+ * LiteLLM forwards an openai/ deployment's Responses requests natively unless told to bridge; the fake speaks both
+ * routes, and every deployment but the native twin is bridged so the chat grammar stays the one under most tests.
+ */
+function responsesRouteLines(model: FakeModel): string[] {
+	if (model.nativeResponses) {
+		return ["      # Forwarded to the fake's own /v1/responses as is: the native Responses leg."];
+	}
+	return [
+		"      # Bridged onto the fake's chat completions; LiteLLM forwards an openai/",
+		"      # deployment's Responses requests natively unless told to bridge.",
+		"      use_chat_completions_api: true",
+	];
+}
+
 export function consolidatedModelEntry(model: FakeModel): string {
 	if (!ALIAS_PATTERN.test(model.alias)) {
 		throw new Error(`Alias "${model.alias}" must match ${ALIAS_PATTERN}`);
@@ -144,9 +159,7 @@ export function consolidatedModelEntry(model: FakeModel): string {
 				`      model: openai/${deployment.upstreamModel}`,
 				`      api_base: ${FAKE_API_BASE}`,
 				"      api_key: fake-key",
-				"      # The fake upstream speaks chat completions only; LiteLLM forwards an",
-				"      # openai/ deployment's Responses requests natively unless told to bridge.",
-				"      use_chat_completions_api: true",
+				...responsesRouteLines(model),
 				"      # Forward params LiteLLM would otherwise reject for plain openai",
 				"      # models; the extension's pass-through contract is under test.",
 				'      allowed_openai_params: ["reasoning_effort", "verbosity"]',

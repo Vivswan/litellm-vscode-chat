@@ -178,9 +178,10 @@ describe("fakeStack proxyConfig emission", () => {
 		assert.deepStrictEqual(modeLines, ["      mode: completion"], "exactly one mode line in the whole config");
 	});
 
-	test("every fake deployment bridges Responses requests onto chat completions under litellm_params; a real provider's route does not", () => {
-		// The fake upstream serves no /v1/responses, and LiteLLM forwards an openai/ deployment's Responses requests
-		// natively unless its litellm_params say use_chat_completions_api; the flag anywhere else is inert.
+	test("every fake deployment but the native Responses twin bridges Responses requests onto chat completions; a real provider's route does not", () => {
+		// LiteLLM forwards an openai/ deployment's Responses requests natively unless its litellm_params say
+		// use_chat_completions_api; the flag anywhere else is inert. One deployment, gpt-5.2-mini-native's, goes without
+		// it, so the docker-responses-native leg reaches the fake's own /v1/responses.
 		interface ModelListEntry {
 			model_name: string;
 			litellm_params: { model: string; use_chat_completions_api?: unknown };
@@ -190,9 +191,11 @@ describe("fakeStack proxyConfig emission", () => {
 		const deployments = FAKE_MODELS.reduce((count, model) => count + model.deployments.length, 0);
 		const fakeEntries = entriesOf(config);
 		assert.strictEqual(fakeEntries.length, deployments, "one model_list entry per fake deployment");
-		assert.ok(
-			fakeEntries.every((entry) => entry.litellm_params.use_chat_completions_api === true),
-			"every fake deployment's litellm_params carry the bridge flag"
+		const unbridged = fakeEntries.filter((entry) => entry.litellm_params.use_chat_completions_api !== true);
+		assert.deepStrictEqual(
+			unbridged.map((entry) => [entry.model_name, entry.litellm_params.model]),
+			[["gpt-5.2-mini-native", "openai/fake-mini-native"]],
+			"exactly one deployment goes without the bridge flag: the native Responses twin"
 		);
 		const real = generateConfig({ realProviders: true, copilotModels: [] }, (name) =>
 			name === "OPENAI_API_KEY" ? "sk-real" : ""

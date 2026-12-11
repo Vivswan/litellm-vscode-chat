@@ -80,10 +80,29 @@ export interface FakeModel {
 	mode?: "completion";
 	/** Emitted as model_info blocked: true; the model must never register. */
 	blocked?: boolean;
+	/**
+	 * Emitted WITHOUT use_chat_completions_api, so LiteLLM forwards the alias's /v1/responses requests to the fake's own
+	 * /v1/responses as is; every other deployment is bridged onto the fake's chat completions.
+	 */
+	nativeResponses?: true;
 }
 
 /** Flat pricing shared byte-identically by both gpt-5.2 deployments (the merge trap). */
 const GPT_52_PRICING: FakeModelPricing = { inputCostPerToken: 1.25e-6, outputCostPerToken: 1e-5 };
+
+/**
+ * The playback model's shape, shared with its native-Responses twin so only the route differs between the two legs;
+ * a limit or capability edited on one row alone would silently make them exercise different model metadata.
+ */
+const GPT_52_MINI = {
+	capabilities: { tools: true, vision: true, pdfInput: true, reasoning: true },
+	limits: { maxInputTokens: 128000, maxOutputTokens: 16000 },
+	pricing: { inputCostPerToken: 2.5e-7, outputCostPerToken: 2e-6 },
+} as const satisfies {
+	capabilities: FakeModelCapabilities;
+	limits: Omit<FakeDeployment, "upstreamModel">;
+	pricing: FakeModelPricing;
+};
 
 // Declared `as const` so FakeModelAlias can derive the literal alias union; FAKE_MODELS below re-exposes it at the
 // plain catalog type.
@@ -121,9 +140,19 @@ const FAKE_MODEL_DEFS = [
 		// emits reasoning deltas), caching off (cache anchors would vary every fuzz request), single deployment
 		// (responses cannot vary by routing).
 		alias: "gpt-5.2-mini",
-		capabilities: { tools: true, vision: true, pdfInput: true, reasoning: true },
-		deployments: [{ upstreamModel: "fake-mini", maxInputTokens: 128000, maxOutputTokens: 16000 }],
-		pricing: { inputCostPerToken: 2.5e-7, outputCostPerToken: 2e-6 },
+		capabilities: GPT_52_MINI.capabilities,
+		deployments: [{ upstreamModel: "fake-mini", ...GPT_52_MINI.limits }],
+		pricing: GPT_52_MINI.pricing,
+	},
+	{
+		// The playback model's native-Responses twin: the one deployment LiteLLM forwards to the fake's /v1/responses
+		// without the chat bridge, so the extension decodes OpenAI's own event grammar through a real proxy
+		// (docker-responses-native). Reasoning included: that leg asserts the encrypted-reasoning round trip.
+		alias: "gpt-5.2-mini-native",
+		capabilities: GPT_52_MINI.capabilities,
+		deployments: [{ upstreamModel: "fake-mini-native", ...GPT_52_MINI.limits }],
+		pricing: GPT_52_MINI.pricing,
+		nativeResponses: true,
 	},
 	{
 		// The omni model: bidirectional media flags in LiteLLM's real vocabulary, tolerated-not-consumed by discovery.
@@ -155,7 +184,7 @@ const FAKE_MODEL_DEFS = [
 		// deliberately matches nothing in the pinned OpenRouter fixture (models.test.ts guards it).
 		//
 		//   Discovery skips completion-mode models unless the entry's discovery.includeModes lists completion
-		//     -> it stays out of the chat picker here and docker-litellm's six survivors stay six
+		//     -> it stays out of the chat picker here and docker-litellm's seven survivors stay seven
 		alias: "codestral-fim",
 		capabilities: { tools: false },
 		deployments: [{ upstreamModel: "fake-fim", maxInputTokens: 32000, maxOutputTokens: 4000 }],
@@ -190,20 +219,36 @@ export const FAKE_MODEL_UPSTREAM_IDS: readonly string[] = FAKE_MODELS.filter((mo
  * here and the maintainer updates this one literal. The docker suites' own alias and upstream literals stay independent
  * oracles and must NOT be derived from this.
  *
- *   The designated playback target, exported -> target-selection plumbing reads one declaration
+ *   A designated target, exported -> target-selection plumbing reads one declaration
+ *   Single deployment             -> part of the designation: responses must not vary by routing
  */
-export const PLAYBACK_MODEL: { readonly alias: string } = (() => {
-	const alias = "gpt-5.2-mini";
+function designatedTarget(role: string, alias: string): FakeModel {
 	const model = FAKE_MODELS.find((candidate) => candidate.alias === alias);
 	if (model === undefined) {
-		throw new Error(`Playback target "${alias}" is not in FAKE_MODELS; update PLAYBACK_MODEL's alias literal`);
+		throw new Error(`${role} "${alias}" is not in FAKE_MODELS; update the designation's alias literal`);
 	}
 	if (model.blocked === true) {
-		throw new Error(`Playback target "${alias}" is blocked, so it never registers; designate a survivor`);
+		throw new Error(`${role} "${alias}" is blocked, so it never registers; designate a survivor`);
 	}
-	// Single deployment is part of the designation: responses must not vary by routing.
 	if (model.deployments.length !== 1) {
-		throw new Error(`Playback target "${alias}" must keep exactly one deployment, found ${model.deployments.length}`);
+		throw new Error(`${role} "${alias}" must keep exactly one deployment, found ${model.deployments.length}`);
+	}
+	return model;
+}
+
+/** The %play playback, stream fuzzer, and multi-turn target. */
+export const PLAYBACK_MODEL: { readonly alias: string } = {
+	alias: designatedTarget("Playback target", "gpt-5.2-mini").alias,
+};
+
+/** The docker-responses-native target: forwarded to the fake's /v1/responses as is, and a reasoning model. */
+export const NATIVE_RESPONSES_MODEL: { readonly alias: string } = (() => {
+	const model = designatedTarget("Native Responses target", "gpt-5.2-mini-native");
+	if (model.nativeResponses !== true) {
+		throw new Error(`Native Responses target "${model.alias}" must declare nativeResponses, or LiteLLM bridges it`);
+	}
+	if (model.capabilities.reasoning !== true) {
+		throw new Error(`Native Responses target "${model.alias}" must declare reasoning; the leg asserts its replay`);
 	}
 	return { alias: model.alias };
 })();
