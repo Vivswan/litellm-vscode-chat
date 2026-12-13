@@ -8,7 +8,7 @@ import type { ResponsesStats } from "./fakeStack/responses";
 import type { FuzzEvent } from "./fuzzCorpus";
 import { FUZZ_CORPUS } from "./fuzzCorpus";
 import { appliesOnResponses, generateResponsesEvents } from "./fuzzResponses";
-import { logFuzzSeed, resolveDockerFuzzSeed } from "./fuzzSeed";
+import { corpusEntryMarker, logFuzzSeed, resolveDockerFuzzSeed } from "./fuzzSeed";
 import {
 	type AssembledStream,
 	assemble,
@@ -186,7 +186,7 @@ async function fuzzIteration(
 			serialized.length > 12000
 				? `${serialized.slice(0, 12000)}\n... (truncated; full repro via the seed)`
 				: serialized;
-		throw new Error(`${label}: ${String(error)}\nMinimal failing corpus entry (add to fuzzCorpus.ts):\n${detail}`, {
+		throw new Error(`${label}: ${String(error)}\n${corpusEntryMarker("fuzzCorpus.ts")}\n${detail}`, {
 			cause: error,
 		});
 	}

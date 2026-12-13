@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, test } from "bun:test";
 import * as assert from "node:assert";
 import {
+	CORPUS_FILES,
+	corpusEntryMarker,
 	FUZZ_MODES,
 	freshFuzzSeed,
 	fuzzSeedLine,
 	fuzzSeedPrefix,
+	parseLastCorpusMarker,
 	parseLastFuzzSeedLine,
 	resolveDockerFuzzSeed,
 } from "../fuzzSeed";
@@ -34,6 +37,16 @@ describe("fuzzSeed contract", () => {
 		);
 		assert.deepStrictEqual(parseLastFuzzSeedLine(log), { seed: 22, mode: "monkey" });
 		assert.strictEqual(parseLastFuzzSeedLine("setup died before any suite ran\n"), null);
+	});
+
+	// The fuzzers' failure reports and parseLastCorpusMarker are written apart too; a marker the parser stops reading
+	// ships the nightly issue with no corpus file to pin in.
+	test("the corpus marker parses back to its file for every corpus, and a log without one parses to null", () => {
+		for (const file of CORPUS_FILES) {
+			const log = `suite output\n${corpusEntryMarker(file)}\n{ "name": "<issue-ref>" }\n`;
+			assert.strictEqual(parseLastCorpusMarker(log), file);
+		}
+		assert.strictEqual(parseLastCorpusMarker("setup died before any suite ran\n"), null);
 	});
 
 	test("fresh draws stay in the seed range", () => {
