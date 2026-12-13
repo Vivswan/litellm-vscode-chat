@@ -86,6 +86,7 @@ const KNOWN_SAFE_MODULES: ReadonlyMap<string, string> = new Map([
 		"lightningcss",
 		"in-process native CSS parser; on Linux its loader picks the glibc or musl binary through detect-libc, which shells out only when /usr/bin/ldd and process.report both fail to name the libc, at module load where no deadline applies",
 	],
+	["mdast-util-to-markdown", "in-process serializer from an mdast tree to markdown text"],
 	["node:assert", "assertions"],
 	["node:crypto", "hashing"],
 	["node:events", "in-process event emitters; once() awaits one event"],

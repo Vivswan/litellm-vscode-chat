@@ -13,8 +13,8 @@ import { closeSync, copyFileSync, mkdirSync, openSync, readFileSync, writeFileSy
 import os from "node:os";
 import path from "node:path";
 import { nightlyDockerArgs } from "../../src/test/dockerTestLabels";
-import { parseLastFuzzSeedLine } from "../../src/test/fuzzSeed";
 import { STACK_LOG_DIR_ENV } from "../stack/stackLogs";
+import { dockerReport, unitReport } from "./nightlyFuzzReport";
 
 function env(name: string): string {
 	const value = process.env[name];
@@ -51,11 +51,11 @@ async function runLogged(
 /** The leg's slice of the failure artifact (nightly-fuzz.yml uploads .fuzz-failures/). */
 const failureDir = (leg: string): string => path.join(".fuzz-failures", leg);
 
-function writeReport(leg: string, logPath: string, lines: readonly string[]): void {
+function writeReport(leg: string, logPath: string, markdown: string): void {
 	const dir = failureDir(leg);
 	mkdirSync(dir, { recursive: true });
 	copyFileSync(logPath, path.join(dir, path.basename(logPath)));
-	writeFileSync(path.join(dir, "report.md"), `${lines.join("\n")}\n`);
+	writeFileSync(path.join(dir, "report.md"), markdown);
 }
 
 async function unitLeg(): Promise<number> {
@@ -70,23 +70,7 @@ async function unitLeg(): Promise<number> {
 		logPath
 	);
 	if (status !== 0) {
-		writeReport(leg, logPath, [
-			`# Unit property suites failed (leg ${leg}, seed ${seed})`,
-			"",
-			"Replay:",
-			"",
-			"```bash",
-			`FUZZ_SEED=${seed} FUZZ_RUNS=${iterations} bun run test`,
-			"```",
-			"",
-			"fast-check prints the shrunk counterexample in the attached log.",
-			"Pin it as an example test next to the failing property, or in",
-			"src/test/fuzzCorpus.ts when it is a FuzzEvent[] stream.",
-			"",
-			"bun run test also runs the unseeded webview, activation-production,",
-			"and capture host-fidelity suites; if the log blames one of those,",
-			"the seed guidance above does not apply.",
-		]);
+		writeReport(leg, logPath, await unitReport(leg, seed, iterations));
 	}
 	return status;
 }
@@ -108,47 +92,19 @@ async function dockerLeg(): Promise<number> {
 	if (status === 0) {
 		return 0;
 	}
-	// On a seeded leg the logged seed equals SEED; the fallback covers a failure before any suite logged.
-	const last = parseLastFuzzSeedLine(readFileSync(logPath, "utf8"));
-	const replaySeed = last?.seed ?? seed;
-	const lines = seeded
-		? [
-				`# Docker leg ${leg} failed (mode ${last?.mode ?? "unknown"}, seed ${replaySeed})`,
-				"",
-				"Replay:",
-				"",
-				"```bash",
-				`FUZZ_SEED=${replaySeed} FUZZ_ITERATIONS=${env("FUZZ_ITERATIONS")} ` +
-					`CONVERSATION_ITERATIONS=${env("CONVERSATION_ITERATIONS")} MONKEY_ITERATIONS=${env("MONKEY_ITERATIONS")} ` +
-					`bun run test:docker ${args.join(" ")}`,
-				"```",
-				"",
-				"Every suite in this leg ran under the same explicit seed, so the",
-				"command replays the whole leg; the mode names the suite that",
-				"logged last (keep FUZZ_SEED and narrow --only to that suite's",
-				"label to skip the rest). A seeded failure report includes a",
-				"minimal failing event list; pin it in src/test/fuzzCorpus.ts so",
-				"the case replays on every run.",
-			]
-		: [
-				`# Docker leg ${leg} failed (unseeded suites)`,
-				"",
-				"Replay:",
-				"",
-				"```bash",
-				`bun run test:docker ${args.join(" ")}`,
-				"```",
-				"",
-				"These suites draw no fuzz seed; see the attached log for the",
-				"failing suite.",
-			];
-	writeReport(leg, logPath, [
-		...lines,
-		"",
-		"Stack logs: one timestamped <service>.log per compose service",
-		"beside this report; one missing failed to capture, see",
-		"nightly-docker.log.",
-	]);
+	writeReport(
+		leg,
+		logPath,
+		await dockerReport({
+			leg,
+			command: `bun run test:docker ${args.join(" ")}`,
+			budgets:
+				`FUZZ_ITERATIONS=${env("FUZZ_ITERATIONS")} ` +
+				`CONVERSATION_ITERATIONS=${env("CONVERSATION_ITERATIONS")} MONKEY_ITERATIONS=${env("MONKEY_ITERATIONS")}`,
+			seed: seeded ? seed : null,
+			log: readFileSync(logPath, "utf8"),
+		})
+	);
 	return status;
 }
 

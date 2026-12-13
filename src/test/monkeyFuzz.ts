@@ -49,6 +49,7 @@ import { entryUsesSecretField } from "../shared/serverEntry";
 import { COMMAND_SIGIL } from "./fakeStack/commands";
 import { FAKE_MODELS, PLAYBACK_MODEL } from "./fakeStack/models";
 import { FAKE_OAUTH_CLIENT_ID, FAKE_OAUTH_CLIENT_SECRET } from "./fakeStack/oauth";
+import { corpusEntryMarker } from "./fuzzSeed";
 import { collectStream, extractText, waitForHostModels } from "./hostApiHelpers";
 import { expectDefined } from "./pureHelpers";
 import { findSecretLeak } from "./secretLeakScan";
@@ -1645,7 +1646,7 @@ export function monkeyFailureReport(label: string, error: unknown, minimal: read
 	const serialized = JSON.stringify(entry, null, 1);
 	const detail =
 		serialized.length > 12000 ? `${serialized.slice(0, 12000)}\n... (truncated; full repro via the seed)` : serialized;
-	return new Error(`${label}: ${String(error)}\nMinimal failing corpus entry (add to monkeyCorpus.ts):\n${detail}`, {
+	return new Error(`${label}: ${String(error)}\n${corpusEntryMarker("monkeyCorpus.ts")}\n${detail}`, {
 		cause: error,
 	});
 }

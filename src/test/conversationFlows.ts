@@ -103,9 +103,8 @@ function makeTurn(random: () => number, iteration: number, turnIndex: number, re
 }
 
 async function runGeneratedConversations(flow: ConversationFlow): Promise<void> {
-	// scripts/ci/nightly-fuzz-leg.ts parses this line (parseLastFuzzSeedLine) for the replay command. The seed is on
-	// the record in nightly's unseeded leg too, whose replay command carries none: a failing walk is replayed by hand
-	// with FUZZ_SEED=<seed>, the leg's CONVERSATION_ITERATIONS, and --only <the suite's label>.
+	// scripts/ci/nightlyFuzzReport.ts parses this line (parseLastFuzzSeedLine) for the replay command, on the unseeded
+	// leg too: the native Responses walks run there, and a logged seed puts FUZZ_SEED and the budgets on that command.
 	logFuzzSeed(SEED, ITERATIONS, "conversation");
 	const random = mulberry32(SEED ^ 0x2545f491);
 
