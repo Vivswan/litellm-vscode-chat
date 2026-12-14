@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.1](https://github.com/Vivswan/litellm-vscode-chat/compare/v1.2.0...v1.2.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **ci:** the nightly docker fuzz report pins only what a suite shrank ([#736](https://github.com/Vivswan/litellm-vscode-chat/issues/736)) ([8215f75](https://github.com/Vivswan/litellm-vscode-chat/commit/8215f75a3c9d12e09e986b35b0d9a71bc17b1e53))
+* the Agents window picker keeps one tab per server once the extension runs there ([#702](https://github.com/Vivswan/litellm-vscode-chat/issues/702), thanks [@pgciq](https://github.com/pgciq)) ([#739](https://github.com/Vivswan/litellm-vscode-chat/issues/739)) ([c3673f3](https://github.com/Vivswan/litellm-vscode-chat/commit/c3673f38d91955629ce13c3058887c3b6ed2486e))
+
 ## [1.2.0](https://github.com/Vivswan/litellm-vscode-chat/compare/v1.1.0...v1.2.0) (2026-12-11)
 
 
