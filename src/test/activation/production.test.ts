@@ -2,6 +2,7 @@ import * as assert from "node:assert";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import * as vscode from "vscode";
 import { activate } from "../../extension";
 import { liveStatusItemSlots } from "../../extension/ui/status";
@@ -33,6 +34,8 @@ suite("production activation", () => {
 	// Counted from inside the registration stub, so any event activation itself owes is observed from the first
 	// possible moment.
 	let modelChangeEventsSinceRegistration = 0;
+	// The count at the first microtask checkpoint after registration, before activate() resumes from its next await.
+	let modelChangeEventsAtFirstCheckpoint: number | undefined;
 	let modelChangeCounter: vscode.Disposable | undefined;
 
 	/** A capturing output channel: the Logger only needs the LogSink half (info/error). */
@@ -119,6 +122,9 @@ suite("production activation", () => {
 			provider = registered;
 			modelChangeCounter = registered.onDidChangeLanguageModelChatInformation(() => {
 				modelChangeEventsSinceRegistration += 1;
+			});
+			queueMicrotask(() => {
+				modelChangeEventsAtFirstCheckpoint = modelChangeEventsSinceRegistration;
 			});
 			return { dispose() {} };
 		};
@@ -227,28 +233,33 @@ suite("production activation", () => {
 		);
 	});
 
-	function nextModelChangeEvent(registered: LiteLLMChatModelProvider): Promise<void> {
+	/** Resolves on the `ordinal`-th model-change event from now. */
+	function modelChangeEvent(registered: LiteLLMChatModelProvider, ordinal = 1): Promise<void> {
 		return new Promise<void>((resolve) => {
+			let seen = 0;
 			const subscription = registered.onDidChangeLanguageModelChatInformation(() => {
-				subscription.dispose();
-				resolve();
+				seen += 1;
+				if (seen === ordinal) {
+					subscription.dispose();
+					resolve();
+				}
 			});
 		});
 	}
 
-	test("an artifact-absent activation owes no model-change event", async function () {
+	test("an artifact-absent activation owes exactly one model-change event, synchronous with registration", async function () {
 		// Runs before the positive listener tests below, whose config edits would legitimately increment the counter
 		// this test consumes.
 		this.timeout(15000);
 		expectDefined(provider, "activation must register the provider");
-		// By construction nothing can fire here: the fake context saw neither a catalog cache nor a bundled artifact,
-		// and no model-affecting edit has happened since registration. The settle makes a regression observable past
-		// the 400ms debounce even on a runner that arrives immediately.
-		await new Promise((resolve) => setTimeout(resolve, 600));
-		assert.strictEqual(
-			modelChangeEventsSinceRegistration,
-			0,
-			"activation with no catalog artifact must not fire any model-change event (catalog install is the only producer this controlled world permits)"
+		// Nothing else can fire here: the fake context saw neither a catalog cache nor a bundled artifact, and no
+		// model-affecting edit has happened since registration. The settle makes a stray debounced event observable
+		// past the 400ms debounce even on a runner that arrives immediately.
+		await sleep(600);
+		assert.deepStrictEqual(
+			{ atFirstCheckpoint: modelChangeEventsAtFirstCheckpoint, settled: modelChangeEventsSinceRegistration },
+			{ atFirstCheckpoint: 1, settled: 1 },
+			"activation owes the host one model-change event, fired before activate() resumes from its next await, and no other (the catalog install, absent here, is the only other producer this controlled world permits)"
 		);
 		modelChangeCounter?.dispose();
 	});
@@ -267,7 +278,7 @@ suite("production activation", () => {
 		try {
 			await config.update("ui.maskSecretInputs", false, vscode.ConfigurationTarget.Global);
 			// Longer than the 400ms debounce: a wrongly scoped branch would have fired by now.
-			await new Promise((resolve) => setTimeout(resolve, 1200));
+			await sleep(1200);
 			assert.strictEqual(fired, 0, "the listener notifies only for the model-affecting settings");
 		} finally {
 			subscription.dispose();
@@ -280,7 +291,7 @@ suite("production activation", () => {
 		const registered = expectDefined(provider, "activation must register the provider");
 		const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
 		const before = config.inspect<Record<string, unknown>>(MODEL_CAPABILITIES_SETTING_KEY)?.globalValue;
-		const fired = nextModelChangeEvent(registered);
+		const fired = modelChangeEvent(registered);
 		try {
 			// Capability overrides apply where models attach, so the listener's notify is the whole re-registration
 			// story: no sync pass, no cache clear, just the host re-resolving through the provider.
@@ -300,7 +311,7 @@ suite("production activation", () => {
 		const registered = expectDefined(provider, "activation must register the provider");
 		const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
 		const before = config.inspect<boolean>("models.openRouterCatalog")?.globalValue;
-		const fired = nextModelChangeEvent(registered);
+		const fired = modelChangeEvent(registered);
 		try {
 			// Opting out changes which capability fields the catalog may fill, so registered models must re-resolve.
 			await config.update("models.openRouterCatalog", false, vscode.ConfigurationTarget.Global);
@@ -343,15 +354,16 @@ suite("production activation", () => {
 				registered: LiteLLMChatModelProvider
 			) => {
 				// Subscribed inside the stub: initialize() is fire-and-forget, so its notify races activate()'s return.
-				notified = nextModelChangeEvent(registered);
+				// The catalog notify is the second event, after the one every activation owes at registration.
+				notified = modelChangeEvent(registered, 2);
 				return { dispose() {} };
 			};
 			let notifyDeadline: ReturnType<typeof setTimeout> | undefined;
 			try {
 				await activate(rerunContext);
 				// The artifact-present contract: the bundled snapshot installed, so activation owes the catalog notify.
-				// Nothing else can produce one here, and the artifact-absent twin above pins the zero-event side, so
-				// the pair discriminates.
+				// Nothing else can produce a second event here, and the artifact-absent twin above pins the one-event
+				// side, so the pair discriminates.
 				await Promise.race([
 					expectDefined(notified, "re-activation must register the provider"),
 					new Promise<never>((_, reject) => {
