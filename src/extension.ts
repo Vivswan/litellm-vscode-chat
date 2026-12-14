@@ -74,6 +74,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	await storage.runMigrations();
 
 	vscode.lm.registerLanguageModelChatProvider(VENDOR_ID, provider);
+	// The host resolves a vendor's groups in a window only when something there asks (a selectChatModels call, Manage
+	// Models, a groups-file change), never on registration. The Agents window's picker lists the agent host's copies,
+	// so nothing there asks, and it merged every server into one tab (#702).
+	provider.notifyModelInformationChanged();
 
 	// The forced server sync pass below turns the seeded entry into the provider group.
 	let devSeed: DevSeed | undefined;
