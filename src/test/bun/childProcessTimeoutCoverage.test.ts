@@ -57,8 +57,25 @@ const REQUIRE_MEMBERS = new Set(["cache", "resolve"]);
 const TEST_NAMES = new Set(["test", "it", "xtest", "xit"]);
 const HOOK_NAMES = new Set(["beforeAll", "beforeEach", "afterAll", "afterEach", "onTestFinished"]);
 
-const spawnsFromExternal = (specifier: string, name: string): boolean =>
-	CHILD_PROCESS_SPECIFIER.test(specifier) || (specifier === "bun" && (name === "*" || BUN_SPAWN_EXPORTS.has(name)));
+/**
+ * Modules whose named exports spawn while their other exports run in-process, by exact specifier. A namespace or
+ * default import of one counts as a spawner, since the walk cannot see which member it reaches (a CommonJS module's
+ * default export is its whole surface).
+ */
+const SPAWNING_EXPORTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+	// The Bun global's surface, as a module.
+	["bun", BUN_SPAWN_EXPORTS],
+	// Path arithmetic over a build directory, beside the VS Code CLI runner and a process-tree killer.
+	["@vscode/test-electron/out/util.js", new Set(["runVSCodeCommand", "killTree"])],
+]);
+
+const spawnsFromExternal = (specifier: string, name: string): boolean => {
+	if (CHILD_PROCESS_SPECIFIER.test(specifier)) {
+		return true;
+	}
+	const exports = SPAWNING_EXPORTS.get(specifier);
+	return exports !== undefined && (name === "*" || name === "default" || exports.has(name));
+};
 
 /**
  * External modules the bun tree loads at runtime that start no process, by exact specifier (a subpath is its own
@@ -120,7 +137,7 @@ const COMPUTED_MEMBER_BANNED_BASES = new Set(["Bun", "process", "globalThis", "r
 
 type ExternalKind = "spawner" | "safe" | "dynamic-code" | "unclassified";
 
-/** What loading `name` from a non-relative `specifier` means to the walk; "bun" itself is the Bun global's surface. */
+/** What loading `name` from a non-relative `specifier` means to the walk. */
 function classifyExternal(specifier: string, name: string): ExternalKind {
 	if (spawnsFromExternal(specifier, name)) {
 		return "spawner";
@@ -128,7 +145,7 @@ function classifyExternal(specifier: string, name: string): ExternalKind {
 	if (DYNAMIC_CODE_MODULES.has(specifier)) {
 		return "dynamic-code";
 	}
-	if (specifier === "bun" || KNOWN_SAFE_MODULES.has(specifier)) {
+	if (SPAWNING_EXPORTS.has(specifier) || KNOWN_SAFE_MODULES.has(specifier)) {
 		return "safe";
 	}
 	return "unclassified";

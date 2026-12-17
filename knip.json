@@ -24,7 +24,6 @@
 	],
 	"ignoreExportsUsedInFile": false,
 	"ignoreDependencies": [
-		"@vscode/test-electron",
 		"@tailwindcss/cli"
 	]
 }
