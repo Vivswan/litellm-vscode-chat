@@ -141,7 +141,7 @@ jobs:
       - name: Cache the VS Code build
         uses: ./.github/actions/vscode-test-cache
         with:
-          version: ${{ inputs.vscode-version || 'stable' }}
+          version: ${{ inputs.vscode-version }}
 
       # Linux also collects coverage and enforces the line-coverage floor;
       # one coverage-enforcing OS keeps CI time in check. A non-empty

@@ -1,34 +1,39 @@
-# Repo-owned. The per-job build lookup against update.code.visualstudio.com has timed out before a single test ran.
+# Repo-owned. The per-label build lookup against update.code.visualstudio.com has timed out before a single test ran,
+# and between labels with the build already on disk.
 
 name: VS Code Test Cache
 description: |
-  Restores the .vscode-test download directory the host suites run on, so a stable lookup that times out falls back
-  to the newest cached build, when there is one.
+  Restores the .vscode-test download directory and resolves the build the host suites run on, once per job. The
+  executable is exported as VSCODE_TEST_EXECUTABLE for .vscode-test.mjs, so every label runs on it and none asks the
+  update service for itself.
 
   The cache key is the runner's OS and arch, the requested build, and the ISO week. Once this week's key is saved, a
   stable release later that week is downloaded by every job until the week rolls over.
 
   When this week's key misses, a prefix restore serves the newest matching cache, whatever week saved it.
 
-  Outcomes of the suites' build lookup against update.code.visualstudio.com:
+  Outcomes of the one lookup against update.code.visualstudio.com (scripts/ci/resolve-vscode-build.ts):
     - lookup ok, build cached: no download
-    - lookup ok, build missing: a download, saved under this week's key when it missed and the job ends green
-    - stable lookup times out, a build restored: a warning, and the newest restored build runs
-    - stable lookup times out, nothing restored: the job fails
-    - insiders lookup times out: the job fails, as its metadata check has no local fallback
+    - lookup ok, build missing or outdated: a download, and a save under this week's key is attempted when the key
+      missed and the job ends green
+    - lookup fails, a complete build still on disk: a warning, and that build runs (stable and the inferred default
+      fall back inside @vscode/test-electron, `insiders` through the script, a pinned Insiders version not at all)
+    - lookup fails, nothing on disk: the job fails (an outdated Insiders build is deleted before its replacement
+      downloads, so a download that then fails leaves nothing to run)
 
   The caller's obligations:
-    - run it after checkout and before the step that launches the test host
-    - set the version input to the build the suites request through VSCODE_TEST_VERSION, so the key names the build
-      the directory holds
+    - run it after checkout and `bun scripts/env/setup-env.ts` (the resolve step imports @vscode/test-electron), and
+      before the step that launches the test host
+    - pass the version input exactly as the suites receive VSCODE_TEST_VERSION, so the resolve step requests the
+      build .vscode-test.mjs would, and the key names it
     - have bash and date on PATH, as every GitHub runner does
   No permissions are needed.
 
 inputs:
   version:
-    description: The VS Code build the suites request (stable, insiders, or a version), as .vscode-test.mjs reads it.
+    description: The VS Code build the suites request (stable, insiders, a version, or empty for the build test-electron infers from engines.vscode), as .vscode-test.mjs reads VSCODE_TEST_VERSION.
     required: false
-    default: stable
+    default: ""
 
 runs:
   using: composite
@@ -37,8 +42,15 @@ runs:
       shell: bash
       run: echo "stamp=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
 
+    # The empty request keys as stable: the inferred build is normally a stable release.
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .vscode-test
-        key: vscode-test-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}-${{ steps.week.outputs.stamp }}
-        restore-keys: vscode-test-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}-
+        key: vscode-test-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version || 'stable' }}-${{ steps.week.outputs.stamp }}
+        restore-keys: vscode-test-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version || 'stable' }}-
+
+    - name: Resolve the build
+      shell: bash
+      env:
+        VSCODE_TEST_VERSION: ${{ inputs.version }}
+      run: bun scripts/ci/resolve-vscode-build.ts

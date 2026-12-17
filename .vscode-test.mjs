@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { defineConfig } from "@vscode/test-cli";
@@ -102,6 +102,15 @@ const passthroughEnv = (...names) => Object.fromEntries(names.map((name) => [nam
 // stable. The nightly workflow sets `insiders` to run the same suites one
 // release ahead of the PR gate.
 const codeVersion = process.env.VSCODE_TEST_VERSION || undefined;
+
+// A build resolved ahead of the run: every label runs on this executable and none asks the update service for
+// itself. CI exports it from the vscode-test-cache action (scripts/ci/resolve-vscode-build.ts says why); unset,
+// each label resolves `codeVersion` on its own.
+const executable = process.env.VSCODE_TEST_EXECUTABLE || undefined;
+if (executable !== undefined && !existsSync(executable)) {
+	throw new Error(`VSCODE_TEST_EXECUTABLE names no file: ${executable}`);
+}
+const installation = executable === undefined ? {} : { useInstallation: { fromPath: executable } };
 
 const dockerLabel = (label, { file = label, timeout, extraEnv = {} }) => ({
 	label,
@@ -251,6 +260,7 @@ export default defineConfig({
 	].map((test) => ({
 		...test,
 		version: codeVersion,
+		...installation,
 		// Every label loads out/ source the bundler never saw, so the build-time
 		// defines it would have substituted are set before the first test file.
 		mocha: { ...test.mocha, require: [...(test.mocha.require ?? []), "./out/test/util/buildDefines.js"] },
