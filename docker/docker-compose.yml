@@ -5,7 +5,8 @@
 
 services:
   fake-openai:
-    image: docker.io/oven/bun:1.5.0-alpine
+    # The tag is the bun pin: scripts/stack/composeCommand.ts exports it from .bun-version.
+    image: docker.io/oven/bun:${BUN_VERSION:?exported from .bun-version by scripts/stack/composeCommand.ts}-alpine
     command: ["bun", "/app/scripts/stack/fake-openai-server.ts"]
     working_dir: /app
     volumes:
