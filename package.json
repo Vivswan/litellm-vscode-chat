@@ -2049,6 +2049,7 @@
 		"typecheck": "tsc --noEmit -p ./ && tsc --noEmit -p src/webview && tsc --noEmit -p src/test/bun && tsc --noEmit -p tsconfig.scripts.json",
 		"setup-env": "bun scripts/env/setup-env.ts",
 		"setup-env:verify": "bun scripts/env/setup-env.ts --verify",
+		"toolchain:follow": "bun scripts/dev/follow-bun-pin.ts",
 		"l10n:extract": "bun scripts/l10n/extract.ts",
 		"l10n:check": "bun scripts/l10n/check.ts",
 		"manifest:generate": "bun scripts/dev/manifest/generate-manifest.ts",
@@ -2121,6 +2122,5 @@
 		"tailwindcss": "^4.3.5",
 		"typescript": "^6.0.3",
 		"typescript-eslint": "8.74.0"
-	},
-	"packageManager": "bun@1.5.0"
+	}
 }

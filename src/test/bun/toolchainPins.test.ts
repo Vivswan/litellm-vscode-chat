@@ -2,16 +2,17 @@ import { describe, test } from "bun:test";
 import * as assert from "node:assert";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { RELEASE, readPin } from "../../../scripts/dev/followBunPin";
+import { composeEnvironment } from "../../../scripts/stack/composeCommand";
 import { REPO_ROOT } from "../util/repoRoot";
 
 /**
- * The template-managed `.bun-version` is the one bun pin; every mirror of it - the repo-owned workflows' setup-bun
- * steps, package.json's packageManager, the @types/bun stubs, compose's oven/bun image, the devcontainer's bun feature,
- * and the bun running this suite - must agree, or local, CI, and the fake stack transpile the same source differently.
- * A workflow the platform manages runs the platform's own scripts on the platform's pin, so it is not a mirror.
+ * The platform-managed `.bun-version` is the one bun pin; every copy of it - the repo-owned workflows' setup-bun steps,
+ * the @types/bun stubs, the devcontainer's bun feature, the pin the stack scripts hand compose, and the bun running
+ * this suite - must agree, or local, CI, and the fake stack transpile the same source differently. `bun run
+ * toolchain:follow` (scripts/dev/follow-bun-pin.ts) moves the copies. A workflow the platform manages runs the
+ * platform's own scripts on the platform's pin, so it is not a copy.
  */
-
-const RELEASE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 interface WorkflowStep {
 	uses?: unknown;
@@ -50,27 +51,22 @@ function setupBunSteps(file: string): { at: string; step: WorkflowStep }[] {
 }
 
 describe("toolchain pins", () => {
-	const pinned = read(".bun-version").trim();
+	const pinned = readPin(REPO_ROOT);
 
-	test("the running bun, packageManager, @types/bun, compose, the devcontainer, and every repo-owned setup-bun step name the .bun-version release", () => {
-		const pkg = JSON.parse(read("package.json")) as {
-			packageManager?: string;
-			devDependencies: Record<string, string>;
-		};
+	test("the running bun, @types/bun, the pin compose is handed, the devcontainer, and every repo-owned setup-bun step name the .bun-version release", () => {
+		const pkg = JSON.parse(read("package.json")) as { devDependencies: Record<string, string> };
 		const installedTypes = JSON.parse(read("node_modules/@types/bun/package.json")) as { version: string };
 		const declaredTypes = pkg.devDependencies["@types/bun"] ?? "";
-		const packageManager = /^bun@(\d+\.\d+\.\d+)$/.exec(pkg.packageManager ?? "")?.[1] ?? pkg.packageManager;
 
 		const disagreements: string[] = [];
 		if (Bun.version !== pinned) {
 			disagreements.push(`running bun: ${Bun.version} (want ${pinned})`);
 		}
-		if (packageManager !== pinned) {
-			disagreements.push(`package.json packageManager: "${pkg.packageManager}" (want "bun@${pinned}")`);
-		}
 		// @types/bun releases follow bun's major.minor; a patch offset is a stub release, not a toolchain change.
 		if (!RELEASE.test(declaredTypes) || majorMinor(declaredTypes) !== majorMinor(pinned)) {
-			disagreements.push(`package.json devDependencies @types/bun: "${declaredTypes}" (want ${majorMinor(pinned)}.x)`);
+			disagreements.push(
+				`package.json devDependencies @types/bun: "${declaredTypes}" (want ${majorMinor(pinned)}.x; run: bun run toolchain:follow)`
+			);
 		}
 		if (majorMinor(installedTypes.version) !== majorMinor(pinned)) {
 			disagreements.push(
@@ -78,20 +74,24 @@ describe("toolchain pins", () => {
 			);
 		}
 
-		const image = /^\s+image: docker\.io\/oven\/bun:(\S+?)-alpine$/m.exec(read("docker/docker-compose.yml"))?.[1];
-		assert.ok(image, "docker/docker-compose.yml runs the fake backend on a docker.io/oven/bun:*-alpine image");
-		if (image !== pinned) {
-			disagreements.push(`docker/docker-compose.yml oven/bun image: "${image}-alpine" (want "${pinned}-alpine")`);
+		// Compose reads the tag as ${BUN_VERSION}, which the stack scripts export from .bun-version: no literal to move.
+		assert.match(
+			read("docker/docker-compose.yml"),
+			/^\s+image: docker\.io\/oven\/bun:\$\{BUN_VERSION:\?[^}]*\}-alpine$/m,
+			"docker/docker-compose.yml runs the fake backend on a docker.io/oven/bun image whose tag is the BUN_VERSION variable"
+		);
+		const exported = composeEnvironment().BUN_VERSION;
+		if (exported !== pinned) {
+			disagreements.push(`scripts/stack/composeCommand.ts exports BUN_VERSION: "${exported}" (want "${pinned}")`);
 		}
-		// devcontainer.json is JSONC; drop full-line comments before parsing.
-		const { features } = JSON.parse(read(".devcontainer/devcontainer.json").replace(/^\s*\/\/.*$/gm, "")) as {
+		const { features } = Bun.JSONC.parse(read(".devcontainer/devcontainer.json")) as {
 			features?: Record<string, { version?: string }>;
 		};
 		const bunFeature = Object.entries(features ?? {}).find(([id]) => /\/bun:\d+$/.test(id));
 		assert.ok(bunFeature, ".devcontainer/devcontainer.json declares a bun feature");
 		if (bunFeature[1].version !== pinned) {
 			disagreements.push(
-				`.devcontainer/devcontainer.json ${bunFeature[0]} version: "${bunFeature[1].version}" (want "${pinned}")`
+				`.devcontainer/devcontainer.json ${bunFeature[0]} version: "${bunFeature[1].version}" (want "${pinned}"; run: bun run toolchain:follow)`
 			);
 		}
 

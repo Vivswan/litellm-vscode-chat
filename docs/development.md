@@ -11,6 +11,8 @@ bun install
 bun run compile
 ```
 
+The one bun version is `.bun-version`, which the platform's sync moves. `bun run toolchain:follow` moves the repository's copies to it (`@types/bun`, the devcontainer's bun feature, `bun.lock`), and the test stack's compose file reads it as `BUN_VERSION`, exported by the stack scripts.
+
 Press `F5` to launch the Extension Development Host, or `bun run dev` to launch it preconfigured against the local stack below. The dev host's state lives in a disposable `.dev-profile/` directory at the repository root: deleting the directory, or the seeded server's provider group inside it, is recovered on the next `bun run dev`, which resets and re-seeds the profile (at the cost of any sign-ins stored there). To avoid reset loops the launcher performs one automatic reset per observed loss; if it reports the group missing again, delete `.dev-profile/` by hand. In the dev container (or any other headless Linux machine), run the test suite under a virtual display: `xvfb-run -a bun run test`.
 
 ### The dev host's demo state

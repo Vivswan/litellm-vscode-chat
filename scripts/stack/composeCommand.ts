@@ -4,8 +4,15 @@
 // file's relative bind mounts keep resolving from there.
 
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 const COMPOSE_FILE_ARGS = ["-f", "docker/docker-compose.yml", "--project-directory", "."];
+
+/** What every compose child inherits: the caller's environment plus the bun pin, which the compose file reads as
+ * `${BUN_VERSION}` for the fake backend's image, so the tag has no second copy. */
+export function composeEnvironment(): NodeJS.ProcessEnv {
+	return { ...process.env, BUN_VERSION: readFileSync(".bun-version", "utf8").trim() };
+}
 
 function probes(candidate: string[]): boolean {
 	const [command, ...args] = candidate;
@@ -99,7 +106,10 @@ function spawnCompose(args: string[], stdout: ComposeStdout): SpawnSyncReturns<B
 	if (!command) {
 		return undefined;
 	}
-	const result = spawnSync(command, [...base, ...args], { stdio: ["inherit", stdout, "inherit"] });
+	const result = spawnSync(command, [...base, ...args], {
+		stdio: ["inherit", stdout, "inherit"],
+		env: composeEnvironment(),
+	});
 	if (result.error) {
 		// An unprobed COMPOSE_CMD override can name a missing binary; spawnSync reports that as `error` with no status,
 		// which must not die silently.
