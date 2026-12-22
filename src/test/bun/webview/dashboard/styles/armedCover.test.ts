@@ -146,10 +146,9 @@ test("the armed cover's resets are the only other self-alignment, position, and 
 	expect(familyDeclarations(rules, POSITION_FAMILY)).toEqual([
 		{ selector: ".server-actions.armed", declaration: "position: absolute" },
 	]);
-	// inset-block: 0 as the compiler expands it.
+	// inset-block: 0 as written: the compiler's default targets (Chrome 111+) keep logical properties.
 	expect(familyDeclarations(rules, INSET_FAMILY)).toEqual([
-		{ selector: ".server-actions.armed", declaration: "top: 0" },
-		{ selector: ".server-actions.armed", declaration: "bottom: 0" },
+		{ selector: ".server-actions.armed", declaration: "inset-block: 0" },
 	]);
 	expect(familyDeclarations(rules, ALL_SHORTHAND)).toEqual([]);
 });

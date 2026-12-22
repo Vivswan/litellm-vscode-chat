@@ -34,7 +34,10 @@ function readManifest(root: string): string {
 	return fs.readFileSync(path.join(root, "package.json"), "utf8");
 }
 
-function runCli(root: string, ...flags: readonly string[]): { exitCode: number; stdout: string; stderr: string } {
+function runCli(
+	root: string,
+	...flags: readonly string[]
+): { exitCode: number | null; stdout: string; stderr: string } {
 	const result = Bun.spawnSync({
 		cmd: ["bun", path.join(REPO_ROOT, "scripts", "dev", "manifest", "generate-manifest.ts"), "--root", root, ...flags],
 		cwd: REPO_ROOT,

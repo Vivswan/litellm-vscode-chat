@@ -214,7 +214,10 @@ function makeFixture(): string {
 	return root;
 }
 
-function runCli(root: string, ...flags: readonly string[]): { exitCode: number; stdout: string; stderr: string } {
+function runCli(
+	root: string,
+	...flags: readonly string[]
+): { exitCode: number | null; stdout: string; stderr: string } {
 	const result = Bun.spawnSync({
 		cmd: ["bun", path.join(REPO_ROOT, "scripts", "docs", "generate-settings-reference.ts"), "--root", root, ...flags],
 		cwd: REPO_ROOT,

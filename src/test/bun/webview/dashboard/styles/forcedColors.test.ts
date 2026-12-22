@@ -633,7 +633,7 @@ const SEPARATING_FILLS: readonly SeparatingFill[] = [
 		},
 	},
 	{
-		selector: '@media (max-width: 1000px) .rail-nav .rail-tab[aria-selected="true"]:before',
+		selector: '@media (width <= 1000px) .rail-nav .rail-tab[aria-selected="true"]:before',
 		declaration: "background: var(--accent-hue)",
 		count: 1,
 		disposition: {
@@ -647,25 +647,12 @@ const SEPARATING_FILLS: readonly SeparatingFill[] = [
 	// thumb included, so these fills only exist outside the mode. The HC pair carries its contrastBorder edge in the
 	// same rule.
 	{
-		selector: ":root:hover::-webkit-scrollbar-thumb",
-		declaration: "background: var(--vscode-scrollbarSlider-background)",
-		count: 1,
-		disposition: { kind: "welcome", why: "forced colors draws system scrollbars; this fill exists outside the mode" },
-	},
-	{
-		selector: ":root:hover ::-webkit-scrollbar-thumb",
-		declaration: "background: var(--vscode-scrollbarSlider-background)",
-		count: 1,
-		disposition: { kind: "welcome", why: "forced colors draws system scrollbars; this fill exists outside the mode" },
-	},
-	{
-		selector: ":root:focus-within::-webkit-scrollbar-thumb",
-		declaration: "background: var(--vscode-scrollbarSlider-background)",
-		count: 1,
-		disposition: { kind: "welcome", why: "forced colors draws system scrollbars; this fill exists outside the mode" },
-	},
-	{
-		selector: ":root:focus-within ::-webkit-scrollbar-thumb",
+		selector: [
+			":root:hover::-webkit-scrollbar-thumb",
+			":root:hover ::-webkit-scrollbar-thumb",
+			":root:focus-within::-webkit-scrollbar-thumb",
+			":root:focus-within ::-webkit-scrollbar-thumb",
+		].join(", "),
 		declaration: "background: var(--vscode-scrollbarSlider-background)",
 		count: 1,
 		disposition: { kind: "welcome", why: "forced colors draws system scrollbars; this fill exists outside the mode" },
@@ -677,58 +664,24 @@ const SEPARATING_FILLS: readonly SeparatingFill[] = [
 		disposition: { kind: "welcome", why: "forced colors draws system scrollbars; this fill exists outside the mode" },
 	},
 	{
-		selector: ":root:hover::-webkit-scrollbar-thumb:hover",
+		selector: ":root:hover::-webkit-scrollbar-thumb:hover, :root:hover ::-webkit-scrollbar-thumb:hover",
 		declaration: "background: var(--vscode-scrollbarSlider-hoverBackground)",
 		count: 1,
 		disposition: { kind: "welcome", why: "forced colors draws system scrollbars; this fill exists outside the mode" },
 	},
 	{
-		selector: ":root:hover ::-webkit-scrollbar-thumb:hover",
-		declaration: "background: var(--vscode-scrollbarSlider-hoverBackground)",
-		count: 1,
-		disposition: { kind: "welcome", why: "forced colors draws system scrollbars; this fill exists outside the mode" },
-	},
-	{
-		selector: ":root:hover::-webkit-scrollbar-thumb:active",
+		selector: ":root:hover::-webkit-scrollbar-thumb:active, :root:hover ::-webkit-scrollbar-thumb:active",
 		declaration: "background: var(--vscode-scrollbarSlider-activeBackground)",
 		count: 1,
 		disposition: { kind: "welcome", why: "forced colors draws system scrollbars; this fill exists outside the mode" },
 	},
 	{
-		selector: ":root:hover ::-webkit-scrollbar-thumb:active",
-		declaration: "background: var(--vscode-scrollbarSlider-activeBackground)",
-		count: 1,
-		disposition: { kind: "welcome", why: "forced colors draws system scrollbars; this fill exists outside the mode" },
-	},
-	{
-		selector: ":root:has(body.vscode-high-contrast)::-webkit-scrollbar-thumb",
-		declaration: "background: var(--vscode-scrollbarSlider-background)",
-		count: 1,
-		disposition: {
-			kind: "insideBorder",
-			why: "the HC thumb's contrastBorder edge rides the same rule and is the guaranteed-visible part; the wash tints inside it",
-		},
-	},
-	{
-		selector: ":root:has(body.vscode-high-contrast) ::-webkit-scrollbar-thumb",
-		declaration: "background: var(--vscode-scrollbarSlider-background)",
-		count: 1,
-		disposition: {
-			kind: "insideBorder",
-			why: "the HC thumb's contrastBorder edge rides the same rule and is the guaranteed-visible part; the wash tints inside it",
-		},
-	},
-	{
-		selector: ":root:has(body.vscode-high-contrast-light)::-webkit-scrollbar-thumb",
-		declaration: "background: var(--vscode-scrollbarSlider-background)",
-		count: 1,
-		disposition: {
-			kind: "insideBorder",
-			why: "the HC thumb's contrastBorder edge rides the same rule and is the guaranteed-visible part; the wash tints inside it",
-		},
-	},
-	{
-		selector: ":root:has(body.vscode-high-contrast-light) ::-webkit-scrollbar-thumb",
+		selector: [
+			":root:has(body.vscode-high-contrast)::-webkit-scrollbar-thumb",
+			":root:has(body.vscode-high-contrast) ::-webkit-scrollbar-thumb",
+			":root:has(body.vscode-high-contrast-light)::-webkit-scrollbar-thumb",
+			":root:has(body.vscode-high-contrast-light) ::-webkit-scrollbar-thumb",
+		].join(", "),
 		declaration: "background: var(--vscode-scrollbarSlider-background)",
 		count: 1,
 		disposition: {
