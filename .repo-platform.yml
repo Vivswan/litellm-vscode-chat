@@ -6,7 +6,14 @@ modules:
   - fuzzer
   - nightly
   - site
+  - autofix
 project:
   name: LiteLLM VSCode Chat
   slug: litellm-vscode-chat
   description: Use 100+ LLMs in VS Code with GitHub Copilot Chat powered by LiteLLM.
+autofix:
+  label:
+    paths: ["**"]
+  push:
+    on: [.bun-version]
+    paths: [package.json, bun.lock, .devcontainer/devcontainer.json]

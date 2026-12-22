@@ -1,0 +1,43 @@
+# This file is repo-owned, seeded once by the fleet sync and never overwritten by a later sync.
+
+name: Autofix
+description: |
+  Makes this repository's automated fixes in the checkout, for the fleet's auto-fix.yml to commit and push.
+
+  On a push that moves .bun-version it moves the repository's copies of the bun pin (bun run toolchain:follow); on the
+  fix-lint label it formats. It runs on the pull request's head commit, in a job whose token can only read, leaves the
+  fixes in the work tree, and never commits or pushes. What the commit may carry is the `autofix` block of
+  .repo-platform.yml on the default branch (the fleet's docs/modules/autofix.md).
+
+inputs:
+  event:
+    description: What started the run, `label` (the fix-lint label) or `push` (a push the registration's autofix.push names)
+    required: true
+
+outputs:
+  findings:
+    description: What the formatter could not fix, shown in the pull request's notice; empty for none
+    value: ${{ steps.format.outputs.findings }}
+  subject:
+    description: The commit's subject, a Conventional Commit line
+    value: "${{ inputs.event == 'push' && 'build(toolchain): follow the bun pin' || 'style: format with biome' }}"
+
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version-file: .bun-version
+    # The pin moved: the command moves its copies and runs the install itself, under the bun the new pin names. A
+    # generator's failure stops the fix.
+    - if: inputs.event == 'push'
+      shell: bash
+      run: bun run toolchain:follow
+    - if: inputs.event == 'label'
+      shell: bash
+      run: bun install --frozen-lockfile --ignore-scripts
+    # The formatter's fixes are committed even when lint findings remain; those are reported, and the lint check lists them.
+    - if: inputs.event == 'label'
+      id: format
+      shell: bash
+      run: bun run format || echo "findings=the formatter left lint findings; the lint check lists them" >> "$GITHUB_OUTPUT"

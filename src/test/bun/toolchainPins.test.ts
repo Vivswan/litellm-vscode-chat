@@ -7,7 +7,8 @@ import { composeEnvironment } from "../../../scripts/stack/composeCommand";
 import { REPO_ROOT } from "../util/repoRoot";
 
 /**
- * The platform-managed `.bun-version` is the one bun pin; every copy of it - the repo-owned workflows' setup-bun steps,
+ * The platform-managed `.bun-version` is the one bun pin; every copy of it - the repo-owned workflows' and composite
+ * actions' setup-bun steps,
  * the @types/bun stubs, the devcontainer's bun feature, the pin the stack scripts hand compose, and the bun running
  * this suite - must agree, or local, CI, and the fake stack transpile the same source differently. `bun run
  * toolchain:follow` (scripts/dev/follow-bun-pin.ts) moves the copies. A workflow the platform manages runs the
@@ -30,6 +31,20 @@ function majorMinor(version: string): string {
 }
 
 const MANAGED_HEADER = "# This file is managed by Vivswan/repo-platform.";
+
+/** The setup-bun steps of a repo-owned composite action under .github/actions: a hook the fleet runs sets up bun like a workflow does. */
+function actionSetupBunSteps(dir: string): { at: string; step: WorkflowStep }[] {
+	const relative = `.github/actions/${dir}/action.yml`;
+	if (!fs.existsSync(path.join(REPO_ROOT, relative))) {
+		return [];
+	}
+	const action = Bun.YAML.parse(read(relative)) as { runs?: { steps?: WorkflowStep[] } };
+	return (action.runs?.steps ?? []).flatMap((step, index) =>
+		typeof step.uses === "string" && step.uses.startsWith("oven-sh/setup-bun@")
+			? [{ at: `${relative} runs.steps[${index}]`, step }]
+			: []
+	);
+}
 
 function setupBunSteps(file: string): { at: string; step: WorkflowStep }[] {
 	const source = read(`.github/workflows/${file}`);
@@ -96,8 +111,9 @@ describe("toolchain pins", () => {
 		}
 
 		const workflows = fs.readdirSync(path.join(REPO_ROOT, ".github/workflows")).filter((file) => /\.ya?ml$/.test(file));
-		const steps = workflows.sort().flatMap(setupBunSteps);
-		assert.ok(steps.length > 0, "no setup-bun step found under .github/workflows");
+		const actions = fs.readdirSync(path.join(REPO_ROOT, ".github/actions"));
+		const steps = [...workflows.sort().flatMap(setupBunSteps), ...actions.sort().flatMap(actionSetupBunSteps)];
+		assert.ok(steps.length > 0, "no setup-bun step found under .github/workflows or .github/actions");
 		for (const { at, step } of steps) {
 			const inputs = Object.entries(step.with ?? {}).filter(([key]) => key.startsWith("bun-version"));
 			const [only] = inputs;

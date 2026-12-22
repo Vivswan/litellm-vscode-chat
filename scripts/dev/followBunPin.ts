@@ -1,8 +1,8 @@
 /**
  * The repository's copies of the bun pin, moved to `.bun-version`: the `@types/bun` release in package.json, the
  * devcontainer's bun feature, and bun.lock through `bun install`. The pin itself is the platform's. The CLI
- * (follow-bun-pin.ts) is `bun run toolchain:follow`, by hand or as the sync's after-sync command once the registration
- * declares it; `src/test/bun/toolchainPins.test.ts` is the check. A refusal writes nothing: both rewrites are computed
+ * (follow-bun-pin.ts) is `bun run toolchain:follow`, by hand or by the autofix hook on a pull request that moves the pin;
+ * `src/test/bun/toolchainPins.test.ts` is the check. A refusal writes nothing: both rewrites are computed
  * before any write, and a failure anywhere after puts back every file the run touched, the lockfile included.
  */
 import { spawnSync } from "node:child_process";
@@ -118,7 +118,7 @@ function lockfileAt(text: string | null, pinned: string): boolean {
 /**
  * `bun install` under the bun running this script, its output on stderr so stdout stays the path list. HUSKY=0: the
  * install is for the lockfile and node_modules, and husky's prepare would otherwise put hooks into a clone that commits
- * without them (the platform's sync).
+ * without them (the autofix job).
  */
 function bunInstall(root: string): void {
 	const result = spawnSync(process.execPath, ["install"], {
