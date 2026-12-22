@@ -647,8 +647,12 @@ const SEPARATING_FILLS: readonly SeparatingFill[] = [
 	// thumb included, so these fills only exist outside the mode. The HC pair carries its contrastBorder edge in the
 	// same rule.
 	{
-		selector:
-			":root:hover::-webkit-scrollbar-thumb, :root:hover ::-webkit-scrollbar-thumb, :root:focus-within::-webkit-scrollbar-thumb, :root:focus-within ::-webkit-scrollbar-thumb",
+		selector: [
+			":root:hover::-webkit-scrollbar-thumb",
+			":root:hover ::-webkit-scrollbar-thumb",
+			":root:focus-within::-webkit-scrollbar-thumb",
+			":root:focus-within ::-webkit-scrollbar-thumb",
+		].join(", "),
 		declaration: "background: var(--vscode-scrollbarSlider-background)",
 		count: 1,
 		disposition: { kind: "welcome", why: "forced colors draws system scrollbars; this fill exists outside the mode" },
@@ -672,8 +676,12 @@ const SEPARATING_FILLS: readonly SeparatingFill[] = [
 		disposition: { kind: "welcome", why: "forced colors draws system scrollbars; this fill exists outside the mode" },
 	},
 	{
-		selector:
-			":root:has(body.vscode-high-contrast)::-webkit-scrollbar-thumb, :root:has(body.vscode-high-contrast) ::-webkit-scrollbar-thumb, :root:has(body.vscode-high-contrast-light)::-webkit-scrollbar-thumb, :root:has(body.vscode-high-contrast-light) ::-webkit-scrollbar-thumb",
+		selector: [
+			":root:has(body.vscode-high-contrast)::-webkit-scrollbar-thumb",
+			":root:has(body.vscode-high-contrast) ::-webkit-scrollbar-thumb",
+			":root:has(body.vscode-high-contrast-light)::-webkit-scrollbar-thumb",
+			":root:has(body.vscode-high-contrast-light) ::-webkit-scrollbar-thumb",
+		].join(", "),
 		declaration: "background: var(--vscode-scrollbarSlider-background)",
 		count: 1,
 		disposition: {
