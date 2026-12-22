@@ -2094,7 +2094,7 @@
 		"@happy-dom/global-registrator": "^21.0.4",
 		"@resvg/resvg-js": "^2.6.2",
 		"@tailwindcss/cli": "^4.3.5",
-		"@types/bun": "1.4.5",
+		"@types/bun": "1.5.0",
 		"@types/mdast": "^4.0.4",
 		"@types/mocha": "^10.0.10",
 		"@types/node": "^26.6.6",
@@ -2122,5 +2122,5 @@
 		"typescript": "^6.0.3",
 		"typescript-eslint": "8.74.0"
 	},
-	"packageManager": "bun@1.4.5"
+	"packageManager": "bun@1.5.0"
 }
