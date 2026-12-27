@@ -1,7 +1,7 @@
 <!-- BEGIN REPO-PLATFORM MANAGED -->
-# Individual and Small Organization License 1.1.0
+# Individual and Small Organization License 1.2.0
 
-<https://github.com/Vivswan/licenses/blob/main/individual-small-organization-license/1.1.0/LICENSE.md>
+<https://github.com/Vivswan/licenses/blob/main/individual-small-organization-license/1.2.0/LICENSE.md>
 
 Required Notice: Copyright Vivswan (https://github.com/Vivswan)
 
@@ -9,13 +9,38 @@ Required Notice: Copyright Vivswan (https://github.com/Vivswan)
 
 This table is a plain-language guide only; the terms below govern. A
 longer non-binding guide with worked examples:
-<https://github.com/Vivswan/licenses/blob/main/individual-small-organization-license/1.1.0/GUIDE.md>
+<https://github.com/Vivswan/licenses/blob/main/individual-small-organization-license/1.2.0/GUIDE.md>
 
-| You are... | Use it | Fork and build on it | Publish your fork | Change its license |
+| You are... | Use it | Fork it | Publish your fork | Relicense it |
 |---|---|---|---|---|
-| An individual choosing it for yourself - any purpose, including self-chosen use at your job (once your organization adopts it for your team, department, or organization, that work use is the organization's and needs the organization's license) and your own freelance, sole-proprietor, or own-company work while your trades and businesses, together with organizations you control, fit the small-organization thresholds below; a company you formed, even one you own alone, is an organization for everything beyond your own work | Yes - as your own tool; not to offer the software or its functionality to others as a product or service | Yes | Yes, under this same license | The software: with the licensor's written permission, plus the agreement of any fork author whose changes that permission does not already cover. Your own additions: always your copyright - under any terms you choose when they contain none of the software's expression and are shared apart from it; as part of the fork, they carry this same license |
-| An organization with fewer than 100 people and under 10,000,000 USD (2026, inflation-adjusted) in total yearly income of every kind - revenue, receipts, contributions, grants, and appropriations included - affiliates counted | Yes, internally only - no client deliverables, and the software and its functionality stay out of anything offered to others (products built with its help are fine); output it generates may be published for its own repositories and systems | No - contact the licensor | No - contact the licensor | No - contact the licensor |
-| Any other organization | No - contact the licensor | No - contact the licensor | No - contact the licensor | No - contact the licensor |
+| An individual, for yourself, for any purpose (1) | Yes, as your own tool (2) | Yes | Yes, under this license | The software: only with the licensor's written permission; your own additions stay your copyright (3) |
+| A small organization: fewer than 100 people and under 10,000,000 USD a year in income, affiliates counted (4) | Yes, internally only (5) | No | No | No |
+| Any other organization | No | No | No | No |
+
+Notes:
+
+1. Self-chosen use at your job counts until your organization adopts the
+   software for your team, department, or organization; that work use is
+   then the organization's and needs the organization's license (see
+   [Self-Chosen Use at Work](#self-chosen-use-at-work)). Your own
+   freelance, sole-proprietor, or own-company work counts while your
+   trades and businesses, together with organizations you control, fit
+   the small-organization thresholds in the table. A company you formed,
+   even one you own alone, is an organization for everything beyond your
+   own work.
+2. Not to offer the software or its functionality to others as a product
+   or service.
+3. Plus the agreement of any fork author whose changes that permission
+   does not already cover. Your own additions are always your copyright:
+   under any terms you choose when they contain none of the software's
+   expression and are shared apart from it; as part of the fork, they
+   carry this same license.
+4. Total yearly income of every kind: revenue, receipts, contributions,
+   grants, and appropriations included.
+5. No client deliverables, and the software and its functionality stay
+   out of anything offered to others; products built with its help are
+   fine. Output it generates may be published for the organization's own
+   repositories and systems.
 
 Except for an individual's own qualifying use in trades, businesses,
 and organizations they control (as the [Individual
@@ -25,9 +50,10 @@ directing, or provisioning an
 individual's use - or [adopting](#definitions) the software for a team,
 a department, or the organization - counts as the organization using
 it. Service providers may host and transmit the software for licensed
-users (see [Service Providers](#service-providers)). To license this
-software beyond these grants, contact the licensor at the address in
-the Required Notice above.
+users (see [Service Providers](#service-providers)). Every No in the
+table means the same thing: to license this software beyond these
+grants, contact the licensor at the address in the Required Notice
+above.
 
 ## Acceptance
 
@@ -444,12 +470,7 @@ was formed after those twelve months began, from its formation to the
 day of the use, annualized. Under either measure, any period shorter
 than one full month is treated as one full month. Income in other
 currencies is converted at the average market exchange rate over the
-period measured. Adjust the monetary threshold for inflation from the
-2026 annual average to the annual average for the most recent calendar
-year ended before the day of the use, using the United States Bureau of
-Labor Statistics' consumer price index for all urban consumers (CPI-U),
-U.S. city average, all items, or its successor index; until that bureau
-publishes the 2026 annual average, the threshold applies unadjusted.
+period measured.
 When these terms measure an individual's own **trades and businesses**,
 they are counted as if they were one organization, with every
 organization the individual controls in its group, and leaving out
