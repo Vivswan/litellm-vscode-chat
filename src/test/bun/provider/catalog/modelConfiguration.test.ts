@@ -4,16 +4,29 @@ import {
 	DEFAULT_REASONING_EFFORT_LEVELS,
 	effectiveReasoningLevels,
 	intersectSupportedReasoningEfforts,
-	reasoningEffortPickerValues,
+	pickerEnumValues,
+	pickerParameters,
+	pickerSchema,
 	reasoningEffortSchema,
-	requestParamsFromModelConfiguration,
 	resolveSupportedReasoningEfforts,
 	supportsReasoningEffort,
 } from "../../../../provider/catalog/modelConfiguration";
 import type { LiteLLMProvider } from "../../../../provider/catalog/schemas";
 import type { EffectiveCapabilityFields } from "../../../../shared/config/capabilityResolution";
+import type { ResolvedPickerMenu } from "../../../../shared/config/parameterResolution";
+import type { PickerMenus } from "../../../../shared/config/recordResolution";
+import { REASONING_EFFORT_MENU_KEY } from "../../../../shared/config/recordResolution";
 import { expectDefined } from "../../../pureHelpers";
 import { INTERSECT_CASES, RESOLVE_CASES } from "./litellmReasoningEffortCases";
+
+const NO_MENUS: ReadonlyMap<string, ResolvedPickerMenu> = new Map();
+
+/** Menus as the resolver hands them to the request path and the schema builder, all from one global record. */
+function menus(declared: PickerMenus): ReadonlyMap<string, ResolvedPickerMenu> {
+	return new Map(
+		Object.entries(declared).map(([menu, options]) => [menu, { options, source: { layer: "global", key: "m" } }])
+	);
+}
 
 describe("provider/catalog/modelConfiguration", () => {
 	describe("reasoning-effort schema", () => {
@@ -33,7 +46,7 @@ describe("provider/catalog/modelConfiguration", () => {
 
 		test("duplicate, empty, and sentinel-colliding levels sanitize away", () => {
 			assert.deepStrictEqual(
-				reasoningEffortPickerValues(["low", "low", "", "default", "high"]),
+				pickerEnumValues(["low", "low", "", "default", "high"]),
 				["default", "low", "high"],
 				'a level named "default" would alias the send-nothing sentinel, and "" cannot be a wire value'
 			);
@@ -49,9 +62,9 @@ describe("provider/catalog/modelConfiguration", () => {
 				"default",
 				"the host can only unset a stored choice by re-selecting the schema default"
 			);
-			assert.deepStrictEqual(
-				requestParamsFromModelConfiguration({ reasoningEffort: "default" }),
-				{},
+			assert.strictEqual(
+				pickerParameters({ reasoningEffort: "default" }, [REASONING_EFFORT_MENU_KEY], NO_MENUS, "chat"),
+				undefined,
 				"the sentinel must never reach the wire (pass-through invariant)"
 			);
 		});
@@ -218,51 +231,153 @@ describe("provider/catalog/modelConfiguration", () => {
 		});
 	});
 
-	describe("requestParamsFromModelConfiguration", () => {
+	describe("pickerParameters", () => {
+		const OFFERED = [REASONING_EFFORT_MENU_KEY];
+		const chatPick = (modelConfiguration: unknown, menus: ReadonlyMap<string, ResolvedPickerMenu> = NO_MENUS) =>
+			pickerParameters(modelConfiguration, OFFERED, menus, "chat");
+
 		test("maps reasoningEffort onto the reasoning_effort wire key", () => {
 			for (const level of DEFAULT_REASONING_EFFORT_LEVELS) {
-				assert.deepStrictEqual(requestParamsFromModelConfiguration({ reasoningEffort: level }), {
-					reasoning_effort: level,
-				});
+				assert.deepStrictEqual(chatPick({ reasoningEffort: level }), { reasoning_effort: level });
 			}
 		});
 
 		test("Off is a real wire value, distinct from the sentinel that sends nothing", () => {
 			assert.deepStrictEqual(
-				requestParamsFromModelConfiguration({ reasoningEffort: "none" }),
+				chatPick({ reasoningEffort: "none" }),
 				{ reasoning_effort: "none" },
 				"none must reach the wire so LiteLLM can translate it into thinking-off"
 			);
 		});
 
+		test("the Responses endpoint respells the unmapped level, and only that", () => {
+			assert.deepStrictEqual(pickerParameters({ reasoningEffort: "high" }, OFFERED, NO_MENUS, "responses"), {
+				reasoning: { effort: "high", summary: "auto" },
+			});
+			const mapped = menus({ reasoningEffort: { high: { reasoning: { effort: "high", summary: "detailed" } } } });
+			assert.deepStrictEqual(
+				pickerParameters({ reasoningEffort: "high" }, OFFERED, mapped, "responses"),
+				{ reasoning: { effort: "high", summary: "detailed" } },
+				"a mapped level goes out as written, whatever the endpoint"
+			);
+		});
+
 		test("an absent or empty configuration contributes nothing", () => {
-			assert.deepStrictEqual(requestParamsFromModelConfiguration(undefined), {});
-			assert.deepStrictEqual(requestParamsFromModelConfiguration({}), {});
+			assert.strictEqual(chatPick(undefined), undefined);
+			assert.strictEqual(chatPick({}), undefined);
 		});
 
 		test("the vocabulary is open: any stored string except the sentinel is user-set and goes out as-is", () => {
-			assert.deepStrictEqual(requestParamsFromModelConfiguration({ reasoningEffort: "ultra" }), {
-				reasoning_effort: "ultra",
-			});
+			assert.deepStrictEqual(chatPick({ reasoningEffort: "ultra" }), { reasoning_effort: "ultra" });
 		});
 
 		test("non-string values and the empty string drop silently", () => {
-			assert.deepStrictEqual(requestParamsFromModelConfiguration({ reasoningEffort: 42 }), {});
-			assert.deepStrictEqual(requestParamsFromModelConfiguration({ reasoningEffort: null }), {});
-			assert.deepStrictEqual(requestParamsFromModelConfiguration({ reasoningEffort: ["high"] }), {});
-			assert.deepStrictEqual(requestParamsFromModelConfiguration({ reasoningEffort: "" }), {});
+			assert.strictEqual(chatPick({ reasoningEffort: 42 }), undefined);
+			assert.strictEqual(chatPick({ reasoningEffort: null }), undefined);
+			assert.strictEqual(chatPick({ reasoningEffort: ["high"] }), undefined);
+			assert.strictEqual(chatPick({ reasoningEffort: "" }), undefined);
 		});
 
 		test("non-object configurations contribute nothing", () => {
-			assert.deepStrictEqual(requestParamsFromModelConfiguration("high"), {});
-			assert.deepStrictEqual(requestParamsFromModelConfiguration(3), {});
+			assert.strictEqual(chatPick("high"), undefined);
+			assert.strictEqual(chatPick(3), undefined);
 		});
 
-		test("undeclared properties are never forwarded", () => {
+		test("a property no offered menu declares is never forwarded", () => {
 			assert.deepStrictEqual(
-				requestParamsFromModelConfiguration({ verbosity: "high", reasoningEffort: "low" }),
+				chatPick({ verbosity: "high", reasoningEffort: "low" }),
 				{ reasoning_effort: "low" },
-				"only schema-declared properties may reach the request body"
+				"only menu-declared properties may reach the request body"
+			);
+		});
+
+		// The reporter's case (#753): a backend that reads a numeric effort from the chat template, not reasoning_effort.
+		const reporter = menus({
+			reasoningEffort: {
+				none: { chat_template_kwargs: { enable_thinking: false } },
+				high: { chat_template_kwargs: { reasoning_effort: 75 } },
+			},
+		});
+
+		test("a mapped level sends exactly the record's object; an unmapped level goes out verbatim", () => {
+			assert.deepStrictEqual(chatPick({ reasoningEffort: "none" }, reporter), {
+				chat_template_kwargs: { enable_thinking: false },
+			});
+			assert.deepStrictEqual(chatPick({ reasoningEffort: "medium" }, reporter), { reasoning_effort: "medium" });
+		});
+
+		test("a pick for a menu the served schema does not offer is stale and contributes nothing", () => {
+			// The host merges saved picks without checking them against the current schema: a level picked while the
+			// model still advertised reasoning keeps arriving after the control is demoted.
+			assert.strictEqual(pickerParameters({ reasoningEffort: "high" }, [], reporter, "chat"), undefined);
+			assert.strictEqual(pickerParameters({ reasoningEffort: "high" }, ["Thinking"], reporter, "chat"), undefined);
+		});
+
+		test("a level named like a prototype member never reads a mapping off the prototype", () => {
+			assert.deepStrictEqual(chatPick({ reasoningEffort: "toString" }, reporter), { reasoning_effort: "toString" });
+		});
+	});
+
+	describe("pickerSchema", () => {
+		test("no reasoning control: no schema, however much a record maps", () => {
+			assert.strictEqual(pickerSchema(undefined, NO_MENUS, "chat", {}), undefined);
+			assert.strictEqual(
+				pickerSchema(undefined, menus({ reasoningEffort: { high: { x: 1 } } }), "chat", {}),
+				undefined
+			);
+		});
+
+		test("a reasoningEffort mapping describes what a level sends but adds no level to the menu", () => {
+			const schema = pickerSchema(
+				["low", "high"],
+				menus({ reasoningEffort: { high: { chat_template_kwargs: { reasoning_effort: 75 } }, ultra: { x: 1 } } }),
+				"chat",
+				{}
+			);
+			const property = expectDefined(schema?.properties?.reasoningEffort);
+			assert.deepStrictEqual(property.enum, ["default", "low", "high"], "ultra is not a level the capability grants");
+			assert.deepStrictEqual(property.enumDescriptions, [
+				"Send no reasoning effort; the provider's own default applies",
+				"Favor speed and cost over reasoning depth",
+				'Sends {"chat_template_kwargs":{"reasoning_effort":75}}',
+			]);
+		});
+
+		test("a description omits a value a forced field overrides and spells the cap under the endpoint's name", () => {
+			const forcedOver = pickerSchema(
+				["high"],
+				menus({ reasoningEffort: { high: { temperature: 0.9, top_p: 1 } } }),
+				"chat",
+				{ temperature: 0.2 }
+			);
+			assert.strictEqual(forcedOver?.properties?.reasoningEffort?.enumDescriptions?.[1], 'Sends {"top_p":1}');
+			const cap = pickerSchema(["high"], menus({ reasoningEffort: { high: { max_tokens: 777 } } }), "responses", {});
+			assert.strictEqual(cap?.properties?.reasoningEffort?.enumDescriptions?.[1], 'Sends {"max_output_tokens":777}');
+		});
+
+		test("a description promises only what the endpoint lets through", () => {
+			// The request drops owned and underscore keys from every source, so a menu that advertised them would lie.
+			const chat = pickerSchema(
+				["low", "high"],
+				menus({
+					reasoningEffort: { high: { model: "x", _note: 1, temperature: 0.2, max_tokens: 50 }, low: { model: "x" } },
+				}),
+				"chat",
+				{}
+			);
+			assert.deepStrictEqual(chat?.properties?.reasoningEffort?.enumDescriptions?.slice(1), [
+				"Sends no parameters",
+				'Sends {"temperature":0.2,"max_tokens":50}',
+			]);
+			const responses = pickerSchema(
+				["high"],
+				menus({ reasoningEffort: { high: { messages: [], store: true, top_p: 1 } } }),
+				"responses",
+				{}
+			);
+			assert.strictEqual(
+				responses?.properties?.reasoningEffort?.enumDescriptions?.[1],
+				'Sends {"messages":[],"top_p":1}'
 			);
 		});
 	});

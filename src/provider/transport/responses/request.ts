@@ -1,7 +1,6 @@
 import type { ResponseIncludable, ResponseInputItem } from "openai/resources/responses/responses";
 import { passThroughParameters } from "../../../shared/config/parameterResolution";
 import type { ResponsesToolConfig } from "../../../shared/conversion/tools";
-import type { ModelConfigurationRequestParams } from "../../catalog/modelConfiguration";
 
 interface ResponsesRequestBodyParams {
 	rawModelId: string;
@@ -13,44 +12,23 @@ interface ResponsesRequestBodyParams {
 	forcedParams?: Readonly<Record<string, unknown>> | undefined;
 	/** Tools and tool_choice as one unit (see ResponsesToolConfig); absent means the request carries neither. */
 	toolConfig: ResponsesToolConfig | undefined;
-	/** Wire params resolved from the host's modelConfiguration, i.e. the user's model-picker choices. */
-	modelConfiguration?: ModelConfigurationRequestParams | undefined;
+	/** The picker's choice as a wire record (pickerParameters, Responses-spelled); absent when nothing is picked. */
+	pickerParams?: Readonly<Record<string, unknown>> | undefined;
 	modelOptions?: Record<string, unknown> | undefined;
 }
 
 /**
- * The picker's reasoning_effort in the Responses spelling, a summary asked for so the host can show the thinking. Only
- * the picker is respelled: user records and runtime options reach LiteLLM unchanged.
- */
-function responsesParamsFromModelConfiguration(params: ModelConfigurationRequestParams): Record<string, unknown> {
-	if (params.reasoning_effort === undefined) {
-		return {};
-	}
-	return { reasoning: { effort: params.reasoning_effort, summary: "auto" } };
-}
-
-/**
- * User-set sources apply in ascending precedence: modelParameters config, then the model-picker configuration, then
- * runtime modelOptions, then the config records' `_force`d fields (which is what "forced" means: not even runtime
- * options override them).
+ * User-set sources apply in ascending precedence: modelParameters config, then the model-picker choices, then runtime
+ * modelOptions, then the config records' `_force`d fields (which is what "forced" means: not even runtime options
+ * override them).
  */
 export function buildResponsesRequestBody(params: ResponsesRequestBodyParams): Record<string, unknown> {
-	const {
-		rawModelId,
-		input,
-		maxOutputTokens,
-		modelParams,
-		forcedParams,
-		toolConfig,
-		modelConfiguration,
-		modelOptions,
-	} = params;
+	const { rawModelId, input, maxOutputTokens, modelParams, forcedParams, toolConfig, pickerParams, modelOptions } =
+		params;
 
 	// store: false opts out of retention for later retrieval, so the encrypted reasoning rides the reply for the next
 	// turn's replay. max_tokens is owned too: the caller resolved the cap into maxOutputTokens, so no source's own
 	// spelling passes through.
-	const pickerParams =
-		modelConfiguration === undefined ? undefined : responsesParamsFromModelConfiguration(modelConfiguration);
 	const body = passThroughParameters(
 		{
 			model: rawModelId,

@@ -82,6 +82,7 @@ function servedLimits(
 	const served = applyCapabilityOverrides(infos, server, {
 		globalCapabilities,
 		entryCapabilities: undefined,
+		globalParameters: {},
 		catalog: EMPTY_CATALOG_LOOKUP,
 		resolution: new ModelResolutionTable(),
 		log: () => {},
@@ -93,6 +94,7 @@ function servedLimits(
 		maxOutputTokens: info.maxOutputTokens,
 		wire: resolveMaxTokens({
 			runtimeMaxTokens: undefined,
+			pickerMaxTokens: undefined,
 			configuredMaxTokens: undefined,
 			maxOutputTokens: info.maxOutputTokens,
 			defaultMaxTokens: info.litellm.defaultMaxTokens,

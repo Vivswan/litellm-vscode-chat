@@ -33,6 +33,7 @@ import { DEFAULT_ENDPOINT, type Endpoint } from "../../shared/config/endpoints";
 import { matchChain } from "../../shared/config/modelMatcher";
 import type { EffectiveParametersProjection } from "../../shared/config/parameterResolution";
 import { projectResolvedParameters, resolveModelParameters } from "../../shared/config/parameterResolution";
+import { REASONING_EFFORT_MENU_KEY } from "../../shared/config/recordResolution";
 import type { ModelResolutionTable } from "../../shared/config/resolutionTable";
 import type {
 	BooleanSettingId,
@@ -441,7 +442,7 @@ function buildModel(info: PreAttachModelInfo, serverLabel: string, scopeKey: str
 		toolCalling: Boolean(info.capabilities?.toolCalling),
 		imageInput: Boolean(info.capabilities?.imageInput),
 		promptCaching: modelSupportsPromptCaching(info),
-		reasoning: info.configurationSchema !== undefined,
+		reasoning: info.configurationSchema?.properties?.[REASONING_EFFORT_MENU_KEY] !== undefined,
 		...(info.litellm.declared === true ? { declared: true } : {}),
 	};
 }

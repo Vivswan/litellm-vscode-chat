@@ -11,6 +11,7 @@
  */
 
 import { trimHttpWhitespace } from "../util/headers";
+import { isRecord, isUnsafeRecordKey } from "../util/json";
 import type { ModelRecordMap } from "./modelMatcher";
 import { compareSpecificity, matchChain, matcherMatches, parseMatcherKey } from "./modelMatcher";
 
@@ -51,9 +52,58 @@ export function isFimTemplateValue(value: unknown): value is string {
 	return typeof value === "string" && value.includes("{prefix}") && value.includes("{suffix}");
 }
 
+/** The picker-menus directive: menu name to option name to the parameters that choice sends (parsePickerDirective). */
+export const PICKER_DIRECTIVE = "_picker";
+
+/** The Thinking Effort menu's key under `_picker`: the schema property the host already persists the pick under. */
+export const REASONING_EFFORT_MENU_KEY = "reasoningEffort";
+
+/** The picker's "send nothing" choice, the schema default: never a wire value, and never a `_picker` option name. */
+export const PICKER_DEFAULT_OPTION = "default";
+
+/**
+ * The `_picker` menus the host can show. VS Code's model picker card draws the Thinking Effort property and nothing
+ * else of ours (its other slot is the context-window group), so a record's other menus are declared ahead of the host:
+ * reported as unsupported and ignored until it draws them, with no change to the record shape.
+ */
+export const SERVED_PICKER_MENUS: ReadonlySet<string> = new Set([REASONING_EFFORT_MENU_KEY]);
+
+/** One menu's options as a record declares them: option name -> the parameters that choice sends. */
+export type PickerMenuOptions = Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+
+/** Every menu a record declares, keyed by menu name. */
+export type PickerMenus = Readonly<Record<string, PickerMenuOptions>>;
+
+function isPickerOption([name, params]: readonly [string, unknown]): boolean {
+	return name.length > 0 && name !== PICKER_DEFAULT_OPTION && !isUnsafeRecordKey(name) && isRecord(params);
+}
+
+/**
+ * The one parse of the `_picker` grammar, shared by the resolver and the record editor. A menu is usable when its name
+ * is non-empty, not `_`-led (reserved) and no prototype member's name, every option name is a non-empty string other
+ * than the default sentinel or a prototype member's name, and every option value is an object. A menu that fails is
+ * named in `invalidMenus` and dropped, the rest still apply; a directive that is no object parses to undefined.
+ */
+export function parsePickerDirective(value: unknown): { menus: PickerMenus; invalidMenus: string[] } | undefined {
+	if (!isRecord(value)) {
+		return undefined;
+	}
+	const menus: Record<string, PickerMenuOptions> = {};
+	const invalidMenus: string[] = [];
+	for (const [menu, options] of Object.entries(value)) {
+		const usableName = menu.length > 0 && !menu.startsWith("_") && !isUnsafeRecordKey(menu);
+		if (!usableName || !isRecord(options) || !Object.entries(options).every(isPickerOption)) {
+			invalidMenus.push(menu);
+			continue;
+		}
+		menus[menu] = options as PickerMenuOptions;
+	}
+	return { menus, invalidMenus };
+}
+
 /** Every type-specific directive name, minted once, keyed by the owning record type. */
 export const RECORD_TYPE_DIRECTIVES = {
-	parameters: [FORCE_DIRECTIVE, FIM_TEMPLATE_DIRECTIVE],
+	parameters: [FORCE_DIRECTIVE, FIM_TEMPLATE_DIRECTIVE, PICKER_DIRECTIVE],
 	capabilities: [FALLBACK_DIRECTIVE, OPENROUTER_MODEL_DIRECTIVE],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
@@ -90,6 +140,8 @@ export type RecordDiagnosticKind =
 	| "unknown-inherit-key"
 	/** `_force` naming a provider-owned or underscore key (parameters records only). */
 	| "unforceable-key"
+	/** A well-formed `_picker` menu the host's picker cannot show yet (parameters records only); the menu is ignored. */
+	| "unsupported-menu"
 	/**
 	 * Informational: a capability field outside the consumed vocabulary; the field still applies as-is (capabilities
 	 * records only).

@@ -33,6 +33,7 @@ import {
 	capabilityDisplayLabel,
 	formatCostPerMillion,
 } from "../../shared/config/capabilityDisplay";
+import { pickerMenuOfDiagnosticKey } from "../../shared/config/parameterResolution";
 import type { RecordDiagnostic } from "../../shared/config/recordResolution";
 import { numberSettingBoundText } from "../../shared/config/settingSpec";
 import { trimHttpWhitespace } from "../../shared/util/headers";
@@ -270,8 +271,17 @@ function recordProblemText(diagnostic: RecordDiagnostic): string {
 			return l10n.t('"{0}" applies as written, but this extension does not know the field.', diagnostic.key);
 		case "invalid-value":
 			return l10n.t('"{0}" is ignored: its value is not valid for that field.', diagnostic.key);
-		case "invalid-directive":
-			return l10n.t('Part of "{0}" is ignored: it carries an invalid directive value.', diagnostic.key);
+		case "invalid-directive": {
+			const menu = pickerMenuOfDiagnosticKey(diagnostic.key);
+			return menu === undefined
+				? l10n.t('Part of "{0}" is ignored: it carries an invalid directive value.', diagnostic.key)
+				: l10n.t('Menu "{0}" under _picker is ignored: it is not shaped as a menu.', menu);
+		}
+		case "unsupported-menu":
+			return l10n.t(
+				'Menu "{0}" is ignored: VS Code\'s picker shows only the Thinking Effort menu today.',
+				pickerMenuOfDiagnosticKey(diagnostic.key) ?? diagnostic.key
+			);
 	}
 }
 

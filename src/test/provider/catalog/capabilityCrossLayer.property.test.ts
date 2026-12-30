@@ -506,6 +506,7 @@ function optsFor(s: SeamScenario, catalog: CapabilityCatalogLookup): CapabilityO
 	return {
 		globalCapabilities: s.globalCapabilities,
 		entryCapabilities: s.entryCapabilities,
+		globalParameters: {},
 		catalog,
 		resolution: new ModelResolutionTable(),
 		log: () => {},
@@ -795,6 +796,7 @@ suite("provider/catalog capability cross-layer properties", () => {
 		const served = applyCapabilityOverrides(infos, SERVER, {
 			globalCapabilities: {},
 			entryCapabilities: { "gpt-test": { endpoint: "responses" } },
+			globalParameters: {},
 			catalog: EMPTY_CATALOG_LOOKUP,
 			resolution: new ModelResolutionTable(),
 			log: () => {},
@@ -832,6 +834,7 @@ suite("provider/catalog capability cross-layer properties", () => {
 					const { infos } = buildModelInfos(s.items, SERVER, s.serverCount, () => {});
 					const emptyOpts: CapabilityOverrideOptions = {
 						globalCapabilities: {},
+						globalParameters: {},
 						catalog: EMPTY_CATALOG_LOOKUP,
 						resolution: new ModelResolutionTable(),
 						log: () => {},
@@ -853,6 +856,7 @@ suite("provider/catalog capability cross-layer properties", () => {
 						entryCapabilities: Object.fromEntries(
 							extraSpecs.map((spec) => [keyOf(spec.key, s.specs.rawModelId, s.specs.otherId), spec.record])
 						),
+						globalParameters: {},
 						catalog: EMPTY_CATALOG_LOOKUP,
 						resolution: new ModelResolutionTable(),
 						log: () => {},
@@ -925,6 +929,7 @@ suite("provider/catalog capability cross-layer properties", () => {
 					entryCapabilities: withoutCostFields(s.entryCapabilities),
 					// The cost keys smuggled past the type are the point: a catalog that VIOLATES the core-fields-only
 					// contract must still never price.
+					globalParameters: {},
 					catalog: makeCatalog({
 						"cat/one": { max_output_tokens: 512, input_cost_per_token: 0.5, output_cost_per_token: 0.5 } as never,
 						[`imp/${s.specs.rawModelId}`]: { input_cost_per_token: 0.25, output_cost_per_token: 0.25 } as never,
@@ -978,6 +983,7 @@ suite("provider/catalog capability cross-layer properties", () => {
 				const opts: CapabilityOverrideOptions = {
 					globalCapabilities: withoutCostFields(s.globalCapabilities) ?? {},
 					entryCapabilities: { "*": { ...userCosts } },
+					globalParameters: {},
 					catalog: s.catalog,
 					resolution: new ModelResolutionTable(),
 					log: () => {},
@@ -1027,6 +1033,7 @@ suite("provider/catalog capability cross-layer properties", () => {
 					const opts: CapabilityOverrideOptions = {
 						globalCapabilities: withoutCostFields(s.globalCapabilities) ?? {},
 						entryCapabilities: { "*": { input_cost_per_token: zin, output_cost_per_token: zout } },
+						globalParameters: {},
 						catalog: s.catalog,
 						resolution: new ModelResolutionTable(),
 						log: () => {},
@@ -1064,6 +1071,7 @@ suite("provider/catalog capability cross-layer properties", () => {
 					const opts: CapabilityOverrideOptions = {
 						globalCapabilities: withoutCostFields(s.globalCapabilities) ?? {},
 						entryCapabilities: withoutCostFields(s.entryCapabilities),
+						globalParameters: {},
 						catalog: s.catalog,
 						resolution: new ModelResolutionTable(),
 						log: () => {},

@@ -5,6 +5,7 @@ import { CONFIG_SECTION } from "../../shared/config/settingSpec";
 import {
 	CURRENCY_SYMBOL_SETTING_KEY,
 	MODEL_CAPABILITIES_SETTING_KEY,
+	MODEL_PARAMETERS_SETTING_KEY,
 	SERVERS_SETTING_KEY,
 	USAGE_ALERT_THRESHOLDS_SETTING_KEY,
 } from "../../shared/config/settings";
@@ -111,9 +112,9 @@ export function wireServers(
 			if (affects(USAGE_POLL_INTERVAL_SETTING_ID) || affects(USAGE_ALERT_THRESHOLDS_SETTING_KEY)) {
 				usagePoller.applyConfiguration();
 			}
-			if (affects(MODEL_CAPABILITIES_SETTING_KEY)) {
-				//   Capability overrides are applied where models attach, outside the discovery cache
-				//     -> a notify suffices
+			if (affects(MODEL_CAPABILITIES_SETTING_KEY) || affects(MODEL_PARAMETERS_SETTING_KEY)) {
+				//   Capability overrides and the `_picker` menus are applied where models attach, outside the discovery
+				//   cache -> a notify suffices
 				notifyModelsChanged.schedule();
 			}
 			if (affects(CURRENCY_SYMBOL_SETTING_KEY)) {

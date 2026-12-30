@@ -24,6 +24,7 @@ import type { ExpectedDiscoveryFailures, FetchModelsResult } from "../catalog/di
 import { fetchModels } from "../catalog/discovery";
 import type { GroupServer, ParsedModelMetadata } from "../catalog/groupModels";
 import { groupClientId } from "../catalog/groupModels";
+import { pickerParameters } from "../catalog/modelConfiguration";
 import {
 	type OAuthConfig,
 	type OAuthErrorSurface,
@@ -248,15 +249,22 @@ export class ChatClient {
 		//   two entries may share a base URL -> the label tells them apart
 		const entryModelParameters =
 			server.label !== undefined ? this.getEntryModelParameters(server.label, server.baseUrl) : undefined;
-		const { params: modelParams, forcedParams } = this.resolution.resolveParameters(serverId, metadata.rawModelId, {
+		const {
+			params: modelParams,
+			forcedParams,
+			picker,
+		} = this.resolution.resolveParameters(serverId, metadata.rawModelId, {
 			globalParameters: getModelParametersConfig(this.advise),
 			entryParameters: entryModelParameters,
 		});
 
-		// The one home of the fallback chain is resolveMaxTokens (shared with the dashboard's inspector).
+		// The picker's choice, spelled for this endpoint once here: the body builder passes it through, and its max_tokens
+		// joins the one fallback chain, resolveMaxTokens (shared with the dashboard's inspector).
+		const pickerParams = pickerParameters(options.modelConfiguration, metadata.pickerMenus, picker, metadata.endpoint);
 		const { value: maxTokens } = resolveMaxTokens({
 			forcedMaxTokens: forcedParams.max_tokens,
 			runtimeMaxTokens: options.modelOptions?.max_tokens,
+			pickerMaxTokens: pickerParams?.max_tokens,
 			configuredMaxTokens: modelParams.max_tokens,
 			maxOutputTokens: metadata.maxOutputTokens,
 			defaultMaxTokens: metadata.defaultMaxTokens,
@@ -271,6 +279,7 @@ export class ChatClient {
 			additionalSchemaKeywords: getAdditionalToolSchemaKeywords(this.log),
 			modelParams,
 			forcedParams,
+			pickerParams,
 			maxTokens,
 		});
 

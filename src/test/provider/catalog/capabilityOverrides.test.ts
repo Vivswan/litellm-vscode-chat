@@ -27,6 +27,7 @@ function options(overrides: Partial<CapabilityOverrideOptions> = {}): Capability
 	return {
 		globalCapabilities: {},
 		entryCapabilities: undefined,
+		globalParameters: {},
 		catalog: EMPTY_CATALOG_LOOKUP,
 		resolution: new ModelResolutionTable(),
 		log: () => {},
@@ -308,6 +309,53 @@ suite("provider/catalog/capabilityOverrides", () => {
 				emptied[0]?.configurationSchema,
 				reasoningEffortSchema([]),
 				"Provider default alone, even though the server reports levels"
+			);
+		});
+
+		test("a _picker mapping rides the served schema; a menu VS Code cannot show adds nothing (#753)", () => {
+			const reasoningItem: LiteLLMModelItem = {
+				...DEPLOYMENT,
+				shape: deploymentShape({ ...DEPLOYMENT_PROVIDER, supports_reasoning: true }),
+			};
+			const globalParameters = {
+				"gpt-test": {
+					_picker: {
+						Thinking: { on: { chat_template_kwargs: { enable_thinking: true } }, off: {} },
+						reasoningEffort: { high: { chat_template_kwargs: { reasoning_effort: 75 } }, ultra: { x: 1 } },
+					},
+				},
+			};
+			const out = applyCapabilityOverrides([registered(reasoningItem)], SERVER, options({ globalParameters }));
+			const properties = out[0]?.configurationSchema?.properties ?? {};
+			assert.deepStrictEqual(Object.keys(properties), ["reasoningEffort"], "the host shows one menu of ours");
+			assert.deepStrictEqual(
+				properties.reasoningEffort?.enum,
+				["default", ...DEFAULT_REASONING_EFFORT_LEVELS],
+				"ultra is not added: the levels stay the capability's"
+			);
+			assert.strictEqual(
+				properties.reasoningEffort?.enumDescriptions?.[DEFAULT_REASONING_EFFORT_LEVELS.indexOf("high") + 1],
+				'Sends {"chat_template_kwargs":{"reasoning_effort":75}}'
+			);
+
+			const plain = applyCapabilityOverrides([registered(DEPLOYMENT)], SERVER, options({ globalParameters }));
+			assert.strictEqual(
+				plain[0]?.configurationSchema,
+				undefined,
+				"no reasoning control, no schema, however much the record maps"
+			);
+
+			const entryOnly = applyCapabilityOverrides(
+				[registered(reasoningItem)],
+				SERVER,
+				options({ entryParameters: { "gpt-*": { _picker: { reasoningEffort: { low: { x: 1 } } } } } })
+			);
+			assert.strictEqual(
+				entryOnly[0]?.configurationSchema?.properties?.reasoningEffort?.enumDescriptions?.[
+					DEFAULT_REASONING_EFFORT_LEVELS.indexOf("low") + 1
+				],
+				'Sends {"x":1}',
+				"an entry record's mapping rides too"
 			);
 		});
 

@@ -21,6 +21,8 @@
 	"\"{0}\" is not a parameter this record sets; its force mark is ignored": "\"{0}\" is not a parameter this record sets; its force mark is ignored",
 	"\"{0}\" is not a record key here; that name is skipped and the rest still applies": "\"{0}\" is not a record key here; that name is skipped and the rest still applies",
 	"\"{0}\" is not a valid matcher key and never matches: use an exact ID, a trailing-* glob, /regex/, or \"*\" ({1})": "\"{0}\" is not a valid matcher key and never matches: use an exact ID, a trailing-* glob, /regex/, or \"*\" ({1})",
+	"\"{0}\" must be a string carrying both the prefix and the suffix placeholder; inline completions use the native body instead ({1})": "\"{0}\" must be a string carrying both the prefix and the suffix placeholder; inline completions use the native body instead ({1})",
+	"\"{0}\" must be an object of menus and is ignored ({1})": "\"{0}\" must be an object of menus and is ignored ({1})",
 	"\"{0}\" must be true or a list of fields the record sets, e.g. [\"context_length\"]; offending marks are ignored ({1})": "\"{0}\" must be true or a list of fields the record sets, e.g. [\"context_length\"]; offending marks are ignored ({1})",
 	"\"{0}\" must be true or a list of fields the record sets, e.g. [\"temperature\"]; offending entries are ignored ({1})": "\"{0}\" must be true or a list of fields the record sets, e.g. [\"temperature\"]; offending entries are ignored ({1})",
 	"\"{0}\" takes \"chat\" or \"responses\"; this value is ignored and lower levels fill in": "\"{0}\" takes \"chat\" or \"responses\"; this value is ignored and lower levels fill in",
@@ -110,6 +112,7 @@
 	"A configured API key or virtual key for this entry cannot be sent as an HTTP header, so requests to it are refused. See the Diagnostics tab for the field, then enter the value again.": "A configured API key or virtual key for this entry cannot be sent as an HTTP header, so requests to it are refused. See the Diagnostics tab for the field, then enter the value again.",
 	"A deeper reasoning tier above High, on models that offer one": "A deeper reasoning tier above High, on models that offer one",
 	"A default.": "A default.",
+	"A forced record field beats the mapped level.": "A forced record field beats the mapped level.",
 	"A gateway in front of the server could not reach it while listing models.": "A gateway in front of the server could not reach it while listing models.",
 	"A hard bound on the whole chat call, and on each one-shot feature call, streaming included; type 5m, 90s, or plain ms. Requests are never retried, so raise it if long runs get cut off./Do not translate the suffixes ms/s/m/h; the parser accepts only these ASCII letters.": {
 		"message": "A hard bound on the whole chat call, and on each one-shot feature call, streaming included; type 5m, 90s, or plain ms. Requests are never retried, so raise it if long runs get cut off.",
@@ -118,6 +121,7 @@
 		]
 	},
 	"A language filter change names a mode, languages, or both.": "A language filter change names a mode, languages, or both.",
+	"A level not listed here goes out as the level itself, at the picker's precedence.": "A level not listed here goes out as the level itself, at the picker's precedence.",
 	"A manual budget, e.g. 50, in the server's own billing currency, driving usage alerts. Outranks the key's own max_budget; the server row's drawer shows both.": "A manual budget, e.g. 50, in the server's own billing currency, driving usage alerts. Outranks the key's own max_budget; the server row's drawer shows both.",
 	"A new label for the imported server.": "A new label for the imported server.",
 	"A provider group already appears under this label; if it is this server, adopt it from its row instead - VS Code refuses a second group with one name.": "A provider group already appears under this label; if it is this server, adopt it from its row instead - VS Code refuses a second group with one name.",
@@ -385,6 +389,7 @@
 	"Enter a whole number between {0} and {1}, or {2} to turn it off.": "Enter a whole number between {0} and {1}, or {2} to turn it off.",
 	"Enter a whole number between {0} and {1}.": "Enter a whole number between {0} and {1}.",
 	"Enter an OpenRouter model ID, e.g. openai/gpt-4o": "Enter an OpenRouter model ID, e.g. openai/gpt-4o",
+	"Enter menus as an object of menu name to option name to parameters, e.g. {\"reasoningEffort\": {\"high\": {\"chat_template_kwargs\": {\"reasoning_effort\": 75}}}}": "Enter menus as an object of menu name to option name to parameters, e.g. {\"reasoningEffort\": {\"high\": {\"chat_template_kwargs\": {\"reasoning_effort\": 75}}}}",
 	"Enter the key sent in this header": "Enter the key sent in this header",
 	"Enter the server URL": "Enter the server URL",
 	"Enter the server's URL - for a local proxy that is usually http://localhost:4000.": "Enter the server's URL - for a local proxy that is usually http://localhost:4000.",
@@ -498,6 +503,7 @@
 	"In settings.json, in plain text.": "In settings.json, in plain text.",
 	"In {0}.": "In {0}.",
 	"In {0}. Leave empty to keep it.": "In {0}. Leave empty to keep it.",
+	"Inactive: this model shows no Thinking Effort menu.": "Inactive: this model shows no Thinking Effort menu.",
 	"Include modes": "Include modes",
 	"Include skipped modes": "Include skipped modes",
 	"Include skipped modes for {0}": "Include skipped modes for {0}",
@@ -699,6 +705,12 @@
 			"Reasoning effort level label in the model picker"
 		]
 	},
+	"Menu \"{0}\" is ignored: VS Code's picker shows only the Thinking Effort menu today": "Menu \"{0}\" is ignored: VS Code's picker shows only the Thinking Effort menu today",
+	"Menu \"{0}\" is ignored: VS Code's picker shows only the Thinking Effort menu today.": "Menu \"{0}\" is ignored: VS Code's picker shows only the Thinking Effort menu today.",
+	"Menu \"{0}\" is not usable: a menu name is non-empty and not _-led, each option name is non-empty and never \"default\", and each option is an object": "Menu \"{0}\" is not usable: a menu name is non-empty and not _-led, each option name is non-empty and never \"default\", and each option is an object",
+	"Menu \"{0}\" under _picker is ignored: VS Code's picker shows only the Thinking Effort menu today ({1})": "Menu \"{0}\" under _picker is ignored: VS Code's picker shows only the Thinking Effort menu today ({1})",
+	"Menu \"{0}\" under _picker is ignored: a menu name is non-empty and not _-led, each option name is non-empty and never \"default\", and each option is an object ({1})": "Menu \"{0}\" under _picker is ignored: a menu name is non-empty and not _-led, each option name is non-empty and never \"default\", and each option is an object ({1})",
+	"Menu \"{0}\" under _picker is ignored: it is not shaped as a menu.": "Menu \"{0}\" under _picker is ignored: it is not shaped as a menu.",
 	"Method": "Method",
 	"Minimal/Reasoning effort level label in the model picker": {
 		"message": "Minimal",
@@ -881,8 +893,12 @@
 	"Overridden value": "Overridden value",
 	"Overrides every table row above except forced rows.": "Overrides every table row above except forced rows.",
 	"Overrides every table row above.": "Overrides every table row above.",
+	"Overrides every table row and menu choice above except forced rows.": "Overrides every table row and menu choice above except forced rows.",
+	"Overrides every table row and menu choice above.": "Overrides every table row and menu choice above.",
 	"Overrides reasoning here, sent as reasoning.effort.": "Overrides reasoning here, sent as reasoning.effort.",
+	"Overrides reasoning here, sent as reasoning.effort; a level the Thinking Effort menu maps sends its mapping instead.": "Overrides reasoning here, sent as reasoning.effort; a level the Thinking Effort menu maps sends its mapping instead.",
 	"Overrides reasoning_effort here.": "Overrides reasoning_effort here.",
+	"Overrides reasoning_effort here; a level the Thinking Effort menu maps sends its mapping instead.": "Overrides reasoning_effort here; a level the Thinking Effort menu maps sends its mapping instead.",
 	"Overrides runtime options and the picker configuration.": "Overrides runtime options and the picker configuration.",
 	"Overrides runtime options and the picker configuration; never clamped.": "Overrides runtime options and the picker configuration; never clamped.",
 	"Overwrite": "Overwrite",
@@ -1023,7 +1039,9 @@
 	"Select Model": "Select Model",
 	"Select an action": "Select an action",
 	"Send no reasoning effort; the provider's own default applies": "Send no reasoning effort; the provider's own default applies",
+	"Sends no parameters": "Sends no parameters",
 	"Sends this value even when the chat client or the model picker sets the same key, e.g. pinning temperature 0.2. Unchecked, runtime options win.": "Sends this value even when the chat client or the model picker sets the same key, e.g. pinning temperature 0.2. Unchecked, runtime options win.",
+	"Sends {0}": "Sends {0}",
 	"Sent as reasoning_effort \"{0}\"": "Sent as reasoning_effort \"{0}\"",
 	"Sent beside the OAuth bearer as X-API-Key only, e.g. a LiteLLM key naming the team to bill; Authorization stays with the token.": "Sent beside the OAuth bearer as X-API-Key only, e.g. a LiteLLM key naming the team to bill; Authorization stays with the token.",
 	"Sent on every request as an Authorization bearer plus an X-API-Key copy. Leave empty if the server needs none, or to set the key later.": "Sent on every request as an Authorization bearer plus an X-API-Key copy. Leave empty if the server needs none, or to set the key later.",
@@ -1210,6 +1228,7 @@
 	"There are no changes to describe.": "There are no changes to describe.",
 	"There are no uncommitted changes to review.": "There are no uncommitted changes to review.",
 	"There is nothing in this file to review.": "There is nothing in this file to review.",
+	"Thinking Effort menu": "Thinking Effort menu",
 	"This VS Code has no Manage Language Models editor; delete the group's object from the models file instead": "This VS Code has no Manage Language Models editor; delete the group's object from the models file instead",
 	"This branch has no commits or file changes over its base branch.": "This branch has no commits or file changes over its base branch.",
 	"This branch is compared against itself, so there is nothing to describe. Check out the branch whose pull request you want written.": "This branch is compared against itself, so there is nothing to describe. Check out the branch whose pull request you want written.",
@@ -1393,6 +1412,7 @@
 			"Checkbox label on a parameter row; marks the value as forced over runtime options."
 		]
 	},
+	"forced wins: {0}": "forced wins: {0}",
 	"h/Abbreviation for hours in durations like '1 h 30 min'.": {
 		"message": "h",
 		"comment": [
@@ -1479,6 +1499,7 @@
 	"not read yet - secret storage is checked on the first sync": "not read yet - secret storage is checked on the first sync",
 	"not reported": "not reported",
 	"not sent": "not sent",
+	"not sent: {0}": "not sent: {0}",
 	"nothing - barrier": "nothing - barrier",
 	"o200k_base tokenizer (GPT-4o and newer)": "o200k_base tokenizer (GPT-4o and newer)",
 	"only listed records": "only listed records",
@@ -1508,6 +1529,8 @@
 		]
 	},
 	"secret storage": "secret storage",
+	"sends nothing": "sends nothing",
+	"sends {0}": "sends {0}",
 	"server entry key {0}": "server entry key {0}",
 	"server/Provenance badge: the value is what the LiteLLM server reported": {
 		"message": "server",
@@ -1581,6 +1604,8 @@
 	},
 	"worst budget use {0}": "worst budget use {0}",
 	"worst budget use {0} (stale rows excluded)": "worst budget use {0} (stale rows excluded)",
+	"would send nothing": "would send nothing",
+	"would send {0}": "would send {0}",
 	"yes": "yes",
 	"{0} (assumed)": "{0} (assumed)",
 	"{0} (client {1})": "{0} (client {1})",
