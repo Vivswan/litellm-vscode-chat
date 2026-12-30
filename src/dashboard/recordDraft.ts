@@ -460,8 +460,7 @@ export function parseHeaderRows(rows: readonly HeaderRow[]): HeaderRowsParse {
  * a single message because a textarea has no rows to align to.
  */
 export type RecordJsonParse<Rows> =
-	| { readonly ok: true; readonly rows: Rows }
-	| { readonly ok: false; readonly problem: string };
+	{ readonly ok: true; readonly rows: Rows } | { readonly ok: false; readonly problem: string };
 
 /**
  * The grid's value parser reads the whole pasted text, so the JSON side door refuses exactly what a cell would (an

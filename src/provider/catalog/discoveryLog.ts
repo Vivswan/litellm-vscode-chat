@@ -190,8 +190,7 @@ export function discoveryLineWriter(sink: (message: string, data: unknown) => vo
 }
 
 export type WireParse<T> =
-	| { readonly success: true; readonly data: T }
-	| { readonly success: false; readonly rejection: Classification };
+	{ readonly success: true; readonly data: T } | { readonly success: false; readonly rejection: Classification };
 
 export function parseWire<T extends z.ZodType>(schema: T, value: unknown): WireParse<z.output<T>> {
 	const result = schema.safeParse(value, { reportInput: true });

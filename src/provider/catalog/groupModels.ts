@@ -468,9 +468,7 @@ const CREDENTIAL_UNITS = {
  * buildGroupArgs' configuration and vanish here, so it fails this check until a unit claims it.
  */
 type ClaimedField =
-	| SecretFieldId
-	| SecretFieldCarrier<SecretFieldId>
-	| (typeof CREDENTIAL_UNITS)[SecretFieldId]["passengers"][number];
+	SecretFieldId | SecretFieldCarrier<SecretFieldId> | (typeof CREDENTIAL_UNITS)[SecretFieldId]["passengers"][number];
 void ({} satisfies Record<Exclude<OptionalEntryFieldId, ClaimedField>, never>);
 
 type CredentialSlots = { -readonly [S in keyof GroupCredentials]?: GroupCredentials[S] };

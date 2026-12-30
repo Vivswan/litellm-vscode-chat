@@ -43,10 +43,7 @@ const COST_DECIMALS = 1_000_000;
 
 type BasePricingKey = "inputCost" | "outputCost" | "cacheCost" | "cacheWriteCost";
 type LongContextPricingKey =
-	| "longContextInputCost"
-	| "longContextOutputCost"
-	| "longContextCacheCost"
-	| "longContextCacheWriteCost";
+	"longContextInputCost" | "longContextOutputCost" | "longContextCacheCost" | "longContextCacheWriteCost";
 export type ModelPricing = Pick<
 	LanguageModelChatInformation,
 	BasePricingKey | LongContextPricingKey | "priceCategory" | "pricing"

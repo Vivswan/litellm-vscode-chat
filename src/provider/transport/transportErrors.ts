@@ -80,13 +80,7 @@ export class RequestError extends MirroredError {
 }
 
 export type TransportErrorSurface =
-	| "chat"
-	| "discovery"
-	| "completion"
-	| "commitGeneration"
-	| "consultTool"
-	| "prGeneration"
-	| "reviewComments";
+	"chat" | "discovery" | "completion" | "commitGeneration" | "consultTool" | "prGeneration" | "reviewComments";
 
 /**
  * Four features share their surface's name; inlineCompletions is the /completions FIM path, so it maps to

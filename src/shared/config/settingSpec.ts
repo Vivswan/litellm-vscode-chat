@@ -372,9 +372,7 @@ export const LOG_REDACTION_SETTING_KEY = "logs.redactSecrets" satisfies BooleanS
  * own switches.
  */
 export type AgentToolsSettingId =
-	| "agentTools.enabled"
-	| (typeof AGENT_TOOL_TOGGLE_KEYS)[AgentWriteToolId]
-	| typeof AGENT_TOOLS_SECRET_VALUES_KEY;
+	"agentTools.enabled" | (typeof AGENT_TOOL_TOGGLE_KEYS)[AgentWriteToolId] | typeof AGENT_TOOLS_SECRET_VALUES_KEY;
 
 /**
  * The whole agentTools family, in manifest order.
