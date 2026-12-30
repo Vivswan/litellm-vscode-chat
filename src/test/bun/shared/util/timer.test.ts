@@ -1,23 +1,8 @@
 import { describe, test } from "bun:test";
 import * as assert from "node:assert";
-import type { Timer } from "../../../../shared/util/timer";
 import { PendingCall, REAL_TIMER, SYSTEM_CLOCK, sleepUnlessAborted } from "../../../../shared/util/timer";
 
-class FakeTimer implements Timer {
-	readonly scheduled: { callback: () => void; ms: number; cancelled: boolean }[] = [];
-
-	set(callback: () => void, ms: number): () => void {
-		const entry = { callback, ms, cancelled: false };
-		this.scheduled.push(entry);
-		return () => {
-			entry.cancelled = true;
-		};
-	}
-
-	pending(): { callback: () => void; ms: number; cancelled: boolean }[] {
-		return this.scheduled.filter((entry) => !entry.cancelled);
-	}
-}
+import { FakeTimer, IMMEDIATE_TIMER } from "../../../pureHelpers";
 
 describe("shared/util/timer", () => {
 	test("arm schedules once and reports pending until fired", () => {
@@ -92,13 +77,7 @@ describe("shared/util/timer", () => {
 	});
 
 	test("a timer that fires synchronously inside set() does not strand a stale pending flag", () => {
-		const synchronous: Timer = {
-			set: (callback) => {
-				callback();
-				return () => {};
-			},
-		};
-		const call = new PendingCall(synchronous);
+		const call = new PendingCall(IMMEDIATE_TIMER);
 		let fired = 0;
 
 		call.arm(() => {

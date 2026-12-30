@@ -4,7 +4,7 @@ import { StreamProcessor } from "../../../../provider/transport/chat/processor";
 import { RequestError } from "../../../../provider/transport/transportErrors";
 import type { ThinkingPartCtor } from "../../../../shared/conversion/thinkingPart";
 import { resetThinkingPartLogOnce } from "../../../../shared/conversion/thinkingPart";
-import { expectDefined } from "../../../pureHelpers";
+import { expectDefined, NEVER_TIMER } from "../../../pureHelpers";
 import { collector, eventSequenceOf, idSource, sseStream, toolCallsOf, visibleTextOf } from "./streamingHelpers";
 
 suite("provider/streaming end-of-stream policy", () => {
@@ -646,7 +646,7 @@ suite("provider/streaming reasoning-only empty responses", () => {
 		assert.ok(!JSON.stringify(logs).includes("step two"), "reasoning text must never reach the logs");
 	});
 
-	test("the same stream with the thinking class emits thinking parts, resolves, and logs no drop", async () => {
+	test("a reasoning-only stream with the thinking class resolves with one merged part and logs no drop", async () => {
 		const logs: Array<{ msg: string; data?: unknown }> = [];
 		const { parts, progress } = collector();
 		const stream = new StreamProcessor(
@@ -656,7 +656,7 @@ suite("provider/streaming reasoning-only empty responses", () => {
 			fakeCtor,
 			undefined,
 			{
-				clock: () => 0,
+				timer: NEVER_TIMER,
 			}
 		);
 		const body = sseStream([
@@ -690,7 +690,14 @@ suite("provider/streaming reasoning-only empty responses", () => {
 				}
 			},
 		};
-		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, fakeCtor);
+		const stream = new StreamProcessor(
+			idSource(),
+			(msg, data) => logs.push({ msg, data }),
+			progress,
+			fakeCtor,
+			undefined,
+			{ timer: NEVER_TIMER }
+		);
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"lookup","arguments":"{"}}]}}]}\n',
 			'data: {"choices":[{"delta":{"reasoning_content":"last"}}]}\n',
@@ -715,7 +722,7 @@ suite("provider/streaming reasoning-only empty responses", () => {
 		// before the decoder settles its leftovers; the Responses property oracle holds a flush-error run to the clean
 		// run's thinking text.
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { timer: NEVER_TIMER });
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"lookup","arguments":"{\\"q\\":"}}]}}]}\n',
 			'data: {"choices":[{"delta":{"reasoning_content":"step one"}}]}\n',

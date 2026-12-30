@@ -4,7 +4,7 @@ import { StreamProcessor } from "../../../../provider/transport/chat/processor";
 import type { ChatCompletionChunk } from "../../../../provider/transport/chat/wire";
 import type { ThinkingPartCtor } from "../../../../shared/conversion/thinkingPart";
 import { resetThinkingPartLogOnce } from "../../../../shared/conversion/thinkingPart";
-import { expectDefined } from "../../../pureHelpers";
+import { expectDefined, NEVER_TIMER } from "../../../pureHelpers";
 import { collector, idSource, playChunks, visibleTextOf } from "./streamingHelpers";
 
 /** The deltas, then the end of the stream: reasoning waits in the emitter for the flush the transport loop's EOF runs. */
@@ -66,10 +66,10 @@ suite("provider/streaming thinking parts", () => {
 			// #752: about 11k five-character reasoning_content deltas in one turn, one thinking part each, overflowed the
 			// Agent Host's 1024-message channel backlog (VS Code 1.151.1, agentHostChannelDelivery.ts
 			// maximumQueueLength). The whole turn must fit that backlog even undrained, and the empty content string
-			// some backends send beside every reasoning delta must not count as content. The clock stands still, so
+			// some backends send beside every reasoning delta must not count as content. The timer never fires, so
 			// the count is the size bound's.
 			const { parts, progress } = collector();
-			const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { clock: () => 0 });
+			const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { timer: NEVER_TIMER });
 			const delta = "abcde";
 			const deltas = 11_000;
 			const chunks: unknown[] = Array.from({ length: deltas }, () => ({
@@ -110,7 +110,7 @@ suite("provider/streaming thinking parts", () => {
 			// In agent mode the model reasons, then streams a long tool call; the reasoning must show as the call opens,
 			// not when its arguments close.
 			const { parts, progress } = collector();
-			const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { clock: () => 0 });
+			const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { timer: NEVER_TIMER });
 
 			stream.processDelta({ choices: [{ delta: { reasoning_content: "plan" } }] });
 			stream.processDelta({ choices: [{ delta: opening }] });
@@ -140,7 +140,9 @@ suite("provider/streaming thinking parts", () => {
 			}
 		} as unknown as ThinkingPartCtor;
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), (msg) => logs.push(msg), progress, throwingCtor);
+		const stream = new StreamProcessor(idSource(), (msg) => logs.push(msg), progress, throwingCtor, undefined, {
+			timer: NEVER_TIMER,
+		});
 
 		stream.processDelta({ choices: [{ delta: { thinking: "x", content: "visible" } }] });
 
@@ -160,7 +162,7 @@ suite("provider/streaming thinking parts", () => {
 		assert.equal(parts.length, 0);
 	});
 
-	test("thinking_blocks emit one part per block and suppress the duplicate reasoning_content", async () => {
+	test("a thinking block wins over its duplicate reasoning_content, its signature intact", async () => {
 		const { parts, progress } = collector();
 		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor);
 
@@ -245,7 +247,7 @@ suite("provider/streaming thinking part pass-through", () => {
 
 	test("wire-provided ids pass through untouched, and a new id starts a new part", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { clock: () => 0 });
+		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { timer: NEVER_TIMER });
 
 		play(stream, [
 			{ choices: [{ delta: { thinking: { text: "a1", id: "wire-a" } } }] },
@@ -264,7 +266,7 @@ suite("provider/streaming thinking part pass-through", () => {
 
 	test("id-less thinking deltas emit with no id, merged whichever key carried them", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { clock: () => 0 });
+		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { timer: NEVER_TIMER });
 
 		play(stream, [
 			{ choices: [{ delta: { reasoning_content: "step one " } }] },

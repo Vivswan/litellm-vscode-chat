@@ -4,7 +4,8 @@ import { ResponsesStreamProcessor } from "../../../../provider/transport/respons
 import { RequestError } from "../../../../provider/transport/transportErrors";
 import type { ThinkingPartCtor } from "../../../../shared/conversion/thinkingPart";
 import { encryptedReasoningStampSchema } from "../../../../shared/conversion/thinkingPart";
-import { expectDefined, FakeDataPart } from "../../../pureHelpers";
+import type { Timer } from "../../../../shared/util/timer";
+import { expectDefined, FakeDataPart, NEVER_TIMER } from "../../../pureHelpers";
 import { collector, eventSequenceOf, idSource, sseStream, toolCallsOf, visibleTextOf } from "../chat/streamingHelpers";
 
 suite("provider/transport/responses stream decoder", () => {
@@ -37,11 +38,11 @@ suite("provider/transport/responses stream decoder", () => {
 		/** Runs inside the host's progress callback, where a user's stop lands as a cancel while a part is reported. */
 		onPart?: (part: vscode.LanguageModelResponsePart) => void;
 
-		/** The emitter's clock; a frozen one leaves the thinking flush to its size bound and the stream's end. */
-		clock?: () => number;
+		/** The emitter's flush timer; one that never fires leaves the thinking flush to its size bound and the stream's end. */
+		timer?: Timer;
 	}
 
-	function harness({ hostToolName, onPart, clock }: HarnessOptions = {}): Harness {
+	function harness({ hostToolName, onPart, timer }: HarnessOptions = {}): Harness {
 		const { parts, progress } = collector();
 		const logs: LogLine[] = [];
 		const log = (message: string, data?: unknown) => logs.push({ message, data });
@@ -53,7 +54,7 @@ suite("provider/transport/responses stream decoder", () => {
 		};
 		const stream = new ResponsesStreamProcessor(idSource(), log, reporting, thinkingCtor, FakeDataPart, {
 			hostToolName,
-			clock,
+			timer,
 		});
 		return { parts, logs, stream };
 	}
@@ -385,7 +386,7 @@ suite("provider/transport/responses stream decoder", () => {
 	});
 
 	test("a reasoning item streams its summary, then its encrypted content rides an empty part stamped for history", async () => {
-		const h = harness({ clock: () => 0 });
+		const h = harness({ timer: NEVER_TIMER });
 
 		await play(h, [
 			{ type: "response.output_item.added", output_index: 0, item: { type: "reasoning", id: "rs_1", summary: [] } },
@@ -412,8 +413,8 @@ suite("provider/transport/responses stream decoder", () => {
 	test("a turn of 11k small reasoning deltas reaches the host in fewer thinking parts than the Agent Host's backlog holds, under the item's id", async () => {
 		// #752: about 11k five-character reasoning deltas in one turn, one thinking part each, overflowed the Agent
 		// Host's 1024-message channel backlog (VS Code 1.151.1, agentHostChannelDelivery.ts maximumQueueLength). The
-		// whole turn must fit that backlog even undrained. The clock stands still, so the count is the size bound's.
-		const h = harness({ clock: () => 0 });
+		// whole turn must fit that backlog even undrained. The timer never fires, so the count is the size bound's.
+		const h = harness({ timer: NEVER_TIMER });
 		const delta = "abcde";
 		const deltas = 11_000;
 		const events: Event[] = Array.from({ length: deltas }, () => ({
@@ -505,11 +506,11 @@ suite("provider/transport/responses stream decoder", () => {
 			thinkingBeforeEachRead: [0, 0, 1, 1],
 		},
 	]) {
-		test(`a function call opening with ${opening} after reasoning flushes the pending part before its arguments finish`, async () => {
+		test(`a function call opening with ${opening} flushes the pending reasoning on its first event`, async () => {
 			// In agent mode the model reasons, then streams a long tool call; the reasoning must show as the call opens,
 			// not when its arguments close. One read per event, and each read first notes what the reads before it
 			// produced.
-			const h = harness({ clock: () => 0 });
+			const h = harness({ timer: NEVER_TIMER });
 			const pieces = sseOf([
 				{ type: "response.reasoning_summary_text.delta", item_id: "rs_1", output_index: 0, delta: "plan" },
 				...callEvents,
@@ -543,7 +544,7 @@ suite("provider/transport/responses stream decoder", () => {
 	test("reasoning pending when response.failed arrives goes nowhere: a failed stream earns nothing behind its last event", async () => {
 		// The streaming property pins this too, but its default seed never reaches a failed terminal with reasoning
 		// pending; this example always does.
-		const h = harness({ clock: () => 0 });
+		const h = harness({ timer: NEVER_TIMER });
 
 		await assert.rejects(
 			() =>

@@ -13,6 +13,7 @@ import {
 	UNICODE_WORDS,
 } from "../../../fuzzStream";
 import { extractThinkingParts } from "../../../hostApiHelpers";
+import { NEVER_TIMER } from "../../../pureHelpers";
 
 /**
  * The docker fuzzer cannot reach this layer (the LiteLLM proxy re-frames SSE itself), so framing is fuzzed here,
@@ -58,8 +59,8 @@ async function runBytes(byteChunks: Uint8Array[]): Promise<RunResult> {
 	const malformedPayloads: unknown[] = [];
 	const parts: vscode.LanguageModelResponsePart[] = [];
 	const progress = { report: (p: vscode.LanguageModelResponsePart) => parts.push(p) };
-	// The clock stands still: the thinking flush's age bound would otherwise let a stall make two runs of one stream
-	// differ in how their reasoning is split.
+	// The timer never fires: a timed flush would otherwise let a stall make two runs of one stream differ in how
+	// their reasoning is split.
 	const processor = new StreamProcessor(
 		idSource(),
 		(message, data) => {
@@ -71,7 +72,7 @@ async function runBytes(byteChunks: Uint8Array[]): Promise<RunResult> {
 		progress,
 		undefined,
 		undefined,
-		{ clock: () => 0 }
+		{ timer: NEVER_TIMER }
 	);
 	await processor.processStreamingResponse(byteStream(byteChunks), new vscode.CancellationTokenSource().token);
 	return { parts, malformedLogs, malformedPayloads };

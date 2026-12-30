@@ -41,7 +41,7 @@ import {
 	responsesExpectedText,
 	UNICODE_WORDS,
 } from "../../../fuzzStream";
-import { expectDefined, FakeDataPart } from "../../../pureHelpers";
+import { expectDefined, FakeDataPart, NEVER_TIMER } from "../../../pureHelpers";
 
 /**
  * The chat generators' events, rendered into OpenAI's Responses grammar by the fake's renderer, drive the Responses
@@ -164,9 +164,9 @@ class Decoder {
 		},
 		thinkingCtor,
 		FakeDataPart,
-		// The clock stands still: the thinking flush's age bound would otherwise let a stall make two runs of one
-		// stream differ in how their reasoning is split.
-		{ clock: () => 0 }
+		// The timer never fires: a timed flush would otherwise let a stall make two runs of one stream differ in how
+		// their reasoning is split.
+		{ timer: NEVER_TIMER }
 	);
 
 	async play(events: readonly ResponsesWireEvent[], options: PlayOptions = {}): Promise<RunResult> {

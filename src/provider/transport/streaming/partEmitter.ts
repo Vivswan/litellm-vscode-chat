@@ -20,6 +20,7 @@ import {
 import { Logger } from "../../../shared/logger";
 import type { MirroredError } from "../../../shared/mirroredError";
 import { chatErrorMessage, localizedError } from "../../../shared/mirroredError";
+import { PendingCall, REAL_TIMER, type Timer } from "../../../shared/util/timer";
 import { knownUsageCounts, usageDataPartPayload } from "./usage";
 
 /**
@@ -36,15 +37,15 @@ const FLUSH_CAUSE_PRECEDENCE: readonly ToolCallFlushCause[] = ["output_limit", "
 /*
  * Adjacent reasoning deltas sharing an id and metadata reach the host as one thinking part per flush, not one each.
  * VS Code's Agent Host coalesces text deltas on its chat channel but not thinking parts, and one turn of about 11k
- * five-character reasoning parts overflowed its 1024-message backlog and cancelled the request (#752). No timer: the
- * next delta, the next other part, a tool call's opening, or the end of the stream carries the leftovers, so nothing
- * outlives the request.
+ * five-character reasoning parts overflowed its 1024-message backlog and cancelled the request (#752). Each pending
+ * part arms one timer and disarms it as it goes out, at a bound, ahead of another part, or at the request's close,
+ * so nothing outlives the request.
  */
 
 /** The pending thinking part goes out once it holds this many characters. */
 export const THINKING_FLUSH_CHARS = 512;
 
-/** The pending thinking part goes out once a reasoning delta arrives this many milliseconds after its first one. */
+/** The pending thinking part goes out this many milliseconds after its first delta, unless something sent it sooner. */
 export const THINKING_FLUSH_MS = 100;
 
 /**
@@ -62,7 +63,7 @@ export interface DecodedToolCall {
 	parsedArgs: Record<string, unknown>;
 }
 
-/** What a decoder takes beside the body: the request's declarations the response cannot be read without, and the clock. */
+/** What a decoder takes beside the body: the request's declarations the response cannot be read without, and the timer. */
 export interface RequestFacts {
 	/** The user-set audio.format parameter, the only statement of a returned clip's encoding; chat completions only. */
 	audioFormat?: string | undefined;
@@ -70,8 +71,8 @@ export interface RequestFacts {
 	/** The host's name for a tool called by its wire name (shared/conversion/tools.ts); an undefined name passes through as is. */
 	hostToolName?: ((wireName: string) => string) | undefined;
 
-	/** The clock the thinking flush's age bound reads, in milliseconds; Date.now when absent, and a test freezes it. */
-	clock?: (() => number) | undefined;
+	/** Arms the one-shot flush of a pending thinking part; REAL_TIMER when absent, and a test substitutes one it fires by hand. */
+	timer?: Timer | undefined;
 }
 
 export interface ThinkingContent {
@@ -80,15 +81,14 @@ export interface ThinkingContent {
 	metadata?: unknown;
 }
 
-/** Reasoning the host has not seen yet, held as the one thinking part it becomes, with the clock reading of its first delta. */
-interface PendingThinking extends ThinkingContent {
-	since: number;
-}
-
-/** The host's thinking class and the reasoning pending under it; a host without the class has neither. */
+/**
+ * The host's thinking class, the reasoning the host has not seen yet as the one thinking part it becomes, and the
+ * one-shot flush armed with it; a host without the class has none of them.
+ */
 interface ThinkingSink {
 	ctor: ThinkingPartCtor;
-	pending: PendingThinking | undefined;
+	pending: ThinkingContent | undefined;
+	flush: PendingCall;
 }
 
 /**
@@ -153,7 +153,7 @@ function freshEmitterState(): EmitterState {
 }
 
 /** Whether a delta belongs to the pending thinking part: the same id, and metadata equal in content. */
-function continuesThinking(pending: PendingThinking, delta: ThinkingContent): boolean {
+function continuesThinking(pending: ThinkingContent, delta: ThinkingContent): boolean {
 	return pending.id === delta.id && isDeepStrictEqual(pending.metadata, delta.metadata);
 }
 
@@ -283,11 +283,10 @@ export class PartEmitter {
 	private readonly _thinking: ThinkingSink | undefined;
 	private readonly _dataPartCtor: DataPartCtor | undefined;
 	private readonly _hostToolName: (wireName: string) => string;
-	private readonly _now: () => number;
 
 	/**
 	 * partCtor and dataCtor default to the probed host classes; null switches that kind of part off. Of the request's
-	 * facts this reads hostToolName and clock, each with its default when absent.
+	 * facts this reads hostToolName and timer, each with its default when absent.
 	 */
 	constructor(
 		toolCallIds: ToolCallIdSource,
@@ -301,7 +300,8 @@ export class PartEmitter {
 		this._toolCallIds = toolCallIds;
 		this._log = log;
 		this._progress = progress;
-		this._thinking = partCtor ? { ctor: partCtor, pending: undefined } : undefined;
+		const timer: Timer = request.timer ?? REAL_TIMER;
+		this._thinking = partCtor ? { ctor: partCtor, pending: undefined, flush: new PendingCall(timer) } : undefined;
 		if (partCtor === thinkingPartCtor) {
 			logThinkingPartProbeErrorOnce(this._log);
 		}
@@ -310,7 +310,6 @@ export class PartEmitter {
 			logDataPartProbeErrorOnce(this._log);
 		}
 		this._hostToolName = request.hostToolName ?? ((wireName) => wireName);
-		this._now = request.clock ?? Date.now;
 	}
 
 	/**
@@ -411,6 +410,7 @@ export class PartEmitter {
 		}
 		const pending = sink.pending;
 		sink.pending = undefined;
+		sink.flush.cancel();
 		return this.deliverThinking(sink.ctor, pending);
 	}
 
@@ -440,12 +440,15 @@ export class PartEmitter {
 			return false;
 		}
 
-		const now = this._now();
-		const pending = sink.pending ?? { text: "", id: thinking.id, metadata: thinking.metadata, since: now };
-		pending.text += thinking.text;
-		sink.pending = pending;
+		if (sink.pending === undefined) {
+			sink.pending = { text: thinking.text, id: thinking.id, metadata: thinking.metadata };
+			// Armed with the text in place: the Timer contract lets a fake fire inside set(), and it must deliver the part.
+			sink.flush.arm(() => this.flushThinking(), THINKING_FLUSH_MS);
+		} else {
+			sink.pending.text += thinking.text;
+		}
 
-		if (pending.text.length >= THINKING_FLUSH_CHARS || now - pending.since >= THINKING_FLUSH_MS) {
+		if (sink.pending !== undefined && sink.pending.text.length >= THINKING_FLUSH_CHARS) {
 			return this.flushThinking();
 		}
 		return true;
@@ -559,10 +562,10 @@ export class PartEmitter {
 
 	/**
 	 * The two end-of-request log lines, then a fresh state. Reasoning still pending here belonged to a stream that
-	 * failed or was cancelled, and it goes nowhere: nothing buffered flushes behind an error (the decoders' rule), and
-	 * the cancel gate would drop it. Usage is one line per request, never one per chunk: a server that stamps running
-	 * usage on every chunk (vLLM's continuous_usage_stats, some proxies) would otherwise push the real errors out of the
-	 * issue report's bounded line buffer.
+	 * failed or was cancelled, and it goes nowhere, its timer disarmed: nothing buffered flushes behind an error (the
+	 * decoders' rule), and the cancel gate would drop it. Usage is one line per request, never one per chunk: a server
+	 * that stamps running usage on every chunk (vLLM's continuous_usage_stats, some proxies) would otherwise push the
+	 * real errors out of the issue report's bounded line buffer.
 	 */
 	close(): void {
 		const { droppedReasoning: dropped, usage } = this._state;
@@ -577,6 +580,7 @@ export class PartEmitter {
 		}
 		this._state = freshEmitterState();
 		if (this._thinking !== undefined) {
+			this._thinking.flush.cancel();
 			this._thinking.pending = undefined;
 		}
 	}

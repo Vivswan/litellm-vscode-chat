@@ -6,7 +6,8 @@ import {
 	THINKING_FLUSH_MS,
 } from "../../../provider/transport/streaming/partEmitter";
 import type { ThinkingPartCtor } from "../../../shared/conversion/thinkingPart";
-import { FakeDataPart } from "../../pureHelpers";
+import type { Timer } from "../../../shared/util/timer";
+import { FakeDataPart, FakeTimer, IMMEDIATE_TIMER, NEVER_TIMER } from "../../pureHelpers";
 import { collector, idSource } from "./chat/streamingHelpers";
 
 suite("provider/transport/streaming part emitter", () => {
@@ -38,8 +39,8 @@ suite("provider/transport/streaming part emitter", () => {
 		return parts.flatMap((p) => (p instanceof FakeThinkingPart ? [p] : []));
 	}
 
-	/** An emitter on a clock the test moves, with the thinking and data classes faked. */
-	function emitterOn(clock: () => number, partCtor: ThinkingPartCtor = thinkingCtor) {
+	/** An emitter on the given timer, with the thinking and data classes faked. */
+	function emitterOn(timer: Timer, partCtor: ThinkingPartCtor = thinkingCtor) {
 		const logs: { message: string; data: unknown }[] = [];
 		const { parts, progress } = collector();
 		const emitter = new PartEmitter(
@@ -48,17 +49,15 @@ suite("provider/transport/streaming part emitter", () => {
 			progress,
 			partCtor,
 			FakeDataPart,
-			{
-				clock,
-			}
+			{ timer }
 		);
 		return { emitter, parts, logs };
 	}
 
 	test("reasoning deltas merge into one thinking part per size bound: the text whole, the id and metadata untouched", () => {
 		// #752: one thinking part per five-character delta overflowed the Agent Host's 1024-message channel backlog. The
-		// clock stands still, so the size bound is the only thing that can flush before the end.
-		const { emitter, parts } = emitterOn(() => 0);
+		// timer never fires, so the size bound is the only thing that can flush before the end.
+		const { emitter, parts } = emitterOn(NEVER_TIMER);
 		const delta = "abcde";
 		const deltas = 200;
 
@@ -71,7 +70,10 @@ suite("provider/transport/streaming part emitter", () => {
 		const deltasPerPart = Math.ceil(THINKING_FLUSH_CHARS / delta.length);
 		assert.strictEqual(parts.length, thinking.length, "nothing but thinking parts went out");
 		assert.strictEqual(thinking.length, Math.ceil(deltas / deltasPerPart));
-		assert.ok(thinking[0] !== undefined && thinking[0].text.length >= THINKING_FLUSH_CHARS, "a size flush is full");
+		assert.ok(
+			thinking[0] !== undefined && thinking[0].text.length >= THINKING_FLUSH_CHARS,
+			"a size flush holds at least the bound"
+		);
 		assert.strictEqual(thinking.map((p) => p.text).join(""), delta.repeat(deltas), "the text is whole and in order");
 		assert.deepStrictEqual(
 			thinking.map((p) => [p.id, p.metadata]),
@@ -80,37 +82,68 @@ suite("provider/transport/streaming part emitter", () => {
 		);
 	});
 
-	test("a reasoning delta arriving THINKING_FLUSH_MS after the pending part's first delta flushes it, so slow reasoning still shows", () => {
-		// The age bound is read on arrival, never by a timer, so nothing can fire after the request ended.
-		let now = 0;
-		const { emitter, parts } = emitterOn(() => now);
+	test("a pending part arms one timer at its first delta, which flushes it; a flush or the close disarms it, so nothing outlives the request", () => {
+		// Reasoning followed by a quiet gap must still show within THINKING_FLUSH_MS, and a timer left armed past the
+		// request would report into a finished stream.
+		const timer = new FakeTimer();
+		const { emitter, parts } = emitterOn(timer);
 
 		emitter.emitThinking({ text: "a" });
-		now = THINKING_FLUSH_MS / 2;
 		emitter.emitThinking({ text: "b" });
-		assert.strictEqual(parts.length, 0, "the control: under the age bound the deltas wait");
-		now = THINKING_FLUSH_MS;
-		emitter.emitThinking({ text: "c" });
+		assert.deepStrictEqual(
+			timer.scheduled.map((entry) => [entry.ms, entry.cancelled]),
+			[[THINKING_FLUSH_MS, false]],
+			"one timer per pending part, armed at its first delta"
+		);
+		assert.strictEqual(parts.length, 0, "the control: nothing goes out before the timer fires");
+
+		timer.firePending();
 		assert.deepStrictEqual(
 			thinkingPartsOf(parts).map((p) => p.text),
-			["abc"],
-			"the delta that reaches the age bound goes out with the pending ones"
+			["ab"],
+			"the timer flushes the pending part"
 		);
-		now = THINKING_FLUSH_MS + 1;
+
+		emitter.emitThinking({ text: "c" });
+		emitter.emitText("x");
+		assert.strictEqual(timer.scheduled[1]?.cancelled, true, "a flush ahead of another part disarms the timer");
+
+		const filler = "y".repeat(THINKING_FLUSH_CHARS);
+		emitter.emitThinking({ text: filler });
+		assert.strictEqual(timer.scheduled[2]?.cancelled, true, "a size flush disarms the timer");
+
 		emitter.emitThinking({ text: "d" });
-		emitter.finish();
+		emitter.close();
+		assert.strictEqual(timer.scheduled[3]?.cancelled, true, "the close disarms the timer of the part it drops");
+		timer.scheduled[3]?.callback();
+		assert.deepStrictEqual(
+			thinkingPartsOf(parts).map((p) => p.text),
+			["ab", "c", filler],
+			"a fire after the close delivers nothing"
+		);
+	});
+
+	test("a timer that fires inside set() still delivers the part with its text", () => {
+		// The Timer contract allows a synchronous fire (the fakes in this repository use it), so the part is published
+		// before the timer is armed.
+		const { emitter, parts } = emitterOn(IMMEDIATE_TIMER);
+
+		emitter.emitThinking({ text: "a", id: "r1" });
+		emitter.emitThinking({ text: "b", id: "r1" });
 
 		assert.deepStrictEqual(
-			thinkingPartsOf(parts).map((p) => p.text),
-			["abc", "d"],
-			"the end of the stream flushes the rest"
+			thinkingPartsOf(parts).map((p) => [p.text, p.id]),
+			[
+				["a", "r1"],
+				["b", "r1"],
+			]
 		);
 	});
 
 	test("a change of id or metadata ends the pending part, and an empty part goes out in place as the host's block separator", () => {
 		// The host reads an empty chunk as the end of a thinking block (Anthropic's signature part, the Responses history
 		// stamp), and a part's id and metadata are the wire's, so none of them may be merged away.
-		const { emitter, parts } = emitterOn(() => 0);
+		const { emitter, parts } = emitterOn(NEVER_TIMER);
 		const signature = { type: "thinking", signature: "sig-1" };
 
 		emitter.emitThinking({ text: "a1", id: "wire-a" });
@@ -136,7 +169,7 @@ suite("provider/transport/streaming part emitter", () => {
 	});
 
 	test("every other part flushes the pending reasoning ahead of itself, so a thinking part never lands behind what followed it", () => {
-		const { emitter, parts } = emitterOn(() => 0);
+		const { emitter, parts } = emitterOn(NEVER_TIMER);
 
 		emitter.emitThinking({ text: "t1" });
 		emitter.emitText("x");
@@ -167,7 +200,7 @@ suite("provider/transport/streaming part emitter", () => {
 	test("a beginning tool call flushes the pending reasoning before the spacer decision, so streaming arguments cannot hide it", () => {
 		// In agent mode the model reasons, then streams a long tool call; without text in between no part would go out
 		// until the arguments close, and the reasoning tail would wait that long.
-		const { emitter, parts } = emitterOn(() => 0);
+		const { emitter, parts } = emitterOn(NEVER_TIMER);
 
 		emitter.emitThinking({ text: "plan" });
 		emitter.beginToolCalls();
@@ -176,7 +209,7 @@ suite("provider/transport/streaming part emitter", () => {
 	});
 
 	test("a bound flush that fails construction reports undelivered, as the empty-part path does", () => {
-		const { emitter, logs } = emitterOn(() => 0, throwingCtor);
+		const { emitter, logs } = emitterOn(NEVER_TIMER, throwingCtor);
 
 		assert.strictEqual(emitter.emitThinking({ text: "x".repeat(THINKING_FLUSH_CHARS) }), false);
 		assert.deepStrictEqual(
@@ -196,7 +229,7 @@ suite("provider/transport/streaming part emitter", () => {
 				source.cancel();
 			},
 		};
-		const emitter = new PartEmitter(idSource(), () => {}, progress, thinkingCtor, FakeDataPart, { clock: () => 0 });
+		const emitter = new PartEmitter(idSource(), () => {}, progress, thinkingCtor, FakeDataPart, { timer: NEVER_TIMER });
 		emitter.bindCancellation(source.token);
 
 		emitter.emitThinking({ text: "a1", id: "wire-a" });
@@ -213,7 +246,7 @@ suite("provider/transport/streaming part emitter", () => {
 	});
 
 	test("a part pending at the cancel is never built, so a failing thinking class logs nothing behind the cancel", () => {
-		const { emitter, parts, logs } = emitterOn(() => 0, throwingCtor);
+		const { emitter, parts, logs } = emitterOn(NEVER_TIMER, throwingCtor);
 		const source = new vscode.CancellationTokenSource();
 		emitter.bindCancellation(source.token);
 
@@ -233,7 +266,7 @@ suite("provider/transport/streaming part emitter", () => {
 	]) {
 		test(`the reasoning-only check counts the coalesced part: when the thinking class ${classDoes}, finish ${outcome}`, () => {
 			// The pending part is built at finish, before the check that nothing displayable went out.
-			const { emitter, parts, logs } = emitterOn(() => 0, partCtor);
+			const { emitter, parts, logs } = emitterOn(NEVER_TIMER, partCtor);
 
 			emitter.emitThinking({ text: "step one " });
 			emitter.emitThinking({ text: "step two" });
@@ -264,7 +297,7 @@ suite("provider/transport/streaming part emitter", () => {
 	test("close drops the pending reasoning and the next request starts clean: nothing buffered flushes behind an error", () => {
 		// The decoders close the emitter on every failure path with no finish, and their oracle holds a failed stream to
 		// exactly the parts the events before the error earned.
-		const { emitter, parts } = emitterOn(() => 0);
+		const { emitter, parts } = emitterOn(NEVER_TIMER);
 
 		emitter.emitThinking({ text: "so far", id: "r1" });
 		emitter.close();
