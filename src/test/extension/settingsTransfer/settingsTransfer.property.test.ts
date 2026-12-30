@@ -39,43 +39,46 @@ const SEED = resolveFuzzSeed();
 
 const LABEL_POOL = ["alpha", "beta", "gamma", "delta", "epsilon"] as const;
 
-function compact(record: Record<string, unknown>): Record<string, unknown> {
-	return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined));
-}
-
-const optionalInline = (values: readonly string[]) => fc.option(fc.constantFrom(...values), { nil: undefined });
-
 /** A grammar-valid virtualKey object, its secret value optional and possibly padded. */
-const validVirtualKeyArb = fc
-	.record({ value: optionalInline(["vk-inline", " vk-padded "]) })
-	.map(({ value }) => compact({ header: "x-litellm-key", value }));
+const validVirtualKeyArb = fc.record(
+	{ header: fc.constant("x-litellm-key"), value: fc.constantFrom("vk-inline", " vk-padded ") },
+	{ requiredKeys: ["header"], noNullPrototype: true }
+);
 
 /** A grammar-valid oauth unit with optional secrets and companions. */
-const validOAuthArb = fc
-	.record({
-		clientSecret: optionalInline(["cs-inline", " cs-padded "]),
-		scopes: optionalInline(["read write"]),
-		apiKey: optionalInline(["companion-inline"]),
-		virtualKey: fc.option(validVirtualKeyArb, { nil: undefined }),
-	})
-	.map((fields) => compact({ tokenUrl: "http://idp.test/token", clientId: "client-1", ...fields }));
+const validOAuthArb = fc.record(
+	{
+		tokenUrl: fc.constant("http://idp.test/token"),
+		clientId: fc.constant("client-1"),
+		clientSecret: fc.constantFrom("cs-inline", " cs-padded "),
+		scopes: fc.constant("read write"),
+		apiKey: fc.constant("companion-inline"),
+		virtualKey: validVirtualKeyArb,
+	},
+	{ requiredKeys: ["tokenUrl", "clientId"], noNullPrototype: true }
+);
 
-/** A grammar-valid auth object of every form (or none), so every entry parses. */
+/** A grammar-valid auth object of every form, so every entry parses. */
 const validAuthArb = fc.oneof(
-	fc.constant(undefined),
-	fc.record({ apiKey: fc.constantFrom("sk-inline", " sk-padded ", "") }),
-	fc.record({ apiKey: optionalInline(["sk-inline"]), virtualKey: validVirtualKeyArb }).map((auth) => compact(auth)),
+	fc.record({ apiKey: fc.constantFrom("sk-inline", " sk-padded ", "") }, { noNullPrototype: true }),
+	fc.record(
+		{ apiKey: fc.constant("sk-inline"), virtualKey: validVirtualKeyArb },
+		{ requiredKeys: ["virtualKey"], noNullPrototype: true }
+	),
 	validOAuthArb.map((oauth) => ({ oauth }))
 );
 
 function validEntryArb(label: string): fc.Arbitrary<Record<string, unknown>> {
-	return fc
-		.record({
+	return fc.record(
+		{
+			label: fc.constant(label),
+			baseUrl: fc.constant(`http://${label}.test`),
 			auth: validAuthArb,
-			budget: fc.option(fc.constantFrom(5, 50), { nil: undefined }),
-			models: fc.option(fc.constant({ parameters: { "gpt-*": { temperature: 0 } } }), { nil: undefined }),
-		})
-		.map((fields) => compact({ label, baseUrl: `http://${label}.test`, ...fields }));
+			budget: fc.constantFrom(5, 50),
+			models: fc.constant({ parameters: { "gpt-*": { temperature: 0 } } }),
+		},
+		{ requiredKeys: ["label", "baseUrl"], noNullPrototype: true }
+	);
 }
 
 /** A servers array of unique-label, grammar-valid entries. */
@@ -90,44 +93,49 @@ const validServersArb: fc.Arbitrary<Record<string, unknown>[]> = fc
  * representable in an export file. src/test/bun/extension/settingsTransfer/secretSurgery.test.ts pins the verbatim
  * placement itself.
  */
-const blobArb: fc.Arbitrary<StoredServerSecrets> = fc
-	.record({
-		apiKey: optionalInline(["sk-stored"]),
-		oauthClientSecret: optionalInline(["cs-stored"]),
-		virtualKeyValue: optionalInline(["vk-stored"]),
-	})
-	.map((blob) => compact(blob) as StoredServerSecrets);
+const blobArb: fc.Arbitrary<StoredServerSecrets> = fc.record(
+	{
+		apiKey: fc.constant("sk-stored"),
+		oauthClientSecret: fc.constant("cs-stored"),
+		virtualKeyValue: fc.constant("vk-stored"),
+	},
+	{ requiredKeys: [], noNullPrototype: true }
+);
 
 // Keys widen to string: the tests index this dictionary by labels the parser returns as strings.
 const blobsByLabelArb = fc.dictionary(fc.constantFrom<string>(...LABEL_POOL), blobArb, { maxKeys: LABEL_POOL.length });
+
+/** constantFrom hands its literals out by reference; the surgery and merge suites check inputs against independent twins. */
+const freshConstantFrom = <T>(...values: readonly T[]): fc.Arbitrary<T> =>
+	fc.constantFrom(...values).map((value) => structuredClone(value));
 
 /** Junk-heavy raw entries for the robustness sides (the same style as the setting parser's property suite). */
 const junkEntryArb = fc.oneof(
 	{
 		weight: 4,
-		arbitrary: fc.constantFrom(...LABEL_POOL, "toString", "__proto__", "", "  ", undefined).chain((label) =>
-			fc
-				.record({
-					baseUrl: fc.constantFrom<unknown>("http://one.test", "", 42, undefined),
-					auth: fc.oneof(
-						validAuthArb,
-						fc.constantFrom<unknown>(
-							{},
-							{ unknownKey: "x" },
-							{ apiKey: 42 },
-							{ apiKey: "sk", oauth: { tokenUrl: "http://idp.test", clientId: "c", apiKey: "inner" } },
-							{ virtualKey: { value: "vk-only" } },
-							{ oauth: { tokenUrl: "http://idp.test", clientId: "c", virtualKey: { header: "x-b", value: "nested" } } },
-							"auth-as-string",
-							42
-						)
-					),
-					budget: fc.constantFrom<unknown>(undefined, 5, "junk"),
-				})
-				.map((fields) => compact({ label, ...fields }))
+		arbitrary: fc.record(
+			{
+				label: fc.constantFrom(...LABEL_POOL, "toString", "__proto__", "", "  "),
+				baseUrl: fc.constantFrom<unknown>("http://one.test", "", 42),
+				auth: fc.oneof(
+					validAuthArb,
+					freshConstantFrom<unknown>(
+						{},
+						{ unknownKey: "x" },
+						{ apiKey: 42 },
+						{ apiKey: "sk", oauth: { tokenUrl: "http://idp.test", clientId: "c", apiKey: "inner" } },
+						{ virtualKey: { value: "vk-only" } },
+						{ oauth: { tokenUrl: "http://idp.test", clientId: "c", virtualKey: { header: "x-b", value: "nested" } } },
+						"auth-as-string",
+						42
+					)
+				),
+				budget: fc.constantFrom<unknown>(5, "junk"),
+			},
+			{ requiredKeys: [], noNullPrototype: true }
 		),
 	},
-	{ weight: 1, arbitrary: fc.constantFrom<unknown>("junk", 42, null, [], { nested: true }) }
+	{ weight: 1, arbitrary: freshConstantFrom<unknown>("junk", 42, null, [], { nested: true }) }
 );
 
 const junkServersArb = fc.array(junkEntryArb, { maxLength: 6 });
@@ -186,20 +194,18 @@ suite("extension/settingsTransfer property: secret surgery", () => {
 });
 
 suite("extension/settingsTransfer property: export -> import round trip", () => {
-	const nonServersStateArb = fc
-		.record(
-			{
-				"chat.timeout": fc.integer({ min: 1000, max: 1_000_000 }),
-				"discovery.cacheTtl": fc.integer({ min: 0, max: 100_000 }),
-				"chat.promptCaching": fc.boolean(),
-				"ui.maskSecretInputs": fc.boolean(),
-				"usage.statusBar": fc.constantFrom("always", "alerts-only", "off"),
-				"models.parameters": fc.constant({ "gpt-*": { temperature: 0.5 } }),
-				"usage.alertThresholds": fc.constant([0.5, 0.9]),
-			},
-			{ requiredKeys: [] }
-		)
-		.map((state) => compact(state));
+	const nonServersStateArb = fc.record(
+		{
+			"chat.timeout": fc.integer({ min: 1000, max: 1_000_000 }),
+			"discovery.cacheTtl": fc.integer({ min: 0, max: 100_000 }),
+			"chat.promptCaching": fc.boolean(),
+			"ui.maskSecretInputs": fc.boolean(),
+			"usage.statusBar": fc.constantFrom("always", "alerts-only", "off"),
+			"models.parameters": fc.constant({ "gpt-*": { temperature: 0.5 } }),
+			"usage.alertThresholds": fc.constant([0.5, 0.9]),
+		},
+		{ requiredKeys: [], noNullPrototype: true }
+	);
 
 	test("applying the plan to an empty target reproduces the original configuration and wire behavior", async () => {
 		await fc.assert(
