@@ -88,7 +88,7 @@ jobs:
       # into a venv under the job's temp directory and puts it first on PATH.
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          python-version: "3.13"
+          python-version: "3.15"
           activate-environment: true
           venv-path: ${{ runner.temp }}/gate-python
           enable-cache: false
