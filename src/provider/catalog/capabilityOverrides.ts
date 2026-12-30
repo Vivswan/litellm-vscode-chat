@@ -110,7 +110,9 @@ function endpointFrom(fields: EffectiveCapabilityFields): Endpoint {
 
 /**
  * The Configure Model schema from the effective fields and the `_picker` menus: the reasoning gate decides whether the
- * Thinking Effort menu exists, and the parameters resolution (the same cached one requests read) supplies the menus.
+ * Thinking Effort menu exists, and the parameters resolution (the same cached one requests read) supplies the menus. A
+ * model with no control resolves no parameters here: nothing of theirs could reach its schema, and a serve pass walks
+ * every model.
  */
 function configurationSchemaFrom(
 	opts: CapabilityOverrideOptions,
@@ -118,12 +120,14 @@ function configurationSchemaFrom(
 	rawModelId: string,
 	fields: EffectiveCapabilityFields
 ): Pick<PreAttachModelInfo, "configurationSchema"> {
+	if (!reasoningGate(fields)) {
+		return {};
+	}
 	const { picker, forcedParams } = opts.resolution.resolveParameters(serverId, rawModelId, {
 		globalParameters: opts.globalParameters,
 		entryParameters: opts.entryParameters,
 	});
-	const levels = reasoningGate(fields) ? effectiveReasoningLevels(fields) : undefined;
-	const schema = pickerSchema(levels, picker, endpointFrom(fields), forcedParams);
+	const schema = pickerSchema(effectiveReasoningLevels(fields), picker, endpointFrom(fields), forcedParams);
 	return schema === undefined ? {} : { configurationSchema: schema };
 }
 
