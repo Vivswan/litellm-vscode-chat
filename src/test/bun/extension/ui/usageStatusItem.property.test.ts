@@ -186,8 +186,8 @@ function oracle(
 }
 
 describe("extension/ui renderUsageStatus properties", () => {
-	test("hidden exactly per the documented rules; otherwise the worst fresh ratio shows literally", () => {
-		fc.assert(
+	test("hidden exactly per the documented rules; otherwise the worst fresh ratio shows literally", async () => {
+		await fc.assert(
 			fc.property(scenarioArb, ({ states, thresholds, mode, pollIntervalMs, nowMs }) => {
 				const view = renderUsageStatus(states, nowMs, pollIntervalMs, POLLING_OFF_WINDOW_MS, thresholds, mode, "$");
 				const { worst, severity } = oracle(states, nowMs, pollIntervalMs, thresholds);
@@ -207,12 +207,12 @@ describe("extension/ui renderUsageStatus properties", () => {
 		);
 	});
 
-	test("severity escalates at the usable thresholds only: warning at the lowest, error at the highest, single-threshold lists alarm directly", () => {
+	test("severity escalates at the usable thresholds only: warning at the lowest, error at the highest, single-threshold lists alarm directly", async () => {
 		// Self-enforcing coverage: the boundary arm must actually land runs with worst EXACTLY on a usable threshold,
 		// and the warning band must fire.
 		let boundaryHits = 0;
 		let warnings = 0;
-		fc.assert(
+		await fc.assert(
 			fc.property(scenarioArb, ({ states, thresholds, pollIntervalMs, nowMs }) => {
 				const view = renderUsageStatus(states, nowMs, pollIntervalMs, POLLING_OFF_WINDOW_MS, thresholds, "always", "$");
 				const { worst, lowest, highest, severity } = oracle(states, nowMs, pollIntervalMs, thresholds);
@@ -255,14 +255,14 @@ describe("extension/ui renderUsageStatus properties", () => {
 		}
 	});
 
-	test("adding stale or budget-less servers never changes visibility, the number, or the severity", () => {
+	test("adding stale or budget-less servers never changes visibility, the number, or the severity", async () => {
 		const spoilerArb = fc.constantFrom<"stale" | "no-key" | "endpoint-error" | "no-spend">(
 			"stale",
 			"no-key",
 			"endpoint-error",
 			"no-spend"
 		);
-		fc.assert(
+		await fc.assert(
 			fc.property(
 				scenarioArb,
 				fc.array(fc.tuple(anyServerArb, spoilerArb), { minLength: 1, maxLength: 3 }),
@@ -313,8 +313,8 @@ describe("extension/ui renderUsageStatus properties", () => {
 		);
 	});
 
-	test("the tooltip carries the expected line count for the server set", () => {
-		fc.assert(
+	test("the tooltip carries the expected line count for the server set", async () => {
+		await fc.assert(
 			fc.property(scenarioArb, ({ states, thresholds, mode, pollIntervalMs, nowMs }) => {
 				const view = renderUsageStatus(states, nowMs, pollIntervalMs, POLLING_OFF_WINDOW_MS, thresholds, mode, "$");
 				if (view === "hidden") {

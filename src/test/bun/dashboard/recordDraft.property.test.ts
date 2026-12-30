@@ -96,8 +96,8 @@ const hostileGroups = fc.array(
 const hostileRows = fc.array(fc.record({ name: hostileText, valueText: hostileText }), { maxLength: 6 });
 
 describe("dashboard/recordDraft round-trip properties", () => {
-	test("clean modelParameters records parse clean and reassemble unchanged", () => {
-		fc.assert(
+	test("clean modelParameters records parse clean and reassemble unchanged", async () => {
+		await fc.assert(
 			fc.property(modelParametersRecord, (raw) => {
 				const value = JSON.parse(JSON.stringify(raw)) as Record<string, Record<string, unknown>>;
 				const parse = parseGroups(toGroups(value));
@@ -108,8 +108,8 @@ describe("dashboard/recordDraft round-trip properties", () => {
 		);
 	});
 
-	test("clean modelCapabilities records parse clean and reassemble unchanged", () => {
-		fc.assert(
+	test("clean modelCapabilities records parse clean and reassemble unchanged", async () => {
+		await fc.assert(
 			fc.property(capabilityRecord, (value) => {
 				const parse = parseCapabilityGroups(toCapabilityGroups(value));
 				assert.ok(parse.ok, "the clean domain must parse clean");
@@ -124,8 +124,8 @@ describe("dashboard/recordDraft round-trip properties", () => {
 		);
 	});
 
-	test("clean header records parse clean and reassemble with their scalar types intact", () => {
-		fc.assert(
+	test("clean header records parse clean and reassemble with their scalar types intact", async () => {
+		await fc.assert(
 			fc.property(headersRecord, (value) => {
 				const parse = parseHeaderRows(toHeaderRows(value));
 				assert.ok(parse.ok, "the clean domain must parse clean");
@@ -165,11 +165,11 @@ const observedKeySet = fc.option(
 );
 
 describe("dashboard/recordDraft advisory-hint coupling properties", () => {
-	test("the editor's live unknown-key hints equal the host filter's surviving diagnostics, record for record", () => {
+	test("the editor's live unknown-key hints equal the host filter's surviving diagnostics, record for record", async () => {
 		// The twice-implemented boundary: the host path (lintCapabilityRecords ->
 		// filterUnrecognizedKeyDiagnostics) and the editor path must hint the same (record key, field key) set, or live
 		// drafts drift from what the Diagnostics tab shows after the save.
-		fc.assert(
+		await fc.assert(
 			fc.property(advisoryRecordMap, observedKeySet, (record, observed) => {
 				const value = JSON.parse(JSON.stringify(record)) as Record<string, Record<string, unknown>>;
 				const hostHinted = filterUnrecognizedKeyDiagnostics(lintCapabilityRecords(value), observed)
@@ -203,8 +203,8 @@ describe("dashboard/recordDraft advisory-hint coupling properties", () => {
 });
 
 describe("dashboard/recordDraft hostile-input properties", () => {
-	test("hostile drafts never throw and never touch Object.prototype", () => {
-		fc.assert(
+	test("hostile drafts never throw and never touch Object.prototype", async () => {
+		await fc.assert(
 			fc.property(hostileGroups, hostileRows, (groups, rows) => {
 				const before = Object.getOwnPropertyNames(Object.prototype).sort();
 

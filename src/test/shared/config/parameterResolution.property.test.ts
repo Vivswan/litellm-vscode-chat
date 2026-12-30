@@ -255,14 +255,14 @@ const SIDES: readonly EndpointSide[] = [
 
 suite("shared/config parameterResolution equivalence properties", () => {
 	for (const side of SIDES) {
-		test(`the inspector projection and the ${side.endpoint} body builder agree under the full chain, runtime options included`, () => {
+		test(`the inspector projection and the ${side.endpoint} body builder agree under the full chain, runtime options included`, async () => {
 			// What would drift silently: the projection and each builder read PROVIDER_OWNED_KEYS for their endpoint, and
 			// only this pairing proves that a row the inspector shows as sent is a key the body carries, and a not-sent row
 			// one it drops, across the whole chain. The picker is no input of the projection: its spelling per endpoint and
 			// its place in the chain are the request builders' own tests' and the HTTP contract suites'.
 			const runtimeArb = fc.option(paramRecord, { nil: undefined });
 			const scenarios = scenarioArb.map((s) => ({ ...s, endpoint: side.endpoint }));
-			fc.assert(
+			await fc.assert(
 				fc.property(scenarios, runtimeArb, (s, modelOptions) => {
 					// The transport side, exactly as chatClient.send composes it: the shared merge, the shared max_tokens
 					// chain, then the pass-through body build over config, runtime, and forced sources.
@@ -329,7 +329,7 @@ suite("shared/config parameterResolution equivalence properties", () => {
 
 	test("the live-configuration read feeds the resolver exactly its normalized record", async () => {
 		await fc.assert(
-			fc.asyncProperty(scenarioArb, async (s) => {
+			fc.property(scenarioArb, async (s) => {
 				const viaConfig = await withConfig({ "models.parameters": s.globalParameters as Record<string, unknown> }, () =>
 					resolveModelParameters({
 						rawModelId: s.rawModelId,

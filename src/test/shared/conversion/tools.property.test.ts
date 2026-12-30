@@ -67,8 +67,8 @@ function assertToolDefInvariants(def: OpenAIFunctionToolDef): void {
 }
 
 suite("shared/tools convertTools properties", () => {
-	test("never throws and always yields wire-safe sanitized definitions", () => {
-		fc.assert(
+	test("never throws and always yields wire-safe sanitized definitions", async () => {
+		await fc.assert(
 			fc.property(fc.array(toolShaped, { maxLength: 5 }), (tools) => {
 				const result = convertTools(asOptions(tools as unknown as vscode.LanguageModelChatTool[]));
 				if (tools.length === 0) {
@@ -87,8 +87,8 @@ suite("shared/tools convertTools properties", () => {
 		);
 	});
 
-	test("every wire name maps back to a host name that re-sanitizes to it, and a wire name is its own wire name", () => {
-		fc.assert(
+	test("every wire name maps back to a host name that re-sanitizes to it, and a wire name is its own wire name", async () => {
+		await fc.assert(
 			fc.property(fc.array(toolShaped, { minLength: 1, maxLength: 6 }), (tools) => {
 				const out = convertTools(asOptions(tools as vscode.LanguageModelChatTool[]));
 				assert.ok(out);
@@ -103,8 +103,8 @@ suite("shared/tools convertTools properties", () => {
 		);
 	});
 
-	test("schema sanitization is idempotent", () => {
-		fc.assert(
+	test("schema sanitization is idempotent", async () => {
+		await fc.assert(
 			fc.property(schemaShaped, (schema) => {
 				const once = convertTools(
 					asOptions([{ name: "t", description: "", inputSchema: schema } as vscode.LanguageModelChatTool])
@@ -125,8 +125,8 @@ suite("shared/tools convertTools properties", () => {
 		);
 	});
 
-	test("required tool mode targets the sanitized name of a sole tool", () => {
-		fc.assert(
+	test("required tool mode targets the sanitized name of a sole tool", async () => {
+		await fc.assert(
 			fc.property(fc.string({ maxLength: 90 }), (name) => {
 				const result = convertTools(
 					asOptions(

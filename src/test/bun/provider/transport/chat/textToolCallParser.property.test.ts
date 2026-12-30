@@ -25,8 +25,7 @@ type Segment = TextSegment | CallSegment | NoiseSegment;
 
 /** Call event stripped of its seq counter; text events coalesced. Comparable across parser instances. */
 type NormalizedEvent =
-	| { type: "text"; text: string }
-	| { type: "call"; name: string | undefined; index: number | undefined; args: string };
+	{ type: "text"; text: string } | { type: "call"; name: string | undefined; index: number | undefined; args: string };
 
 const nameChar = fc.constantFrom(..."abgtXZ049_-.");
 const toolName = fc.string({ unit: nameChar, minLength: 1, maxLength: 8 });
@@ -140,8 +139,8 @@ function normalize(events: TextParseEvent[]): NormalizedEvent[] {
 }
 
 describe("provider/textToolCallParser chunking invariance properties", () => {
-	test("arbitrary chunking yields the same event sequence as one-shot parsing", () => {
-		fc.assert(
+	test("arbitrary chunking yields the same event sequence as one-shot parsing", async () => {
+		await fc.assert(
 			fc.property(scenario, ({ segments, cuts }) => {
 				const full = segments.map(renderSegment).join("");
 				const whole = normalize(parseAll([full]));
@@ -195,7 +194,7 @@ describe("provider/textToolCallParser chunking invariance properties", () => {
 		}
 	});
 
-	test("truncated streams parse identically chunked and one-shot, including the provisional call", () => {
+	test("truncated streams parse identically chunked and one-shot, including the provisional call", async () => {
 		const truncatedScenario = fc
 			.array(fc.oneof(textSegment, callSegment, noiseSegment), { maxLength: 6 })
 			.chain((segments) => {
@@ -207,7 +206,7 @@ describe("provider/textToolCallParser chunking invariance properties", () => {
 				});
 			});
 
-		fc.assert(
+		await fc.assert(
 			fc.property(truncatedScenario, ({ full, cutOff, cuts }) => {
 				const truncated = full.slice(0, cutOff);
 				const boundedCuts = cuts.map((c) => Math.min(c, truncated.length));
@@ -240,7 +239,7 @@ describe("provider/textToolCallParser chunking invariance properties", () => {
 		);
 	});
 
-	test("plain text free of complete control tokens round-trips byte-for-byte under arbitrary chunking", () => {
+	test("plain text free of complete control tokens round-trips byte-for-byte under arbitrary chunking", async () => {
 		const textScenario = fc.array(textSegment, { maxLength: 8 }).chain((segments) => {
 			const full = segments.map(renderSegment).join("");
 			return fc.record({
@@ -249,7 +248,7 @@ describe("provider/textToolCallParser chunking invariance properties", () => {
 			});
 		});
 
-		fc.assert(
+		await fc.assert(
 			fc.property(textScenario, ({ full, cuts }) => {
 				const events = parseAll(toChunks(full, cuts));
 				assert.ok(

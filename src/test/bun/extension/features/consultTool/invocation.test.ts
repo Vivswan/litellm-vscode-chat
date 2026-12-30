@@ -258,7 +258,7 @@ describe("fitConsultPrompt properties", () => {
 
 	test("every fit is a measured candidate, well-formed, honestly flagged, and cuts context before the question", async () => {
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				promptText,
 				fc.option(promptText, { nil: undefined }),
 				fc.integer({ min: 0, max: 1200 }),

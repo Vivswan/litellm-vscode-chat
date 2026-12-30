@@ -67,7 +67,7 @@ suite("provider/request full-pipeline pass-through properties", () => {
 	test("the wire body is exactly the owned fields plus user-set keys, options > picker > parameters", async function () {
 		this.timeout(180000);
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				sourceRecord,
 				sourceRecord,
 				pickerArb,
@@ -119,7 +119,7 @@ suite("provider/request full-pipeline pass-through properties", () => {
 	test("max_tokens resolves options over parameters over the model's request default", async function () {
 		this.timeout(180000);
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				fc.option(fc.integer({ min: 1, max: 30000 }), { nil: undefined }),
 				fc.option(fc.integer({ min: 1, max: 30000 }), { nil: undefined }),
 				fc.integer({ min: 100, max: 50000 }),

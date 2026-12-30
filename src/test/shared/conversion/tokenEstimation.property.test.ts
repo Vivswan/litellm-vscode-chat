@@ -134,9 +134,14 @@ const roleArb = fc.constantFrom(
 );
 
 const messagesArb = fc.array(
-	fc
-		.tuple(roleArb, fc.array(partArb, { maxLength: 6 }))
-		.map(([role, content]) => ({ role, content, name: undefined }) as vscode.LanguageModelChatRequestMessage),
+	fc.tuple(roleArb, fc.array(partArb, { maxLength: 6 })).map(
+		([role, content]) =>
+			({
+				role,
+				content,
+				name: undefined,
+			}) as vscode.LanguageModelChatRequestMessage
+	),
 	{ maxLength: 6 }
 );
 
@@ -185,7 +190,7 @@ suite("shared/conversion/tokenEstimation properties", () => {
 		setTextTokenCounting({ kind: "heuristic" });
 	});
 
-	test("the text the estimate prices is exactly the text conversion ships, segment by segment", () => {
+	test("the text the estimate prices is exactly the text conversion ships, segment by segment", async () => {
 		const priced: string[] = [];
 		setTextTokenCounting({
 			kind: "tokenizer",
@@ -195,7 +200,7 @@ suite("shared/conversion/tokenEstimation properties", () => {
 			},
 		});
 		try {
-			fc.assert(
+			await fc.assert(
 				fc.property(messagesArb, gatesArb, (messages, gates) => {
 					priced.length = 0;
 					estimateMessagesTokens(messages, gates);
@@ -215,8 +220,8 @@ suite("shared/conversion/tokenEstimation properties", () => {
 		}
 	});
 
-	test("estimation is total and finite on hostile part shapes", () => {
-		fc.assert(
+	test("estimation is total and finite on hostile part shapes", async () => {
+		await fc.assert(
 			fc.property(messagesArb, gatesArb, (messages, gates) => {
 				const estimate = estimateMessagesTokens(messages, gates);
 				assert.ok(Number.isFinite(estimate) && estimate >= 0, `estimate must be a finite count, got ${estimate}`);

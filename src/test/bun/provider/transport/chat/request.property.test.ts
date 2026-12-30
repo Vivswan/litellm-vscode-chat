@@ -35,8 +35,8 @@ const MESSAGES: OpenAIChatMessage[] = [{ role: "user", content: "hi" }];
 const BASE_KEYS: ReadonlySet<string> = new Set(["model", "messages", "stream", "stream_options", "max_tokens"]);
 
 describe("provider/request buildRequestBody ownership properties", () => {
-	test("owned and underscore keys never pass through; everything else does, options over config over params", () => {
-		fc.assert(
+	test("owned and underscore keys never pass through; everything else does, options over config over params", async () => {
+		await fc.assert(
 			fc.property(
 				sourceRecord,
 				sourceRecord,

@@ -380,8 +380,8 @@ const terminalEventShaped = fc.record(
 );
 
 describe("provider/transport/responses parseResponsesEvent totality properties", () => {
-	test("never throws, and narrows nothing from any payload that is no record", () => {
-		fc.assert(
+	test("never throws, and narrows nothing from any payload that is no record", async () => {
+		await fc.assert(
 			fc.property(fc.oneof(fc.anything({}), fc.jsonValue()), (raw) => {
 				const result = parseResponsesEvent(raw);
 				if (!isPlainRecord(raw)) {
@@ -394,8 +394,8 @@ describe("provider/transport/responses parseResponsesEvent totality properties",
 		);
 	});
 
-	test("event-shaped records with fuzzed field values narrow to the handled contract or to nothing, never throw", () => {
-		fc.assert(
+	test("event-shaped records with fuzzed field values narrow to the handled contract or to nothing, never throw", async () => {
+		await fc.assert(
 			fc.property(eventShaped, (raw) => {
 				assertNarrowing(raw, parseResponsesEvent(raw));
 			}),
@@ -403,8 +403,8 @@ describe("provider/transport/responses parseResponsesEvent totality properties",
 		);
 	});
 
-	test("output item events keep each item kind's own fields and the wire's discriminator", () => {
-		fc.assert(
+	test("output item events keep each item kind's own fields and the wire's discriminator", async () => {
+		await fc.assert(
 			fc.property(itemEventShaped, (raw) => {
 				assertNarrowing(raw, parseResponsesEvent(raw));
 			}),
@@ -412,8 +412,8 @@ describe("provider/transport/responses parseResponsesEvent totality properties",
 		);
 	});
 
-	test("terminal events keep the usage counts, the incomplete reason, and every output position", () => {
-		fc.assert(
+	test("terminal events keep the usage counts, the incomplete reason, and every output position", async () => {
+		await fc.assert(
 			fc.property(terminalEventShaped, (raw) => {
 				assertNarrowing(raw, parseResponsesEvent(raw));
 			}),

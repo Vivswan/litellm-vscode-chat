@@ -116,8 +116,8 @@ function expectedLongContextCosts(
 }
 
 suite("provider/discovery payload parsing properties", () => {
-	test("parseModelInfoItem and isLiteLLMModelItem are total over arbitrary JSON", () => {
-		fc.assert(
+	test("parseModelInfoItem and isLiteLLMModelItem are total over arbitrary JSON", async () => {
+		await fc.assert(
 			fc.property(fc.jsonValue(), (payload) => {
 				parseModelInfoItem(payload);
 				isLiteLLMModelItem(payload);
@@ -126,8 +126,8 @@ suite("provider/discovery payload parsing properties", () => {
 		);
 	});
 
-	test("every cost field on a mapped model_info entry is a usable cost or absent", () => {
-		fc.assert(
+	test("every cost field on a mapped model_info entry is a usable cost or absent", async () => {
+		await fc.assert(
 			fc.property(tieredRecord, fc.dictionary(fc.constantFrom(...WIRE_COST_FIELDS), costValue), (tiered, base) => {
 				const parsed = parseModelInfoItem({ model_name: "m", model_info: { ...tiered.record, ...base } });
 				const mapped = mapModelInfoEntry(expectDefined(parsed));
@@ -139,8 +139,8 @@ suite("provider/discovery payload parsing properties", () => {
 		);
 	});
 
-	test("long-context costs come from the lowest usable threshold; lookalike keys never participate", () => {
-		fc.assert(
+	test("long-context costs come from the lowest usable threshold; lookalike keys never participate", async () => {
+		await fc.assert(
 			fc.property(tieredRecord, (tiered) => {
 				const parsed = parseModelInfoItem({ model_name: "m", model_info: tiered.record });
 				const mapped = mapModelInfoEntry(expectDefined(parsed));
@@ -176,8 +176,8 @@ suite("provider/discovery /v1/models normalization properties", () => {
 		.tuple(fc.string({ minLength: 1, maxLength: 24 }), fc.array(wireProviderArb, { maxLength: 4 }))
 		.map(([id, providers]) => ({ id, providers }));
 
-	test("cost fields re-narrow to usable or absent under arbitrary pass-through noise", () => {
-		fc.assert(
+	test("cost fields re-narrow to usable or absent under arbitrary pass-through noise", async () => {
+		await fc.assert(
 			fc.property(rawModelArb, (raw) => {
 				const model = normalizeModelItem(raw, noLog);
 				assert.strictEqual(model.id, raw.id);
@@ -254,7 +254,7 @@ suite("provider/discovery fetchModels payload properties", () => {
 			http.get(MODELS_URL, () => HttpResponse.json({ data: [] }))
 		);
 		await fc.assert(
-			fc.asyncProperty(payloadArb, async (entries) => {
+			fc.property(payloadArb, async (entries) => {
 				servedEntries = entries;
 				const { models } = await fetchModels(makeRequest());
 

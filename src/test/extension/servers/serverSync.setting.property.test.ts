@@ -363,8 +363,8 @@ function expectedAcceptedIndices(raw: readonly unknown[]): number[] {
 }
 
 suite("extension/servers/serverSync setting parser properties (nested shape)", () => {
-	test("parsing is total, deterministic, and never mutates its input", () => {
-		fc.assert(
+	test("parsing is total, deterministic, and never mutates its input", async () => {
+		await fc.assert(
 			// fc.clone yields two structurally identical instances, so the mutation check compares against a pristine
 			// twin instead of a structuredClone (which would normalize null-prototype objects).
 			fc.property(fc.clone(fc.oneof(rawSettingArb, fc.jsonValue(), fc.anything()), 2), ([raw, pristine]) => {
@@ -386,8 +386,8 @@ suite("extension/servers/serverSync setting parser properties (nested shape)", (
 		);
 	});
 
-	test("acceptance matches the independently restated grammar; misconfigured entries are reported, never parsed", () => {
-		fc.assert(
+	test("acceptance matches the independently restated grammar; misconfigured entries are reported, never parsed", async () => {
+		await fc.assert(
 			fc.property(rawSettingArb, (raw) => {
 				const { entries } = parseServersSetting(raw);
 				const reports = serverSettingReports(raw);
@@ -429,13 +429,13 @@ suite("extension/servers/serverSync setting parser properties (nested shape)", (
 		);
 	});
 
-	test("parse -> serialize -> parse is a fixed point with no problems", () => {
+	test("parse -> serialize -> parse is a fixed point with no problems", async () => {
 		// Self-enforcing coverage: the round trip must actually see accepted entries, the oauth form, and oauth
 		// companions - not just empty lists.
 		let acceptedTotal = 0;
 		let oauthForms = 0;
 		let oauthCompanions = 0;
-		fc.assert(
+		await fc.assert(
 			fc.property(rawSettingArb, (raw) => {
 				const { entries } = parseServersSetting(raw);
 				acceptedTotal += entries.length;
@@ -461,9 +461,9 @@ suite("extension/servers/serverSync setting parser properties (nested shape)", (
 		}
 	});
 
-	test("group args stay byte-stable across the round trip and never carry extension-side fields", () => {
+	test("group args stay byte-stable across the round trip and never carry extension-side fields", async () => {
 		const canonicalKeys = ["name", "vendor", "baseUrl", "label", ...OPTIONAL_ENTRY_FIELDS.map((field) => field.id)];
-		fc.assert(
+		await fc.assert(
 			fc.property(rawSettingArb, storedArb, (raw, stored) => {
 				const { entries } = parseServersSetting(raw);
 				const reparsed = parseServersSetting(entries.map(serializeEntry)).entries;

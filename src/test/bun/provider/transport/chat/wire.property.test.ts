@@ -299,8 +299,8 @@ const chunkShaped = fc.record(
 );
 
 describe("provider/wire parseChunk totality properties", () => {
-	test("never throws and returns undefined exactly for non-record input", () => {
-		fc.assert(
+	test("never throws and returns undefined exactly for non-record input", async () => {
+		await fc.assert(
 			fc.property(fc.oneof(fc.anything({}), fc.jsonValue()), (raw) => {
 				const result = parseChunk(raw);
 				assert.equal(
@@ -316,8 +316,8 @@ describe("provider/wire parseChunk totality properties", () => {
 		);
 	});
 
-	test("chunk-shaped records with fuzzed field values always narrow to the chunk contract", () => {
-		fc.assert(
+	test("chunk-shaped records with fuzzed field values always narrow to the chunk contract", async () => {
+		await fc.assert(
 			fc.property(chunkShaped, (raw) => {
 				const result = parseChunk(raw);
 				assert.ok(result !== undefined, "record input must produce a chunk");

@@ -15,8 +15,8 @@ const SEED = resolveFuzzSeed();
  */
 
 /**
- * Header-name-ish keys. fast-check 4's default string unit is ASCII-only, so the "binary" arm is what supplies unicode,
- * lone surrogates, and control characters.
+ * Header-name-ish keys. fast-check's default string unit is ASCII-only, so the "binary" arm is what supplies unicode
+ * and control characters.
  */
 const tokenChar = fc.constantFrom(..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'*+-.^_`|~");
 const headerNameArb = fc.oneof(
@@ -40,8 +40,8 @@ const headerValueArb = fc.oneof(
 const headersRecordArb = fc.dictionary(headerNameArb, headerValueArb, { maxKeys: 8 });
 
 suite("shared/config/settings normalizeCustomHeaders properties", () => {
-	test("never throws, over JSON values and arbitrary values alike", () => {
-		fc.assert(
+	test("never throws, over JSON values and arbitrary values alike", async () => {
+		await fc.assert(
 			fc.property(fc.oneof(fc.jsonValue(), fc.anything()), (raw) => {
 				normalizeCustomHeaders(raw);
 			}),
@@ -49,8 +49,8 @@ suite("shared/config/settings normalizeCustomHeaders properties", () => {
 		);
 	});
 
-	test("every output entry is a sendable header: token name, safe key, valid value", () => {
-		fc.assert(
+	test("every output entry is a sendable header: token name, safe key, valid value", async () => {
+		await fc.assert(
 			fc.property(headersRecordArb, (raw) => {
 				const headers = normalizeCustomHeaders(raw);
 				for (const [name, value] of Object.entries(headers)) {
@@ -64,8 +64,8 @@ suite("shared/config/settings normalizeCustomHeaders properties", () => {
 		);
 	});
 
-	test("normalization is idempotent", () => {
-		fc.assert(
+	test("normalization is idempotent", async () => {
+		await fc.assert(
 			fc.property(headersRecordArb, (raw) => {
 				const once = normalizeCustomHeaders(raw);
 				assert.deepStrictEqual(normalizeCustomHeaders(once), once);

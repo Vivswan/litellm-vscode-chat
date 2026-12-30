@@ -330,8 +330,8 @@ function assertAdvertisesEffective(info: PreAttachModelInfo, effective: Effectiv
 }
 
 suite("provider/catalog capabilityOverrides properties", () => {
-	test("every served model advertises exactly the resolver's effective capabilities on every pass", () => {
-		fc.assert(
+	test("every served model advertises exactly the resolver's effective capabilities on every pass", async () => {
+		await fc.assert(
 			fc.property(scenario, (s) => {
 				const { infos } = buildModelInfos(s.items, SERVER, s.serverCount, () => {});
 				const served = applyCapabilityOverrides(infos, SERVER, s.opts);
@@ -343,8 +343,8 @@ suite("provider/catalog capabilityOverrides properties", () => {
 		);
 	});
 
-	test("application is idempotent: a second pass changes nothing", () => {
-		fc.assert(
+	test("application is idempotent: a second pass changes nothing", async () => {
+		await fc.assert(
 			fc.property(scenario, (s) => {
 				const { infos } = buildModelInfos(s.items, SERVER, s.serverCount, () => {});
 				const once = applyCapabilityOverrides(infos, SERVER, s.opts);
@@ -355,8 +355,8 @@ suite("provider/catalog capabilityOverrides properties", () => {
 		);
 	});
 
-	test("declared models resolve over the declared baseline, stay inert against discovered IDs, and never collide", () => {
-		fc.assert(
+	test("declared models resolve over the declared baseline, stay inert against discovered IDs, and never collide", async () => {
+		await fc.assert(
 			fc.property(scenario, (s) => {
 				const { infos } = buildModelInfos(s.items, SERVER, s.serverCount, () => {});
 				const served = applyCapabilityOverrides(infos, SERVER, s.opts);
@@ -376,11 +376,11 @@ suite("provider/catalog capabilityOverrides properties", () => {
 		);
 	});
 
-	test("every mint stamps the raw ID its exposed ID was built from", () => {
+	test("every mint stamps the raw ID its exposed ID was built from", async () => {
 		// The fail-closed replacement for the retired exposed-ID inverter's round-trip property: re-minting the exposed
 		// ID from the stamped raw ID must reproduce it exactly, so a mint that stamps the wrong ID (say m.id on a
 		// ":cheapest" variant) fails here instead of routing chat requests to a model the proxy rejects.
-		fc.assert(
+		await fc.assert(
 			fc.property(scenario, (s) => {
 				const { infos } = buildModelInfos(s.items, SERVER, s.serverCount, () => {});
 				const served = applyCapabilityOverrides(infos, SERVER, s.opts);

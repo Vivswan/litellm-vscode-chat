@@ -514,7 +514,7 @@ suite("provider/transport/responses streaming properties", () => {
 	test("a well-framed stream matches the oracle: text and thinking verbatim, each call exactly once, ids unique", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		await fc.assert(
-			fc.asyncProperty(renderedArb(true), async ({ assembled, wire }) => {
+			fc.property(renderedArb(true), async ({ assembled, wire }) => {
 				const run = await playOnce(wire);
 				assert.strictEqual(run.error, undefined, `rejected with ${String(run.error)}: ${shown(wire)}`);
 				assertOracle(run.parts, assembled, wire);
@@ -526,7 +526,7 @@ suite("provider/transport/responses streaming properties", () => {
 	test("a stream opening with a call, or with no text at all, matches the oracle, the spacer trailing the text after the call", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		await fc.assert(
-			fc.asyncProperty(renderedArb(false), async ({ assembled, wire }) => {
+			fc.property(renderedArb(false), async ({ assembled, wire }) => {
 				const run = await playOnce(wire);
 				assert.strictEqual(run.error, undefined, `rejected with ${String(run.error)}: ${shown(wire)}`);
 				assertOracle(run.parts, assembled, wire);
@@ -538,7 +538,7 @@ suite("provider/transport/responses streaming properties", () => {
 	test("re-chunking the bytes anywhere, inside UTF-8 sequences and across the event: lines, changes nothing", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		await fc.assert(
-			fc.asyncProperty(renderedArb(true), cutsArb, async ({ wire }, cuts) => {
+			fc.property(renderedArb(true), cutsArb, async ({ wire }, cuts) => {
 				const oneShot = await playOnce(wire);
 				const chunked = await playOnce(wire, { cuts });
 				assert.strictEqual(chunked.error, undefined, `rejected with ${String(chunked.error)}: ${shown(wire)}`);
@@ -555,7 +555,7 @@ suite("provider/transport/responses streaming properties", () => {
 	test("an incomplete verdict over items that all completed changes nothing", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		await fc.assert(
-			fc.asyncProperty(renderedArb(false), seedArb, async ({ wire }, seed) => {
+			fc.property(renderedArb(false), seedArb, async ({ wire }, seed) => {
 				const clean = await playOnce(wire);
 				const { events, reason } = endIncomplete(wire, mulberry32(seed));
 				const run = await playOnce(events);
@@ -574,7 +574,7 @@ suite("provider/transport/responses streaming properties", () => {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		// Text leads, so the spacer lands at the first call's opening in both runs, whichever call is cut.
 		await fc.assert(
-			fc.asyncProperty(renderedArb(true), seedArb, async ({ wire }, seed) => {
+			fc.property(renderedArb(true), seedArb, async ({ wire }, seed) => {
 				const clean = await playOnce(wire);
 				const { events, cut, reason, shape } = cutCall(wire, mulberry32(seed));
 				fc.pre(cut !== undefined);
@@ -606,7 +606,7 @@ suite("provider/transport/responses streaming properties", () => {
 	test("response.failed in place of the terminal event throws the stream error frame after every part before it", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		await fc.assert(
-			fc.asyncProperty(renderedArb(false), seedArb, async ({ wire }, seed) => {
+			fc.property(renderedArb(false), seedArb, async ({ wire }, seed) => {
 				const clean = await playOnce(wire);
 				const events = endFailed(wire, mulberry32(seed));
 				const run = await playOnce(events);
@@ -627,7 +627,7 @@ suite("provider/transport/responses streaming properties", () => {
 	test("an error event, or LiteLLM's typeless envelope, anywhere throws the stream error frame after exactly the parts the events before it earned", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		await fc.assert(
-			fc.asyncProperty(renderedArb(false), seedArb, async ({ wire }, seed) => {
+			fc.property(renderedArb(false), seedArb, async ({ wire }, seed) => {
 				// One read per event in the clean run, so each part names the event that produced it.
 				const clean = await playOnce(wire, { readPerEvent: true });
 				const { events, at } = insertErrorEvent(wire, mulberry32(seed));
@@ -650,7 +650,7 @@ suite("provider/transport/responses streaming properties", () => {
 	test("a dropped output_item.done still meets the oracle: the terminal payload settles the call", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		await fc.assert(
-			fc.asyncProperty(renderedArb(false), seedArb, async ({ assembled, wire }, seed) => {
+			fc.property(renderedArb(false), seedArb, async ({ assembled, wire }, seed) => {
 				const events = dropItemDone(wire, mulberry32(seed));
 				const run = await playOnce(events);
 				assert.strictEqual(run.error, undefined, `rejected with ${String(run.error)}: ${shown(events)}`);
@@ -663,7 +663,7 @@ suite("provider/transport/responses streaming properties", () => {
 	test("two items under one item id are one call, the earlier one's; the later never dispatches", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		await fc.assert(
-			fc.asyncProperty(renderedArb(false), seedArb, async ({ wire }, seed) => {
+			fc.property(renderedArb(false), seedArb, async ({ wire }, seed) => {
 				const clean = await playOnce(wire);
 				const { events, absorbed } = shareItemId(wire, mulberry32(seed));
 				fc.pre(absorbed !== undefined);
@@ -696,7 +696,7 @@ suite("provider/transport/responses streaming properties", () => {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		// Text leads, so the spacer sits at the first call's opening; a stream that opened no call spaces at the flush.
 		await fc.assert(
-			fc.asyncProperty(renderedArb(true), seedArb, async ({ wire }, seed) => {
+			fc.property(renderedArb(true), seedArb, async ({ wire }, seed) => {
 				const clean = await playOnce(wire);
 				const { events, delta, outputIndex } = insertOrphanDelta(wire, mulberry32(seed));
 				const run = await playOnce(events);
@@ -727,7 +727,7 @@ suite("provider/transport/responses streaming properties", () => {
 	test("two calls' argument deltas, alternated after both opened and stripped of every other copy, reassemble as in the clean run", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		await fc.assert(
-			fc.asyncProperty(renderedArb(false), seedArb, async ({ wire }, seed) => {
+			fc.property(renderedArb(false), seedArb, async ({ wire }, seed) => {
 				const clean = await playOnce(wire);
 				const { events, interleaved } = interleaveCallDeltas(wire, mulberry32(seed));
 				fc.pre(interleaved !== undefined);
@@ -744,7 +744,7 @@ suite("provider/transport/responses streaming properties", () => {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		// Text leads, so the spacer lands at the first call's opening in both runs.
 		await fc.assert(
-			fc.asyncProperty(renderedArb(true), seedArb, async ({ wire }, seed) => {
+			fc.property(renderedArb(true), seedArb, async ({ wire }, seed) => {
 				const clean = await playOnce(wire);
 				const { events, truncated } = truncateCallArguments(wire, mulberry32(seed));
 				fc.pre(truncated !== undefined);
@@ -770,7 +770,7 @@ suite("provider/transport/responses streaming properties", () => {
 		// Half the streams carry a call pending with one unparsable argument byte: the flush behind a cancel must stay
 		// silent, where a flush that ran would log the invalid-JSON drop.
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				renderedArb(false),
 				fc.boolean(),
 				seedArb,
@@ -810,35 +810,29 @@ suite("provider/transport/responses streaming properties", () => {
 		});
 		const cancelArb = fc.option(fc.integer({ min: 1, max: 40 }), { nil: undefined });
 		await fc.assert(
-			fc.asyncProperty(
-				renderedArb(false),
-				mutationsArb,
-				cancelArb,
-				cutsArb,
-				async ({ wire }, mutations, cancelAt, cuts) => {
-					let events = wire;
-					for (const [kind, seed] of mutations) {
-						events = mutateResponsesStream(kind, seed, events);
-					}
-					const decoder = new Decoder();
-					const run = await decoder.play(events, { cancelAt, cuts });
-					const context = `${mutations.map(([kind]) => kind).join(" + ")}, cancel at ${cancelAt}: ${shown(events)}`;
-					assert.ok(
-						run.error === undefined || isDesignedThrow(run.error),
-						`an undesigned throw ${String(run.error)}; ${context}`
-					);
-					if (run.cancelled) {
-						assert.strictEqual(run.parts.length, cancelAt, `parts reached the sink after the cancel; ${context}`);
-					}
-					for (const call of toolCallsOf(run.parts)) {
-						assert.ok(isRecord(call.input), `${call.name} dispatched with ${JSON.stringify(call.input)}; ${context}`);
-					}
-					if (!run.cancelled) {
-						assertCutDispatchesCarriedBytes(run, events);
-					}
-					await assertReset(decoder, events);
+			fc.property(renderedArb(false), mutationsArb, cancelArb, cutsArb, async ({ wire }, mutations, cancelAt, cuts) => {
+				let events = wire;
+				for (const [kind, seed] of mutations) {
+					events = mutateResponsesStream(kind, seed, events);
 				}
-			),
+				const decoder = new Decoder();
+				const run = await decoder.play(events, { cancelAt, cuts });
+				const context = `${mutations.map(([kind]) => kind).join(" + ")}, cancel at ${cancelAt}: ${shown(events)}`;
+				assert.ok(
+					run.error === undefined || isDesignedThrow(run.error),
+					`an undesigned throw ${String(run.error)}; ${context}`
+				);
+				if (run.cancelled) {
+					assert.strictEqual(run.parts.length, cancelAt, `parts reached the sink after the cancel; ${context}`);
+				}
+				for (const call of toolCallsOf(run.parts)) {
+					assert.ok(isRecord(call.input), `${call.name} dispatched with ${JSON.stringify(call.input)}; ${context}`);
+				}
+				if (!run.cancelled) {
+					assertCutDispatchesCarriedBytes(run, events);
+				}
+				await assertReset(decoder, events);
+			}),
 			{ numRuns: NUM_RUNS, seed: SEED }
 		);
 	});

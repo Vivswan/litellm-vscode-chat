@@ -146,7 +146,7 @@ suite("provider/streaming SSE framing properties", () => {
 	test("a well-framed stream matches the oracle: text and thinking verbatim, each call exactly once, ids unique", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		await fc.assert(
-			fc.asyncProperty(framingEventsArb, async (events) => {
+			fc.property(framingEventsArb, async (events) => {
 				const assembled = assemble(events);
 				const rendered = `${[...renderLines(assembled.chunks), "data: [DONE]"].join("\n")}\n`;
 				const { parts } = await runBytes([encode(rendered)]);
@@ -179,22 +179,18 @@ suite("provider/streaming SSE framing properties", () => {
 	test("re-chunking the bytes anywhere, including inside UTF-8 sequences, changes nothing", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		await fc.assert(
-			fc.asyncProperty(
-				framingEventsArb,
-				fc.array(fc.nat({ max: 0xffff }), { maxLength: 12 }),
-				async (events, offsets) => {
-					const assembled = assemble(events);
-					const rendered = `${[...renderLines(assembled.chunks), "data: [DONE]"].join("\n")}\n`;
-					const bytes = encode(rendered);
-					const oneShot = await runBytes([bytes]);
-					const chunked = await runBytes(cutAt(bytes, offsets));
-					assert.deepStrictEqual(
-						descriptorsOf(chunked.parts),
-						descriptorsOf(oneShot.parts),
-						"re-chunked stream diverged"
-					);
-				}
-			),
+			fc.property(framingEventsArb, fc.array(fc.nat({ max: 0xffff }), { maxLength: 12 }), async (events, offsets) => {
+				const assembled = assemble(events);
+				const rendered = `${[...renderLines(assembled.chunks), "data: [DONE]"].join("\n")}\n`;
+				const bytes = encode(rendered);
+				const oneShot = await runBytes([bytes]);
+				const chunked = await runBytes(cutAt(bytes, offsets));
+				assert.deepStrictEqual(
+					descriptorsOf(chunked.parts),
+					descriptorsOf(oneShot.parts),
+					"re-chunked stream diverged"
+				);
+			}),
 			{ numRuns: NUM_RUNS, seed: SEED }
 		);
 	});
@@ -202,7 +198,7 @@ suite("provider/streaming SSE framing properties", () => {
 	test("CRLF line endings produce the same parts as LF", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		await fc.assert(
-			fc.asyncProperty(framingEventsArb, async (events) => {
+			fc.property(framingEventsArb, async (events) => {
 				const assembled = assemble(events);
 				const lines = [...renderLines(assembled.chunks), "data: [DONE]"];
 				const lf = await runBytes([encode(`${lines.join("\n")}\n`)]);
@@ -221,7 +217,7 @@ suite("provider/streaming SSE framing properties", () => {
 			{ minLength: 1, maxLength: 6 }
 		);
 		await fc.assert(
-			fc.asyncProperty(framingEventsArb, junkArb, async (events, junk) => {
+			fc.property(framingEventsArb, junkArb, async (events, junk) => {
 				const assembled = assemble(events);
 				const lines = [...renderLines(assembled.chunks), "data: [DONE]"];
 				const base = await runBytes([encode(`${lines.join("\n")}\n`)]);
@@ -261,7 +257,7 @@ suite("provider/streaming SSE framing properties", () => {
 	test("a truncated final frame is dropped without corrupting what came before it", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		await fc.assert(
-			fc.asyncProperty(framingEventsArb, fc.nat({ max: 12 }), async (events, cutBack) => {
+			fc.property(framingEventsArb, fc.nat({ max: 12 }), async (events, cutBack) => {
 				const assembled = assemble(events);
 				const lines = [...renderLines(assembled.chunks), "data: [DONE]"];
 				const full = await runBytes([encode(`${lines.join("\n")}\n`)]);
@@ -279,7 +275,7 @@ suite("provider/streaming SSE framing properties", () => {
 	test("extra [DONE] frames after the end are idempotent", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		await fc.assert(
-			fc.asyncProperty(framingEventsArb, fc.integer({ min: 1, max: 3 }), async (events, extras) => {
+			fc.property(framingEventsArb, fc.integer({ min: 1, max: 3 }), async (events, extras) => {
 				const assembled = assemble(events);
 				const lines = [...renderLines(assembled.chunks), "data: [DONE]"];
 				const base = await runBytes([encode(`${lines.join("\n")}\n`)]);
@@ -302,7 +298,7 @@ suite("provider/streaming SSE framing properties", () => {
 			{ maxLength: 10 }
 		);
 		await fc.assert(
-			fc.asyncProperty(garbageArb, async (byteChunks) => {
+			fc.property(garbageArb, async (byteChunks) => {
 				try {
 					await runBytes(byteChunks);
 				} catch (e) {

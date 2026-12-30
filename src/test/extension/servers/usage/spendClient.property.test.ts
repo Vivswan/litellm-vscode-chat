@@ -216,7 +216,7 @@ suite("extension/servers/usage spendClient payload properties", () => {
 		);
 		const client = spendClient();
 		await fc.assert(
-			fc.asyncProperty(rollupPayloadArb, async (payload) => {
+			fc.property(rollupPayloadArb, async (payload) => {
 				served = payload;
 				const key = await client.fetchKeyInfo(connection);
 				const user = await client.fetchUserInfo(connection);
@@ -234,7 +234,7 @@ suite("extension/servers/usage spendClient payload properties", () => {
 		mswServer.use(http.get(DAILY_ACTIVITY_URL, () => HttpResponse.json(served as never)));
 		const client = spendClient();
 		await fc.assert(
-			fc.asyncProperty(dailyPayloadArb, async (payload) => {
+			fc.property(dailyPayloadArb, async (payload) => {
 				served = payload;
 				const daily = await client.fetchDailyActivity(connection, WINDOW);
 
@@ -284,7 +284,7 @@ suite("extension/servers/usage spendClient payload properties", () => {
 		);
 		const client = spendClient();
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				fc.oneof(
 					fc.constantFrom(`${MARKER}`, `not json ${MARKER}`, `<html>${MARKER}</html>`, `{"broken": ${MARKER}`, ""),
 					fc.string({ maxLength: 40 }).map((prefix) => `${prefix}${MARKER}`),
@@ -340,7 +340,7 @@ suite("extension/servers/usage spendClient payload properties", () => {
 			return thrown;
 		};
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				fc.oneof(
 					fc.constantFrom(400, 401, 403, 404, 405, 451),
 					fc.integer({ min: 400, max: 499 }).filter((status) => status !== 407)
@@ -394,8 +394,8 @@ suite("extension/servers/usage spendClient payload properties", () => {
 });
 
 suite("extension/servers/usage usageUnavailabilityOf properties", () => {
-	test("the verdict is a pure function of status and the oauth marker; everything else stays transient", () => {
-		fc.assert(
+	test("the verdict is a pure function of status and the oauth marker; everything else stays transient", async () => {
+		await fc.assert(
 			fc.property(
 				fc.option(fc.integer({ min: 100, max: 599 }), { nil: undefined }),
 				fc.constantFrom<RequestError["kind"]>("auth", "http", "network", "timeout"),
@@ -422,8 +422,8 @@ suite("extension/servers/usage usageUnavailabilityOf properties", () => {
 		);
 	});
 
-	test("non-RequestError values never classify as permanently unavailable, however duck-typed", () => {
-		fc.assert(
+	test("non-RequestError values never classify as permanently unavailable, however duck-typed", async () => {
+		await fc.assert(
 			fc.property(
 				fc.oneof(
 					fc.anything(),

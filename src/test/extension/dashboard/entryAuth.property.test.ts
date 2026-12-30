@@ -76,8 +76,8 @@ function usableFields(fields: Fields): Partial<Record<OptionalEntryFieldId, stri
 }
 
 suite("extension/dashboard/entryAuth: assemble -> parse round trip", () => {
-	test("every pairing-legal combination parses back to exactly its usable fields", () => {
-		fc.assert(
+	test("every pairing-legal combination parses back to exactly its usable fields", async () => {
+		await fc.assert(
 			fc.property(fieldsArb, resolvesArb, (fields, resolves) => {
 				const assembled = assembleEntryAuth(fields, resolves);
 				const failure = expectedFailure(fields, resolves);
@@ -107,8 +107,8 @@ suite("extension/dashboard/entryAuth: assemble -> parse round trip", () => {
 		);
 	});
 
-	test("no assembler output carries a secret the strip cannot remove", () => {
-		fc.assert(
+	test("no assembler output carries a secret the strip cannot remove", async () => {
+		await fc.assert(
 			fc.property(fieldsArb, resolvesArb, (fields, resolves) => {
 				const assembled = assembleEntryAuth(fields, resolves);
 				if (assembled.failure !== undefined) {

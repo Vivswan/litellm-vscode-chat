@@ -78,8 +78,8 @@ const directiveValueArb = fc.oneof(
 );
 
 describe("shared/config marking-directive equivalence", () => {
-	test("_inheritable, _force, and _fallback rule identically: same marks, same diagnoses, same order", () => {
-		fc.assert(
+	test("_inheritable, _force, and _fallback rule identically: same marks, same diagnoses, same order", async () => {
+		await fc.assert(
 			fc.property(fieldsArb, directiveValueArb, (fields, value) => {
 				const reference = inheritableRuling(fields, value);
 				assert.deepStrictEqual(forceRuling(fields, value), reference);

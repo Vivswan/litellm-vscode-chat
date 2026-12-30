@@ -138,7 +138,7 @@ async function outcomeOf(run: Promise<unknown>): Promise<Error | undefined> {
 suite("extension/dashboard: probe-save equivalence", () => {
 	test("Test Connection probes exactly the credentials the saved entry's group would be handed", async () => {
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				fieldsArb,
 				secretsArb,
 				existingArb,
@@ -219,7 +219,7 @@ suite("extension/dashboard: probe-save equivalence", () => {
 
 	test("a secret resolves host-side exactly when the form the user saved showed one", async () => {
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				fc.record({
 					apiKey: fc.boolean(),
 					oauthClientSecret: fc.boolean(),

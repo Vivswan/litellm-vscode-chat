@@ -72,8 +72,8 @@ function strictestContext(standalones: readonly TokenConstraints[]): number {
 }
 
 suite("provider/discovery deployment merge properties", () => {
-	test("merged token constraints: the output is the reporters' strictest figure under the other windows, the context their strictest window, the input budget derives under the merged output, the request default never exceeds a deployment's own", () => {
-		fc.assert(
+	test("merged token constraints: the output is the reporters' strictest figure under the other windows, the context their strictest window, the input budget derives under the merged output, the request default never exceeds a deployment's own", async () => {
+		await fc.assert(
 			fc.property(fc.array(modelInfoArb, { minLength: 1, maxLength: 5 }), (infos) => {
 				const deployments = infos.map((modelInfo) =>
 					mapModelInfoEntry(expectDefined(parseModelInfoItem({ model_name: "balanced", model_info: modelInfo })))
@@ -110,10 +110,10 @@ suite("provider/discovery deployment merge properties", () => {
 		);
 	});
 
-	test("group entries' output is the reporting routes' strictest figure under the other windows, and their input budget derives under the merged output", () => {
+	test("group entries' output is the reporting routes' strictest figure under the other windows, and their input budget derives under the merged output", async () => {
 		// Registration aggregates and the untooled base entry collapse through the same collapseTokenLimits home as
 		// deployment merging, so an inline formula (the shipped context-minus-output bug) fails here.
-		fc.assert(
+		await fc.assert(
 			fc.property(fc.array(providerArb, { minLength: 1, maxLength: 5 }), (providers) => {
 				const first = expectDefined(providers[0]);
 				const { infos } = buildModelInfos(
@@ -157,7 +157,7 @@ suite("provider/discovery expectedFailures retry properties", () => {
 	test("expected endpoints get one attempt, unexpected ones the full budget, per endpoint", async () => {
 		const expectedArb = fc.record({ modelInfo: fc.boolean(), modelListing: fc.boolean() });
 		await fc.assert(
-			fc.asyncProperty(expectedArb, fc.boolean(), fc.boolean(), async (expected, infoFails, listingFails) => {
+			fc.property(expectedArb, fc.boolean(), fc.boolean(), async (expected, infoFails, listingFails) => {
 				mswServer.resetHandlers();
 				const attempts = { info: 0, models: 0 };
 				mswServer.use(
