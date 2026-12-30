@@ -331,8 +331,8 @@ describe("shared/config recordResolution inheritance fuzzer", () => {
 	const paramsScenario = scenarioArb(FIELD_POOL, "_force");
 	const capsScenario = scenarioArb(CAP_FIELD_POOL, "_fallback");
 
-	test("the parameters chain equals the naive oracle: fields, writers, and markings", () => {
-		fc.assert(
+	test("the parameters chain equals the naive oracle: fields, writers, and markings", async () => {
+		await fc.assert(
 			fc.property(paramsScenario, ({ id, records }) => {
 				const layer = resolveParameterLayer(id, records);
 				const engine = engineView(layer.fields, "_force");
@@ -348,8 +348,8 @@ describe("shared/config recordResolution inheritance fuzzer", () => {
 		);
 	});
 
-	test("the capabilities chain equals the naive oracle: fields, writers, and fallback markings", () => {
-		fc.assert(
+	test("the capabilities chain equals the naive oracle: fields, writers, and fallback markings", async () => {
+		await fc.assert(
 			fc.property(capsScenario, ({ id, records }) => {
 				const engine = engineView(resolveCapabilityLayer(id, records).fields, "_fallback");
 				assert.deepStrictEqual(engine, naiveResolve(id, records, "_fallback"));
@@ -358,8 +358,8 @@ describe("shared/config recordResolution inheritance fuzzer", () => {
 		);
 	});
 
-	test("a barrier winner resolves to exactly its own fields; an exclusive winner only to own plus named literals", () => {
-		fc.assert(
+	test("a barrier winner resolves to exactly its own fields; an exclusive winner only to own plus named literals", async () => {
+		await fc.assert(
 			fc.property(paramsScenario, ({ id, records }) => {
 				const chain = naiveChain(id, records);
 				const winnerKey = chain[chain.length - 1];
@@ -412,8 +412,8 @@ describe("shared/config resolutionTable equivalence", () => {
 			}))
 	);
 
-	test("table parameters == direct resolution; repeats hit the memo; changed inputs recompute", () => {
-		fc.assert(
+	test("table parameters == direct resolution; repeats hit the memo; changed inputs recompute", async () => {
+		await fc.assert(
 			fc.property(paramsScenario, paramsScenario, ({ id, records }, second) => {
 				const table = new ModelResolutionTable();
 				const inputs = { globalParameters: records, entryParameters: second.records };
@@ -445,8 +445,8 @@ describe("shared/config resolutionTable equivalence", () => {
 		);
 	});
 
-	test("table capabilities == direct resolution, memoized and invalidated the same way", () => {
-		fc.assert(
+	test("table capabilities == direct resolution, memoized and invalidated the same way", async () => {
+		await fc.assert(
 			fc.property(capsScenario, capsScenario, serverDeclaredArb, ({ id, records }, second, serverDeclared) => {
 				const table = new ModelResolutionTable();
 				const inputs = {
@@ -502,15 +502,18 @@ describe("shared/config resolutionTable equivalence", () => {
 		assert.notStrictEqual(table.resolveParameters("kept", "model-512", inputs), young, "clear drops everything");
 	});
 
-	test("a catalog whose data swaps behind a stable facade still invalidates the cached capabilities", () => {
+	test("a catalog whose data swaps behind a stable facade still invalidates the cached capabilities", async () => {
 		// The real store keeps one lookup object and swaps its inner snapshot on refresh, so the table must judge the
 		// catalog by its ANSWERS.
-		fc.assert(
+		await fc.assert(
 			fc.property(capsScenario, serverDeclaredArb, ({ id, records }, serverDeclared) => {
 				const table = new ModelResolutionTable();
 				let contextFromCatalog = 11111;
 				const facade = {
-					byExactId: () => ({ kind: "not-found" }) as const,
+					byExactId: () =>
+						({
+							kind: "not-found",
+						}) as const,
 					byRawModelId: (rawId: string) =>
 						rawId === id
 							? ({ kind: "found", id: `imp/${id}`, fields: { context_length: contextFromCatalog } } as const)

@@ -79,12 +79,7 @@ function pillTone(
  * rendered pill words equal the table's, verdict by covered verdict.
  */
 export type ServerPillWord =
-	| "Connected"
-	| "Sync issue"
-	| "Error"
-	| "Not checked"
-	| "Expected failure"
-	| "Misconfigured";
+	"Connected" | "Sync issue" | "Error" | "Not checked" | "Expected failure" | "Misconfigured";
 
 /**
  * Words only, no hover tips: the pill sits inside the disclosure button, and a focusable tip wrapper inside a button is

@@ -92,15 +92,10 @@ interface DashboardServerConfig extends NonSecretOptionalFields {
  *   The webview derives every badge from this union -> a new member fails compilation until its presentation exists
  */
 export type InactiveEntryNotice =
-	| "entry-params-inactive"
-	| "entry-capabilities-inactive"
-	| "entry-headers-inactive"
-	| "entry-api-version-inactive";
+	"entry-params-inactive" | "entry-capabilities-inactive" | "entry-headers-inactive" | "entry-api-version-inactive";
 
 export type DeclaredServerNotice =
-	| InactiveEntryNotice
-	| "expected-failures-nothing-declared"
-	| "non-chat-modes-skipped";
+	InactiveEntryNotice | "expected-failures-nothing-declared" | "non-chat-modes-skipped";
 
 /** Classifications and labels only, never free text. */
 export type ExternalServerProvenance =
@@ -544,11 +539,7 @@ export interface StringListSetting {
  * whole but is not JSON, the floor a payload too small to trust, `network error` everything else.
  */
 export type CatalogRefreshFailure =
-	| "network error"
-	| "timeout"
-	| "unparseable response"
-	| `HTTP ${number}`
-	| `payload below the ${number}-model floor`;
+	"network error" | "timeout" | "unparseable response" | `HTTP ${number}` | `payload below the ${number}-model floor`;
 
 /** The models.openRouterCatalog row's status; `lastFailure` stands until the next successful refresh. */
 export interface CatalogStatusView {

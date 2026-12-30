@@ -27,8 +27,7 @@ export type OpenAIChatRole = "system" | "user" | "assistant" | "tool";
  * tool use keeps its signed thinking context.
  */
 export type OpenAIThinkingBlock =
-	| { type: "thinking"; thinking: string; signature: string }
-	| { type: "redacted_thinking"; data: string };
+	{ type: "thinking"; thinking: string; signature: string } | { type: "redacted_thinking"; data: string };
 
 /**
  * Content is required; the block-array form exists for multimodal user input and for promptCache.ts's marker

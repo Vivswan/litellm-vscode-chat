@@ -431,7 +431,7 @@ suite("provider/catalog/groupModels", () => {
 			}
 		});
 
-		test("property: one injective encoding covers every identity component the old namespaces guarded (seed-pinned)", () => {
+		test("property: one injective encoding covers every identity component the old namespaces guarded (seed-pinned)", async () => {
 			// Ground truth is component-wise equality, independent of any string encoding, so an encoding flaw that let
 			// two different identities serialize identically would fail here. Small domains make component collisions
 			// common, so both directions get real coverage: equal components must share an ID, and ANY differing
@@ -489,7 +489,7 @@ suite("provider/catalog/groupModels", () => {
 					(b.oauth ? oauthCredentialFingerprint(b.oauth) : null) &&
 				(a.virtualKey?.header ?? null) === (b.virtualKey?.header ?? null) &&
 				(a.virtualKey?.value ?? null) === (b.virtualKey?.value ?? null);
-			fc.assert(
+			await fc.assert(
 				fc.property(serverArb, serverArb, (a, b) => {
 					assert.strictEqual(
 						groupClientId(a) === groupClientId(b),

@@ -112,10 +112,7 @@ export function estimateMessagesTokens(
 
 /** Every content part a Responses input message or function call output can carry. */
 type ResponsesContentPart =
-	| ResponseInputContent
-	| ResponseFunctionCallOutputItem
-	| ResponseOutputText
-	| ResponseOutputRefusal;
+	ResponseInputContent | ResponseFunctionCallOutputItem | ResponseOutputText | ResponseOutputRefusal;
 
 /** The same per-media figures as the chat blocks: the estimate is endpoint-neutral by construction. */
 function responsesContentPartTokens(part: ResponsesContentPart): number {

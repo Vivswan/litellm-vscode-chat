@@ -129,10 +129,10 @@ const NORMALIZED_FIELDS = [
 ] as const satisfies readonly ServerFormField[];
 
 describe("dashboard/serverForm save-bar properties", () => {
-	test("an active secret counts as changed exactly when the directive Save assembles differs from the baseline's", () => {
+	test("an active secret counts as changed exactly when the directive Save assembles differs from the baseline's", async () => {
 		// Zero discards and dense whitespace coverage on the field the apiKey form always saves, whatever the secret
 		// draft holds.
-		fc.assert(
+		await fc.assert(
 			fc.property(secretDraft, secretDraft, (nowSecret, wasSecret) => {
 				const side = (apiKey: SecretFieldDraft): FormSide => ({
 					authForm: "apiKey",
@@ -152,10 +152,10 @@ describe("dashboard/serverForm save-bar properties", () => {
 		);
 	});
 
-	test("across arbitrary auth forms, every secret counts exactly when its saved directive differs", () => {
+	test("across arbitrary auth forms, every secret counts exactly when its saved directive differs", async () => {
 		// Inactive fields demote to keep/clear in the intent; the count must read the same demotion. Blocked drafts
 		// save nothing, so they are outside the claim and discarded.
-		fc.assert(
+		await fc.assert(
 			fc.property(formSide, formSide, (nowSide, wasSide) => {
 				const now = buildDraft(nowSide);
 				const was = buildDraft(wasSide);
@@ -174,11 +174,11 @@ describe("dashboard/serverForm save-bar properties", () => {
 		);
 	});
 
-	test("across arbitrary auth forms, every normalized non-secret field counts exactly when its saved value differs", () => {
+	test("across arbitrary auth forms, every normalized non-secret field counts exactly when its saved value differs", async () => {
 		// The exact claim of the fix: a raw draft comparison over-counts padded or inactive-leftover text here, and an
 		// over-normalized one would under-count a real edit. Blocked drafts save nothing and are outside the claim,
 		// so they are discarded.
-		fc.assert(
+		await fc.assert(
 			fc.property(nonSecretDraft, nonSecretDraft, (now, was) => {
 				const nowParse = parseServerForm(now);
 				const wasParse = parseServerForm(was);

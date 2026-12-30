@@ -88,8 +88,8 @@ function messageText(message: OpenAIChatMessage): string {
 }
 
 describe("shared/promptCache properties", () => {
-	test("never emits more than four cache_control markers", () => {
-		fc.assert(
+	test("never emits more than four cache_control markers", async () => {
+		await fc.assert(
 			fc.property(requestArb, (request) => {
 				assert.ok(countMarkers(applyPromptCacheBreakpoints(request)) <= 4);
 			}),
@@ -97,8 +97,8 @@ describe("shared/promptCache properties", () => {
 		);
 	});
 
-	test("preserves message count, order, roles, text, and unmarked messages verbatim", () => {
-		fc.assert(
+	test("preserves message count, order, roles, text, and unmarked messages verbatim", async () => {
+		await fc.assert(
 			fc.property(requestArb, (request) => {
 				const result = applyPromptCacheBreakpoints(request);
 				assert.strictEqual(result.messages.length, request.messages.length);
@@ -120,8 +120,8 @@ describe("shared/promptCache properties", () => {
 		);
 	});
 
-	test("is idempotent: a second application changes nothing", () => {
-		fc.assert(
+	test("is idempotent: a second application changes nothing", async () => {
+		await fc.assert(
 			fc.property(requestArb, (request) => {
 				const once = applyPromptCacheBreakpoints(request);
 				const twice = applyPromptCacheBreakpoints({ messages: once.messages, tools: once.tools });
@@ -131,8 +131,8 @@ describe("shared/promptCache properties", () => {
 		);
 	});
 
-	test("never mutates its input", () => {
-		fc.assert(
+	test("never mutates its input", async () => {
+		await fc.assert(
 			fc.property(requestArb, (request) => {
 				// structuredClone both sides: fast-check records carry a null prototype, which deepStrictEqual would
 				// otherwise flag.

@@ -11,11 +11,7 @@ export type DataPartPosition = "user" | "assistant" | "toolResult";
  * either way the part is dropped before the request is built.
  */
 export type DataPartWireForm =
-	| { form: "image" }
-	| { form: "pdf" }
-	| { form: "audio"; format: "wav" | "mp3" }
-	| { form: "text" }
-	| { form: "none" };
+	{ form: "image" } | { form: "pdf" } | { form: "audio"; format: "wav" | "mp3" } | { form: "text" } | { form: "none" };
 
 /**
  * Capability gates resolved from the model: the registered imageInput capability and the LiteLLM audio-input modality.

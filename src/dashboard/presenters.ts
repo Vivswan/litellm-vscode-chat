@@ -760,8 +760,7 @@ export function settingScopeLabel(scope: SettingScope): string {
 }
 
 export type ParsedJsonValue =
-	| { readonly ok: true; readonly value: unknown }
-	| { readonly ok: false; readonly error: string };
+	{ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly error: string };
 
 /** Invalid input is a validation error, never a silent guess. */
 export function parseJsonValue(text: string): ParsedJsonValue {

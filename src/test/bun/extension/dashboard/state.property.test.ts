@@ -250,8 +250,8 @@ const validRequest: fc.Arbitrary<RawRequest> = fc.constantFrom(...METHODS).chain
 const junkValue: fc.Arbitrary<unknown> = fc.constantFrom(Number.NaN, [], { unexpected: [] });
 
 describe("extension/dashboard/state webview request schema properties", () => {
-	test("parseDashboardRequest is total over arbitrary values", () => {
-		fc.assert(
+	test("parseDashboardRequest is total over arbitrary values", async () => {
+		await fc.assert(
 			fc.property(fc.oneof(fc.jsonValue(), fc.anything()), (input) => {
 				const request = parseDashboardRequest(input);
 				const directive = secretDirectiveSchema.safeParse(input);
@@ -262,8 +262,8 @@ describe("extension/dashboard/state webview request schema properties", () => {
 		);
 	});
 
-	test("every method's well-formed request parses, echoing the method and id", () => {
-		fc.assert(
+	test("every method's well-formed request parses, echoing the method and id", async () => {
+		await fc.assert(
 			fc.property(validRequest, (request) => {
 				const parsed = parseDashboardRequest(request);
 				if (!parsed.success) {
@@ -276,13 +276,13 @@ describe("extension/dashboard/state webview request schema properties", () => {
 		);
 	});
 
-	test("a single mutation of a valid request is refused", () => {
+	test("a single mutation of a valid request is refused", async () => {
 		// The corpus replays first: every request a past fuzz run found accepted stays refused after the generators or
 		// the mutation model change.
 		for (const entry of REFUSED_DASHBOARD_REQUESTS) {
 			assert.strictEqual(parseDashboardRequest(entry.request).success, false, `corpus entry ${entry.name}`);
 		}
-		fc.assert(
+		await fc.assert(
 			fc.property(
 				validRequest,
 				fc.constantFrom("unknown-key", "wrong-type", "oversized-token"),
@@ -372,8 +372,8 @@ const directiveCandidate: fc.Arbitrary<Record<string, unknown>> = fc.oneof(
 );
 
 describe("extension/dashboard/state secret directive schema properties", () => {
-	test("secretDirectiveSchema admits exactly the documented shapes", () => {
-		fc.assert(
+	test("secretDirectiveSchema admits exactly the documented shapes", async () => {
+		await fc.assert(
 			fc.property(directiveCandidate, (candidate) => {
 				assert.strictEqual(secretDirectiveSchema.safeParse(candidate).success, isLegalDirective(candidate));
 			}),

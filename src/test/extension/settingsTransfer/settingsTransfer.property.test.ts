@@ -98,7 +98,8 @@ const blobArb: fc.Arbitrary<StoredServerSecrets> = fc
 	})
 	.map((blob) => compact(blob) as StoredServerSecrets);
 
-const blobsByLabelArb = fc.dictionary(fc.constantFrom(...LABEL_POOL), blobArb, { maxKeys: LABEL_POOL.length });
+// Keys widen to string: the tests index this dictionary by labels the parser returns as strings.
+const blobsByLabelArb = fc.dictionary(fc.constantFrom<string>(...LABEL_POOL), blobArb, { maxKeys: LABEL_POOL.length });
 
 /** Junk-heavy raw entries for the robustness sides (the same style as the setting parser's property suite). */
 const junkEntryArb = fc.oneof(
@@ -132,8 +133,8 @@ const junkEntryArb = fc.oneof(
 const junkServersArb = fc.array(junkEntryArb, { maxLength: 6 });
 
 suite("extension/settingsTransfer property: secret surgery", () => {
-	test("strip then materialize restores the parser's view; stripping never invents a diagnostic", () => {
-		fc.assert(
+	test("strip then materialize restores the parser's view; stripping never invents a diagnostic", async () => {
+		await fc.assert(
 			fc.property(fc.clone(junkServersArb, 2), ([rawEntries, pristine]) => {
 				for (let index = 0; index < rawEntries.length; index += 1) {
 					const raw = rawEntries[index];
@@ -202,7 +203,7 @@ suite("extension/settingsTransfer property: export -> import round trip", () => 
 
 	test("applying the plan to an empty target reproduces the original configuration and wire behavior", async () => {
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				nonServersStateArb,
 				fc.option(validServersArb, { nil: undefined }),
 				blobsByLabelArb,
@@ -301,7 +302,7 @@ suite("extension/settingsTransfer property: export -> import round trip", () => 
 
 	test("a self-import's collision flags agree with the engine's own args rendering", async () => {
 		await fc.assert(
-			fc.asyncProperty(validServersArb, blobsByLabelArb, async (servers, blobs) => {
+			fc.property(validServersArb, blobsByLabelArb, async (servers, blobs) => {
 				if (servers.length === 0) {
 					return;
 				}
@@ -343,14 +344,17 @@ suite("extension/settingsTransfer property: export -> import round trip", () => 
 });
 
 suite("extension/settingsTransfer property: snapshot restore", () => {
-	const settingsStateArb = fc.dictionary(fc.constantFrom(...ALL_SETTING_KEYS), fc.jsonValue({ maxDepth: 2 }), {
+	// Keys widen to string: the test indexes this dictionary by setting ids read back as strings.
+	const settingsStateArb = fc.dictionary(fc.constantFrom<string>(...ALL_SETTING_KEYS), fc.jsonValue({ maxDepth: 2 }), {
 		maxKeys: ALL_SETTING_KEYS.length,
 	});
-	const labelArb = fc.constantFrom(...LABEL_POOL, "renamed-imported", "brand-new");
+
+	// Widened to string: the blob dictionaries keyed by it are indexed by labels read back as strings.
+	const labelArb = fc.constantFrom<string>(...LABEL_POOL, "renamed-imported", "brand-new");
 
 	test("restore is an exact inverse over any divergent post-import state", async () => {
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				settingsStateArb,
 				fc.dictionary(labelArb, blobArb, { maxKeys: 4 }),
 				fc.array(labelArb, { maxLength: 6 }),
@@ -474,8 +478,8 @@ suite("extension/settingsTransfer property: merge invariants", () => {
 		return { appended, overwritten, skipped, dropped: incoming.length - kept.length };
 	}
 
-	test("resolveImportPlan holds the in-place/append/untouched invariants under arbitrary decisions", () => {
-		fc.assert(
+	test("resolveImportPlan holds the in-place/append/untouched invariants under arbitrary decisions", async () => {
+		await fc.assert(
 			fc.property(
 				fc.clone(fc.tuple(junkServersArb, junkServersArb), 2),
 				decisionSeedsArb,

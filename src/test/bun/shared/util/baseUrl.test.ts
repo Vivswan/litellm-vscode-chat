@@ -170,8 +170,8 @@ describe("shared/util/baseUrl properties", () => {
 
 	const VERSION_TAIL = /\/v\d+(?:(?:alpha|beta)\d*)?$/;
 
-	test("the default API root always ends in a version segment", () => {
-		fc.assert(
+	test("the default API root always ends in a version segment", async () => {
+		await fc.assert(
 			fc.property(urlArb, (url) => {
 				assert.ok(VERSION_TAIL.test(apiRootOf(url)), `apiRootOf(${url}) must end in a version segment`);
 			}),
@@ -179,8 +179,8 @@ describe("shared/util/baseUrl properties", () => {
 		);
 	});
 
-	test("a /v1/v1 tail never appears unless the input already carried it", () => {
-		fc.assert(
+	test("a /v1/v1 tail never appears unless the input already carried it", async () => {
+		await fc.assert(
 			fc.property(urlArb, (url) => {
 				if (!url.includes("/v1/v1")) {
 					assert.ok(!apiRootOf(url).endsWith("/v1/v1"), `apiRootOf(${url}) must not double the version`);
@@ -190,8 +190,8 @@ describe("shared/util/baseUrl properties", () => {
 		);
 	});
 
-	test("apiRootOf is idempotent", () => {
-		fc.assert(
+	test("apiRootOf is idempotent", async () => {
+		await fc.assert(
 			fc.property(urlArb, (url) => {
 				const once = apiRootOf(url);
 				assert.strictEqual(apiRootOf(once), once);
@@ -200,8 +200,8 @@ describe("shared/util/baseUrl properties", () => {
 		);
 	});
 
-	test("a trailing slash never changes the API root", () => {
-		fc.assert(
+	test("a trailing slash never changes the API root", async () => {
+		await fc.assert(
 			fc.property(urlArb, (url) => {
 				assert.strictEqual(apiRootOf(`${url}/`), apiRootOf(url));
 			}),
@@ -209,8 +209,8 @@ describe("shared/util/baseUrl properties", () => {
 		);
 	});
 
-	test("serverRootOf inverts apiRootOf: the API root and its input share a server root", () => {
-		fc.assert(
+	test("serverRootOf inverts apiRootOf: the API root and its input share a server root", async () => {
+		await fc.assert(
 			fc.property(urlArb, (url) => {
 				assert.strictEqual(serverRootOf(apiRootOf(url)), serverRootOf(url));
 			}),

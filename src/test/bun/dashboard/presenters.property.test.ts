@@ -19,8 +19,8 @@ const trimmedString = fc.string({ maxLength: 20 }).map((s) => s.trim());
 const headerScalar: fc.Arbitrary<HeaderScalar> = fc.oneof(fc.boolean(), finiteNumber, trimmedString);
 
 describe("dashboard/presenters JSON value properties", () => {
-	test("parseJsonValue inverts formatJsonValue over JSON values", () => {
-		fc.assert(
+	test("parseJsonValue inverts formatJsonValue over JSON values", async () => {
+		await fc.assert(
 			fc.property(fc.jsonValue(), (raw) => {
 				const value: unknown = JSON.parse(JSON.stringify(raw));
 				const parsed = parseJsonValue(formatJsonValue(value));
@@ -31,8 +31,8 @@ describe("dashboard/presenters JSON value properties", () => {
 		);
 	});
 
-	test("parseJsonValue never throws and every failure carries a non-empty error", () => {
-		fc.assert(
+	test("parseJsonValue never throws and every failure carries a non-empty error", async () => {
+		await fc.assert(
 			fc.property(fc.string(), (text) => {
 				const parsed = parseJsonValue(text);
 				if (!parsed.ok) {
@@ -43,8 +43,8 @@ describe("dashboard/presenters JSON value properties", () => {
 		);
 	});
 
-	test("whitespace-only input is always a validation error", () => {
-		fc.assert(
+	test("whitespace-only input is always a validation error", async () => {
+		await fc.assert(
 			fc.property(whitespaceOnly, (text) => {
 				assert.strictEqual(parseJsonValue(text).ok, false);
 			}),
@@ -54,8 +54,8 @@ describe("dashboard/presenters JSON value properties", () => {
 });
 
 describe("dashboard/presenters header value properties", () => {
-	test("parseHeaderValue inverts formatHeaderValue and preserves the scalar type", () => {
-		fc.assert(
+	test("parseHeaderValue inverts formatHeaderValue and preserves the scalar type", async () => {
+		await fc.assert(
 			fc.property(headerScalar, (value) => {
 				const roundTripped = parseHeaderValue(formatHeaderValue(value));
 				assert.strictEqual(typeof roundTripped, typeof value);
@@ -65,8 +65,8 @@ describe("dashboard/presenters header value properties", () => {
 		);
 	});
 
-	test("a string that spells a JSON scalar stays a string through the round trip", () => {
-		fc.assert(
+	test("a string that spells a JSON scalar stays a string through the round trip", async () => {
+		await fc.assert(
 			fc.property(fc.oneof(finiteNumber, fc.integer(), fc.boolean()), (scalar) => {
 				const text = String(scalar);
 				const roundTripped = parseHeaderValue(formatHeaderValue(text));
@@ -77,8 +77,8 @@ describe("dashboard/presenters header value properties", () => {
 		);
 	});
 
-	test("parseHeaderValue never throws and always returns a sendable scalar", () => {
-		fc.assert(
+	test("parseHeaderValue never throws and always returns a sendable scalar", async () => {
+		await fc.assert(
 			fc.property(fc.string(), (text) => {
 				const value = parseHeaderValue(text);
 				assert.ok(

@@ -299,8 +299,8 @@ function assertWirePaired(converted: WireMessage[]): void {
 }
 
 suite("shared/messages convertMessages properties", () => {
-	test("any history that passes validateRequest converts to wire-paired messages", () => {
-		fc.assert(
+	test("any history that passes validateRequest converts to wire-paired messages", async () => {
+		await fc.assert(
 			fc.property(fc.array(adversarialEventArb, { minLength: 1, maxLength: 8 }), (events) => {
 				const messages = buildAdversarialMessages(events);
 				let passed = true;
@@ -323,8 +323,8 @@ suite("shared/messages convertMessages properties", () => {
 		);
 	});
 
-	test("well-paired conversations convert without throwing and pass validation", () => {
-		fc.assert(
+	test("well-paired conversations convert without throwing and pass validation", async () => {
+		await fc.assert(
 			fc.property(fc.array(eventArb, { minLength: 1, maxLength: 8 }), (events) => {
 				const messages = buildMessages(events);
 				validateRequest(messages);
@@ -340,8 +340,8 @@ suite("shared/messages convertMessages properties", () => {
 		);
 	});
 
-	test("every tool result references an earlier assistant tool call", () => {
-		fc.assert(
+	test("every tool result references an earlier assistant tool call", async () => {
+		await fc.assert(
 			fc.property(fc.array(eventArb, { maxLength: 8 }), (events) => {
 				const converted = convertMessages(buildMessages(events), { imageInput: true }) as WireMessage[];
 				const seenCallIds = new Set<string>();
@@ -362,8 +362,8 @@ suite("shared/messages convertMessages properties", () => {
 		);
 	});
 
-	test("user text arrives verbatim and in order", () => {
-		fc.assert(
+	test("user text arrives verbatim and in order", async () => {
+		await fc.assert(
 			fc.property(fc.array(textArb, { minLength: 1, maxLength: 6 }), (texts) => {
 				const messages = texts.map((text) =>
 					message(vscode.LanguageModelChatMessageRole.User, [new vscode.LanguageModelTextPart(text)])
@@ -376,8 +376,8 @@ suite("shared/messages convertMessages properties", () => {
 		);
 	});
 
-	test("interleaved text and image parts keep their order as content blocks", () => {
-		fc.assert(
+	test("interleaved text and image parts keep their order as content blocks", async () => {
+		await fc.assert(
 			fc.property(fc.array(fc.boolean(), { minLength: 1, maxLength: 6 }), (isImageFlags) => {
 				const parts = isImageFlags.map((isImage, i) =>
 					isImage ? new vscode.LanguageModelDataPart(PNG_DATA, "image/png") : new vscode.LanguageModelTextPart(`t${i} `)
@@ -407,8 +407,8 @@ suite("shared/messages convertMessages properties", () => {
 		);
 	});
 
-	test("without imageInput no image_url block is ever produced and the text survives", () => {
-		fc.assert(
+	test("without imageInput no image_url block is ever produced and the text survives", async () => {
+		await fc.assert(
 			fc.property(fc.array(fc.boolean(), { minLength: 1, maxLength: 6 }), (isImageFlags) => {
 				const parts = isImageFlags.map((isImage, i) =>
 					isImage ? new vscode.LanguageModelDataPart(PNG_DATA, "image/png") : new vscode.LanguageModelTextPart(`t${i} `)

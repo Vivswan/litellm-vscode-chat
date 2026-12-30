@@ -138,8 +138,8 @@ const scenarioArb = modelIdArb.chain((id) =>
 );
 
 describe("shared/config modelMatcher fuzzer", () => {
-	test("the chain is exactly the intent-matching keys, totally ordered by the pairwise specificity rules", () => {
-		fc.assert(
+	test("the chain is exactly the intent-matching keys, totally ordered by the pairwise specificity rules", async () => {
+		await fc.assert(
 			fc.property(scenarioArb, ({ id, specs }) => {
 				const records = Object.fromEntries(specs.map((spec) => [spec.key, { key: spec.key }]));
 				const keyOrder = Object.keys(records);
@@ -177,8 +177,8 @@ describe("shared/config modelMatcher fuzzer", () => {
 		);
 	});
 
-	test("glob always outranks regex and everything valid outranks the catch-all, whatever matches", () => {
-		fc.assert(
+	test("glob always outranks regex and everything valid outranks the catch-all, whatever matches", async () => {
+		await fc.assert(
 			fc.property(scenarioArb, ({ id, specs }) => {
 				const records = Object.fromEntries(specs.map((spec) => [spec.key, {}]));
 				const byKey = new Map(specs.map((spec) => [spec.key, spec]));

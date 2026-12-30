@@ -544,7 +544,7 @@ function withoutCostFields(records: ModelCapabilitiesRecord | undefined): ModelC
 }
 
 suite("provider/catalog capability cross-layer properties", () => {
-	test("the core seven are independent of every non-core field: stripping them all changes no core outcome", () => {
+	test("the core seven are independent of every non-core field: stripping them all changes no core outcome", async () => {
 		// Stronger than extras-inertness (which only ADDS unknown keys): here every non-core field is REMOVED from both
 		// record layers and the server baseline, and the core-seven resolution, the output-limit provenance, and the
 		// directive outcome must not move. The open vocabulary is a conservative extension of the closed world along
@@ -572,7 +572,7 @@ suite("provider/catalog capability cross-layer properties", () => {
 						) as Partial<ServerCapabilityValues>,
 						defaultMaxTokens: serverDeclared.defaultMaxTokens,
 					};
-		fc.assert(
+		await fc.assert(
 			fc.property(resolverScenario, ({ input }) => {
 				const full = resolveModelCapabilities(input);
 				const stripped = resolveModelCapabilities({
@@ -589,8 +589,8 @@ suite("provider/catalog capability cross-layer properties", () => {
 		);
 	});
 
-	test("the effective view equals a naive full walk: every field, every level, exact provenance and shadows", () => {
-		fc.assert(
+	test("the effective view equals a naive full walk: every field, every level, exact provenance and shadows", async () => {
+		await fc.assert(
 			fc.property(resolverScenario, ({ input }) => {
 				const entry = resolveCapabilityLayer(input.rawModelId, input.entryCapabilities ?? {});
 				const global = resolveCapabilityLayer(input.rawModelId, input.globalCapabilities);
@@ -745,7 +745,7 @@ suite("provider/catalog capability cross-layer properties", () => {
 		);
 	});
 
-	test("unknown fields are inert at registration: injecting them changes no registration-consumed projection", () => {
+	test("unknown fields are inert at registration: injecting them changes no registration-consumed projection", async () => {
 		const extrasArb = fc
 			.tuple(fc.array(fc.tuple(extraFieldKeyArb, extraFieldValueArb), { minLength: 1, maxLength: 3 }), fc.boolean())
 			.map(([pairs, proto]) =>
@@ -754,7 +754,7 @@ suite("provider/catalog capability cross-layer properties", () => {
 					...(proto ? Object.entries(JSON.parse('{"__proto__": {"polluted": true}}') as Record<string, unknown>) : []),
 				])
 			);
-		fc.assert(
+		await fc.assert(
 			fc.property(seamScenario, extrasArb, (s, extras) => {
 				const inject = (records: ModelCapabilitiesRecord | undefined): ModelCapabilitiesRecord | undefined =>
 					records === undefined
@@ -806,7 +806,7 @@ suite("provider/catalog capability cross-layer properties", () => {
 		);
 	});
 
-	test("an extras-only configuration changes nothing: the served models equal the input models", () => {
+	test("an extras-only configuration changes nothing: the served models equal the input models", async () => {
 		// supports_pdf_input and supports_response_schema resolve and display but
 		// gate no registered artifact yet, so they ride with the unknown keys: a
 		// configuration touching only non-registration-consumed fields must not
@@ -824,7 +824,7 @@ suite("provider/catalog capability cross-layer properties", () => {
 					...(fallback !== undefined ? [[FALLBACK_DIRECTIVE, fallback] as const] : []),
 				])
 			);
-		fc.assert(
+		await fc.assert(
 			fc.property(
 				seamScenario,
 				fc.array(fc.record({ key: keySpecArb, record: extrasRecordArb }), { minLength: 1, maxLength: 3 }),
@@ -866,8 +866,8 @@ suite("provider/catalog capability cross-layer properties", () => {
 		);
 	});
 
-	test("pricing is catalog-invariant: swapping the whole catalog moves no pricing field on any served model", () => {
-		fc.assert(
+	test("pricing is catalog-invariant: swapping the whole catalog moves no pricing field on any served model", async () => {
+		await fc.assert(
 			fc.property(seamScenario, (s) => {
 				const { infos } = buildModelInfos(s.items, SERVER, s.serverCount, () => {});
 				const withCatalog = applyCapabilityOverrides(infos, SERVER, optsFor(s, s.catalog));
@@ -887,11 +887,11 @@ suite("provider/catalog capability cross-layer properties", () => {
 		);
 	});
 
-	test("the catalog never prices: no costs anywhere means no pricing, and unjustified pricing strips", () => {
+	test("the catalog never prices: no costs anywhere means no pricing, and unjustified pricing strips", async () => {
 		// Providers carry no costs at all - the post-ingest shape of both "the server declared nothing" and LiteLLM's
 		// 0/0 stamp, which discovery maps to undefined at the mapping sites (pinned in discovery.test.ts) - and every
 		// record is cost-stripped while the catalog stays rich: no served model may carry pricing.
-		fc.assert(
+		await fc.assert(
 			fc.property(seamScenario, fc.boolean(), (s, addDirective) => {
 				const costFree = (provider: LiteLLMProvider): LiteLLMProvider => ({
 					...provider,
@@ -966,14 +966,14 @@ suite("provider/catalog capability cross-layer properties", () => {
 		);
 	});
 
-	test("user costs beat server costs per field: served pricing derives from the field-wise merge exactly", () => {
+	test("user costs beat server costs per field: served pricing derives from the field-wise merge exactly", async () => {
 		const userCostsArb = fc
 			.uniqueArray(fc.tuple(fc.constantFrom<CostCapabilityField>(...COST_FIELD_NAMES), validCost), {
 				maxLength: 4,
 				selector: ([name]) => name,
 			})
 			.map((pairs) => Object.fromEntries(pairs) as DeclaredPerTokenCosts);
-		fc.assert(
+		await fc.assert(
 			fc.property(seamScenario, userCostsArb, (s, userCosts) => {
 				const opts: CapabilityOverrideOptions = {
 					globalCapabilities: withoutCostFields(s.globalCapabilities) ?? {},
@@ -1019,9 +1019,9 @@ suite("provider/catalog capability cross-layer properties", () => {
 		);
 	});
 
-	test("a user 0/0 pair prices as free; the server's 0/0 stamp prices as nothing", () => {
+	test("a user 0/0 pair prices as free; the server's 0/0 stamp prices as nothing", async () => {
 		const zero = fc.constantFrom(0, -0);
-		fc.assert(
+		await fc.assert(
 			fc.property(seamScenario, zero, zero, fc.boolean(), (s, zin, zout, userPair) => {
 				if (userPair) {
 					const opts: CapabilityOverrideOptions = {
@@ -1081,7 +1081,7 @@ suite("provider/catalog capability cross-layer properties", () => {
 		);
 	});
 
-	test("the resolution table equals the uncached walk across cache-invalidation sequences", () => {
+	test("the resolution table equals the uncached walk across cache-invalidation sequences", async () => {
 		const stepArb = fc.record({
 			server: fc.constantFrom("s1", "s2"),
 			// 0-2 hit the shared ID every config's records target; 3 misses.
@@ -1099,7 +1099,7 @@ suite("provider/catalog capability cross-layer properties", () => {
 			serverDeclareds: fc.array(serverDeclaredArb, { minLength: 3, maxLength: 3 }),
 			steps: fc.array(stepArb, { minLength: 1, maxLength: 10 }),
 		});
-		fc.assert(
+		await fc.assert(
 			fc.property(sequenceArb, ({ sharedId, extraId, specs, serverDeclareds, steps }) => {
 				// Every config's matchers, overlap, and implicit catalog entries are rebuilt around ONE shared ID, so
 				// switching configs between steps really changes what the queried model resolves to - the staleness a

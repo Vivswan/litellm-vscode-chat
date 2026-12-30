@@ -14,12 +14,7 @@ export interface ToolCallBuffer {
 
 /** Providers may send values beyond the OpenAI set. */
 type FinishReason =
-	| "stop"
-	| "length"
-	| "tool_calls"
-	| "content_filter"
-	| "function_call"
-	| (string & Record<never, never>);
+	"stop" | "length" | "tool_calls" | "content_filter" | "function_call" | (string & Record<never, never>);
 
 /** Structured thinking payload used by Anthropic-style providers. */
 export interface ThinkingBlock {

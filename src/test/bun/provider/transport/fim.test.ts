@@ -179,9 +179,9 @@ describe("provider/transport/fim properties", () => {
 		.array(fc.oneof(fc.string({ maxLength: 12 }), fc.constant("{prefix}"), fc.constant("{suffix}")), { maxLength: 8 })
 		.map((parts) => parts.join(""));
 
-	test("buildFimPrompt is total and its budgets and path choice hold for any input", () => {
+	test("buildFimPrompt is total and its budgets and path choice hold for any input", async () => {
 		let truncatedRuns = 0;
-		fc.assert(
+		await fc.assert(
 			fc.property(
 				contextArb,
 				contextArb,
@@ -209,8 +209,8 @@ describe("provider/transport/fim properties", () => {
 		assert.ok(truncatedRuns > 0, "the truncation branch must actually run, or the property is vacuous");
 	});
 
-	test("parseCompletionText never throws and answers string | undefined for any input", () => {
-		fc.assert(
+	test("parseCompletionText never throws and answers string | undefined for any input", async () => {
+		await fc.assert(
 			fc.property(fc.oneof(fc.anything({ maxDepth: 3 }), fc.jsonValue()), (raw) => {
 				const result = parseCompletionText(raw);
 				assert.ok(result === undefined || typeof result === "string");
@@ -219,7 +219,7 @@ describe("provider/transport/fim properties", () => {
 		);
 	});
 
-	test("truncation keeps well-formed unicode well-formed and stays a window of the input", () => {
+	test("truncation keeps well-formed unicode well-formed and stays a window of the input", async () => {
 		// unit: "binary" generates whole code points, so inputs are well-formed by construction. minLength counts CODE
 		// POINTS: astral-heavy strings land far past the UTF-16 budgets, so the cut branch runs on the oversized
 		// samples (asserted below, not assumed).
@@ -230,7 +230,7 @@ describe("provider/transport/fim properties", () => {
 		});
 		const unicodeArb = fc.oneof(fc.string({ unit: "binary", maxLength: 40 }), overBudgetArb);
 		let truncatedRuns = 0;
-		fc.assert(
+		await fc.assert(
 			fc.property(unicodeArb, unicodeArb, (prefix, suffix) => {
 				if (prefix.length > FIM_PREFIX_BUDGET && suffix.length > FIM_SUFFIX_BUDGET) {
 					truncatedRuns += 1;

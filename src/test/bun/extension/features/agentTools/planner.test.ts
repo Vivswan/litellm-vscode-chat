@@ -680,8 +680,8 @@ describe("agentTools planner secrets never reach rendered text", () => {
 
 	// Drifts silently: a card, a refusal detail, or a submission echo that spreads the payload's `secrets` instead of
 	// the location summary.
-	test("a typed or inline secret value appears in no card, refusal, or submission text", () => {
-		fc.assert(
+	test("a typed or inline secret value appears in no card, refusal, or submission text", async () => {
+		await fc.assert(
 			fc.property(secretArb, fieldArb, (secret, field) => {
 				const base = savePayload(planSaveServer({ label: "Prod" }, state, false)).server;
 				const inline = planSaveServer(

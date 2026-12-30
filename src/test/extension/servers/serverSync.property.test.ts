@@ -80,8 +80,8 @@ function isAcceptableAt(raw: readonly unknown[], index: number, seen: ReadonlySe
 }
 
 suite("extension/servers/serverSync parsing properties", () => {
-	test("parseServersSetting is total; non-arrays yield no entries and no problems", () => {
-		fc.assert(
+	test("parseServersSetting is total; non-arrays yield no entries and no problems", async () => {
+		await fc.assert(
 			fc.property(fc.oneof(fc.jsonValue(), fc.anything()), (raw) => {
 				const { entries, problems } = parseServersSetting(raw);
 				assert.ok(Array.isArray(entries));
@@ -94,8 +94,8 @@ suite("extension/servers/serverSync parsing properties", () => {
 		);
 	});
 
-	test("every element is accepted or reported, labels are unique first-wins and never reserved", () => {
-		fc.assert(
+	test("every element is accepted or reported, labels are unique first-wins and never reserved", async () => {
+		await fc.assert(
 			fc.property(rawSettingArb, (raw) => {
 				const { entries, problems } = parseServersSetting(raw);
 				assert.strictEqual(entries.length + problems.length, raw.length, "each element accepts or reports once");
@@ -127,8 +127,8 @@ suite("extension/servers/serverSync parsing properties", () => {
 		);
 	});
 
-	test("acceptedEntry agrees with parseServersSetting label for label", () => {
-		fc.assert(
+	test("acceptedEntry agrees with parseServersSetting label for label", async () => {
+		await fc.assert(
 			fc.property(rawSettingArb, fc.constantFrom(...labelPool, "never-declared", "__proto__"), (raw, probe) => {
 				const { entries } = parseServersSetting(raw);
 				for (const entry of entries) {
@@ -150,8 +150,8 @@ suite("extension/servers/serverSync parsing properties", () => {
 		);
 	});
 
-	test("a rejected same-label sibling earlier in the array never shadows the accepted entry", () => {
-		fc.assert(
+	test("a rejected same-label sibling earlier in the array never shadows the accepted entry", async () => {
+		await fc.assert(
 			fc.property(fc.constantFrom(...labelPool), optionalFieldsArb, (label, fields) => {
 				const rejected = { label }; // no baseUrl: parseServersSetting reports it
 				const accepted = { ...fields, label, baseUrl: "http://real.test" };
@@ -177,8 +177,8 @@ suite("extension/servers/serverSync buildGroupArgs properties", () => {
 		{ maxKeys: 3 }
 	) as fc.Arbitrary<StoredServerSecrets>;
 
-	test("args keys ride in the frozen descriptor order; raw key order never matters", () => {
-		fc.assert(
+	test("args keys ride in the frozen descriptor order; raw key order never matters", async () => {
+		await fc.assert(
 			fc.property(
 				entryRecordArb,
 				storedArb,
@@ -213,8 +213,8 @@ suite("extension/servers/serverSync buildGroupArgs properties", () => {
 		);
 	});
 
-	test("inline secret values outrank the stored blob; fields absent from both stay absent", () => {
-		fc.assert(
+	test("inline secret values outrank the stored blob; fields absent from both stay absent", async () => {
+		await fc.assert(
 			fc.property(entryRecordArb, storedArb, (record, stored) => {
 				const [entry] = parseServersSetting([record]).entries;
 				fc.pre(entry !== undefined);
@@ -242,8 +242,8 @@ suite("extension/servers/serverSync fingerprint properties", () => {
 		{ maxKeys: 3 }
 	) as fc.Arbitrary<StoredServerSecrets>;
 
-	test("the identity print ignores every credential valuation: a rotation must read as in-sync", () => {
-		fc.assert(
+	test("the identity print ignores every credential valuation: a rotation must read as in-sync", async () => {
+		await fc.assert(
 			fc.property(entryRecordArb, storedArb, storedArb, (record, storedA, storedB) => {
 				const [entry] = parseServersSetting([record]).entries;
 				fc.pre(entry !== undefined);
@@ -256,8 +256,8 @@ suite("extension/servers/serverSync fingerprint properties", () => {
 		);
 	});
 
-	test("an identity difference (label or baseUrl) always yields a different print", () => {
-		fc.assert(
+	test("an identity difference (label or baseUrl) always yields a different print", async () => {
+		await fc.assert(
 			fc.property(entryRecordArb, storedArb, fc.constantFrom("label", "baseUrl"), (record, stored, mutatedField) => {
 				const [entry] = parseServersSetting([record]).entries;
 				fc.pre(entry !== undefined);

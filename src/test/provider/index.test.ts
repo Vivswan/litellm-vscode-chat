@@ -1168,12 +1168,12 @@ suite("provider", () => {
 			assert.strictEqual(free.pricing, "$0 in / $0 out per 1M tokens", "and the free display label");
 		});
 
-		test("priceCategory is always one of the four literals the host renders", () => {
+		test("priceCategory is always one of the four literals the host renders", async () => {
 			// The host renders any other string through a capitalized "<Foo> cost" fallback, so the derivation may only
 			// ever emit the known four.
 			const KNOWN = ["low", "medium", "high", "very_high"];
 			const costArb = fc.double({ min: 0, max: 1, noNaN: true, noDefaultInfinity: true });
-			fc.assert(
+			await fc.assert(
 				fc.property(costArb, costArb, (inputPerToken, outputPerToken) => {
 					const { infos } = buildModelInfos(
 						[

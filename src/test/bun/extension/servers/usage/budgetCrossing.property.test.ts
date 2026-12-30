@@ -28,8 +28,8 @@ const thresholdsArb = fc.array(
 );
 
 describe("extension/servers/usage threshold-crossing properties", () => {
-	test("crossings are exactly the usable at-or-above thresholds, deduplicated ascending", () => {
-		fc.assert(
+	test("crossings are exactly the usable at-or-above thresholds, deduplicated ascending", async () => {
+		await fc.assert(
 			fc.property(fractionArb, thresholdsArb, (fraction, thresholds) => {
 				const crossed = crossedThresholds(fraction, thresholds);
 				const usable = [...new Set(thresholds.filter((t) => Number.isFinite(t) && t > 0 && t <= 1))];
@@ -46,8 +46,8 @@ describe("extension/servers/usage threshold-crossing properties", () => {
 		);
 	});
 
-	test("a steady fraction reports nothing new (dedup) and replaying is idempotent", () => {
-		fc.assert(
+	test("a steady fraction reports nothing new (dedup) and replaying is idempotent", async () => {
+		await fc.assert(
 			fc.property(fractionArb, thresholdsArb, (fraction, thresholds) => {
 				const first = crossedThresholds(fraction, thresholds);
 				const second = crossedThresholds(fraction, thresholds);
@@ -57,8 +57,8 @@ describe("extension/servers/usage threshold-crossing properties", () => {
 		);
 	});
 
-	test("a fraction sequence reports each threshold exactly at its upward crossings (re-arm on drop)", () => {
-		fc.assert(
+	test("a fraction sequence reports each threshold exactly at its upward crossings (re-arm on drop)", async () => {
+		await fc.assert(
 			fc.property(
 				fc.array(fc.double({ min: 0, max: 1.5, noNaN: true }), { minLength: 1, maxLength: 20 }),
 				fc.array(fc.double({ min: 0.05, max: 1, noNaN: true }), { minLength: 1, maxLength: 4 }),

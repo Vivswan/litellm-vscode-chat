@@ -950,11 +950,11 @@ test("an invalid threshold shows its error live and never posts: 0, over 100%, a
 	expect(error.getAttribute("aria-invalid")).toBe("false");
 });
 
-test("render -> parse -> render is a fixed point for every representable threshold", () => {
+test("render -> parse -> render is a fixed point for every representable threshold", async () => {
 	// The property commit() leans on: the box text a stored value renders to must reparse to a value that renders the
 	// same text, or an untouched box would read as an edit. Value space is NOT a fixed point (the specimen below), so
 	// the rendered vocabulary is the one the pair compares in.
-	fc.assert(
+	await fc.assert(
 		fc.property(
 			// The full representable range, with half the budget spent where real thresholds live so the property is
 			// not all denormal exponents.

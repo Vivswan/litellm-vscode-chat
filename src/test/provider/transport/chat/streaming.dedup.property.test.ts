@@ -160,9 +160,9 @@ function deltaCallChunk(name: string, index: number, argText: string): Record<st
 }
 
 suite("provider/streaming dedup properties", () => {
-	test("generated streams match the oracle: text and thinking verbatim, each call exactly once, ids unique", function () {
+	test("generated streams match the oracle: text and thinking verbatim, each call exactly once, ids unique", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
-		fc.assert(
+		await fc.assert(
 			fc.property(eventsArb, (events) => {
 				const assembled = assemble(events);
 				const { parts } = runChunks(assembled.chunks);
@@ -181,11 +181,11 @@ suite("provider/streaming dedup properties", () => {
 		);
 	});
 
-	test("a split call whose last argument delta never arrives is reported as a broken call, never emitted", function () {
+	test("a split call whose last argument delta never arrives is reported as a broken call, never emitted", async function () {
 		// The finish_reason mid-arguments must not stand in for the missing delta: the half-read call is the same
 		// truncation as one with no finish_reason at all, and the calls that did complete still emit exactly once.
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
-		fc.assert(
+		await fc.assert(
 			fc.property(eventsWithSplitDeltaArb, (events) => {
 				const truncated = [...events.slice(0, -1), withoutLastArgumentDelta(expectDefined(events.at(-1)))];
 				const assembled = assemble(truncated);
@@ -201,7 +201,7 @@ suite("provider/streaming dedup properties", () => {
 		);
 	});
 
-	test("N delta plus M inline copies of one call emit exactly max(N, M) in any interleaving", function () {
+	test("N delta plus M inline copies of one call emit exactly max(N, M) in any interleaving", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		const copiesArb = fc.tuple(fc.integer({ min: 1, max: 3 }), fc.integer({ min: 0, max: 3 })).chain(([n, m]) => {
 			const argText = JSON.stringify({ seq: 0, city: "berlin" });
@@ -214,7 +214,7 @@ suite("provider/streaming dedup properties", () => {
 				.shuffledSubarray(all, { minLength: all.length, maxLength: all.length })
 				.map((shuffled) => ({ n, m, chunks: shuffled }));
 		});
-		fc.assert(
+		await fc.assert(
 			fc.property(copiesArb, ({ n, m, chunks }) => {
 				const { parts } = runChunks([chunkOf({ role: "assistant" }), ...chunks, chunkOf({}, "tool_calls")]);
 				const calls = toolCallsOf(parts);
@@ -229,7 +229,7 @@ suite("provider/streaming dedup properties", () => {
 		);
 	});
 
-	test("inline replays of one indexed call collapse, so N delta copies plus R replays emit max(N, 1)", function () {
+	test("inline replays of one indexed call collapse, so N delta copies plus R replays emit max(N, 1)", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		const replaysArb = fc.tuple(fc.integer({ min: 0, max: 3 }), fc.integer({ min: 1, max: 3 })).chain(([n, r]) => {
 			const argText = JSON.stringify({ seq: 0, city: "oslo" });
@@ -241,7 +241,7 @@ suite("provider/streaming dedup properties", () => {
 				.shuffledSubarray(all, { minLength: all.length, maxLength: all.length })
 				.map((shuffled) => ({ n, chunks: shuffled }));
 		});
-		fc.assert(
+		await fc.assert(
 			fc.property(replaysArb, ({ n, chunks }) => {
 				const { parts } = runChunks([chunkOf({ role: "assistant" }), ...chunks, chunkOf({}, "tool_calls")]);
 				const calls = toolCallsOf(parts);
@@ -251,9 +251,9 @@ suite("provider/streaming dedup properties", () => {
 		);
 	});
 
-	test("numeric and numeric-string tool-call indices produce identical output", function () {
+	test("numeric and numeric-string tool-call indices produce identical output", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
-		fc.assert(
+		await fc.assert(
 			fc.property(eventsWithDeltaArb, (events) => {
 				const assembled = assemble(events);
 				const baseline = runChunks(assembled.chunks);

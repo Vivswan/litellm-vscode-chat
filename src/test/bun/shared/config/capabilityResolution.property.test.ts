@@ -532,8 +532,8 @@ function coreOnlyServer(serverDeclared: ServerDeclaredCapabilities): ServerDecla
 }
 
 describe("shared/config capabilityResolution properties", () => {
-	test("invalid consumed values contribute nothing: sanitizing every record changes no resolved outcome", () => {
-		fc.assert(
+	test("invalid consumed values contribute nothing: sanitizing every record changes no resolved outcome", async () => {
+		await fc.assert(
 			fc.property(scenario, ({ input }) => {
 				const resolved = resolveCapabilityOverrides(input);
 				const sanitized = resolveCapabilityOverrides({
@@ -550,8 +550,8 @@ describe("shared/config capabilityResolution properties", () => {
 		);
 	});
 
-	test("the walk is total over the core fields, and the backstops state their formulas", () => {
-		fc.assert(
+	test("the walk is total over the core fields, and the backstops state their formulas", async () => {
+		await fc.assert(
 			fc.property(scenario, ({ input }) => {
 				const effective = resolveModelCapabilities(input);
 				const fields: EffectiveCapabilityFields = effective.fields;
@@ -600,13 +600,13 @@ describe("shared/config capabilityResolution properties", () => {
 		);
 	});
 
-	test("precedence is monotonic: an exact entry override field beats whatever the walk resolved without it", () => {
+	test("precedence is monotonic: an exact entry override field beats whatever the walk resolved without it", async () => {
 		const injection = fc.record({
 			name: fc.constantFrom(...FIELD_NAMES),
 			number: validNumber,
 			boolean: fc.boolean(),
 		});
-		fc.assert(
+		await fc.assert(
 			fc.property(scenario, injection, ({ input }, { name, number, boolean }) => {
 				const value: CapabilityFieldValues[CapabilityFieldName] =
 					CAPABILITY_FIELDS[name] === "number" ? number : boolean;
@@ -631,8 +631,8 @@ describe("shared/config capabilityResolution properties", () => {
 		);
 	});
 
-	test("the overrides resolution and the full walk agree on every field the overrides set", () => {
-		fc.assert(
+	test("the overrides resolution and the full walk agree on every field the overrides set", async () => {
+		await fc.assert(
 			fc.property(scenario, ({ input }) => {
 				const overrides = resolveCapabilityOverrides(input);
 				const overrideFields: ResolvedCapabilityOverrideFields = overrides.fields;
@@ -672,8 +672,8 @@ describe("shared/config capabilityResolution properties", () => {
 		);
 	});
 
-	test("restriction: on core-only configurations the live resolver matches the frozen closed-world resolver", () => {
-		fc.assert(
+	test("restriction: on core-only configurations the live resolver matches the frozen closed-world resolver", async () => {
+		await fc.assert(
 			fc.property(scenario, ({ input }) => {
 				const restricted: ResolveModelCapabilitiesInput = {
 					...input,
@@ -691,14 +691,14 @@ describe("shared/config capabilityResolution properties", () => {
 		);
 	});
 
-	test("extras are inert: arbitrary unknown-key fields never move a core field or the output provenance", () => {
+	test("extras are inert: arbitrary unknown-key fields never move a core field or the output provenance", async () => {
 		const extraKey = fc.oneof(
 			noSlashKey.filter((key) => !Object.hasOwn(CONSUMED_CAPABILITY_FIELDS, key)),
 			fc.constantFrom("toString", "valueOf", "constructor", "hasOwnProperty")
 		);
 		const extraValue = fc.constantFrom<unknown>(true, 7, "text", ["a"], { nested: [1] }, null);
 		const extras = fc.dictionary(extraKey, extraValue, { minKeys: 1, maxKeys: 3 });
-		fc.assert(
+		await fc.assert(
 			fc.property(scenario, extras, ({ input }, injected) => {
 				const withExtras = (records: ModelCapabilitiesRecord | undefined): ModelCapabilitiesRecord | undefined =>
 					records === undefined
@@ -718,8 +718,8 @@ describe("shared/config capabilityResolution properties", () => {
 		);
 	});
 
-	test("extras resolve with exact provenance: every user-set extra matches a naive per-field walk", () => {
-		fc.assert(
+	test("extras resolve with exact provenance: every user-set extra matches a naive per-field walk", async () => {
+		await fc.assert(
 			fc.property(scenario, ({ input }) => {
 				const entry = resolveCapabilityLayer(input.rawModelId, input.entryCapabilities ?? {});
 				const global = resolveCapabilityLayer(input.rawModelId, input.globalCapabilities);

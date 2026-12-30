@@ -203,8 +203,8 @@ describe("agentTools core fuzz", () => {
 	// fence between the agent and the dashboard's secret reads.
 	test.each(AGENT_TOOL_IDS.map((tool) => [tool] as const))(
 		"%s: parse and plan never throw, plans stay reachable and frame-valid",
-		(tool) => {
-			fc.assert(
+		async (tool) => {
+			await fc.assert(
 				fc.property(fc.oneof(shapedInput[tool], fc.jsonValue()), fc.boolean(), (raw, acceptSecretValues) => {
 					const plan = planFor(tool, raw, acceptSecretValues);
 					if (plan === undefined) {
@@ -244,8 +244,8 @@ describe("agentTools core fuzz", () => {
 
 	// Drifts silently: the cards render agent-written values; a value shape that throws inside a card builder would
 	// abort the confirmation and land nothing, with the agent seeing only an opaque error.
-	test("renderers never throw on arbitrary values and stay within the reply bound", () => {
-		fc.assert(
+	test("renderers never throw on arbitrary values and stay within the reply bound", async () => {
+		await fc.assert(
 			fc.property(
 				fc.jsonValue(),
 				// Values past the reply bound included, so the cut is exercised on generated input rather than on the

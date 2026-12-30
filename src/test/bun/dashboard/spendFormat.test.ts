@@ -103,11 +103,11 @@ describe("formatting", () => {
 		expect(formatPercent(2 ** 53)).toMatch(/^\d+%$/);
 	});
 
-	test("the monotonicity pin: no rendered percent the fraction has not reached under >=", () => {
+	test("the monotonicity pin: no rendered percent the fraction has not reached under >=", async () => {
 		// The property every threshold surface leans on: if the string says "80%", then fraction >= 0.80 is true under
 		// the exact comparison spendTone and the alert store run - and the percent is the greatest such, so the display
 		// never understates a crossing either.
-		fc.assert(
+		await fc.assert(
 			fc.property(fc.double({ min: 0, max: 10, noNaN: true, noDefaultInfinity: true }), (fraction) => {
 				const rendered = formatPercent(fraction);
 				const percent = Number(rendered.slice(0, -1));

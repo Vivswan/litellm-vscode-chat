@@ -93,8 +93,8 @@ function assertWellFormed(models: readonly CatalogModel[]): void {
 }
 
 describe("shared/config openRouterCatalog properties", () => {
-	test("mapping and parsing never throw and only produce well-formed models", () => {
-		fc.assert(
+	test("mapping and parsing never throw and only produce well-formed models", async () => {
+		await fc.assert(
 			fc.property(payloadArb, (payload) => {
 				const snapshot = parseCatalogSnapshot(payload);
 				assertWellFormed(snapshot.models);
@@ -105,8 +105,8 @@ describe("shared/config openRouterCatalog properties", () => {
 		);
 	});
 
-	test("unrecognizable payloads degrade to the empty snapshot, entry by entry", () => {
-		fc.assert(
+	test("unrecognizable payloads degrade to the empty snapshot, entry by entry", async () => {
+		await fc.assert(
 			fc.property(fc.jsonValue({ maxDepth: 3 }), (value) => {
 				const model = mapOpenRouterEntry(value);
 				if (model !== undefined) {
@@ -121,8 +121,8 @@ describe("shared/config openRouterCatalog properties", () => {
 		);
 	});
 
-	test("the slimmed artifact is deterministic, idempotent, and mapping-equivalent to its source", () => {
-		fc.assert(
+	test("the slimmed artifact is deterministic, idempotent, and mapping-equivalent to its source", async () => {
+		await fc.assert(
 			fc.property(payloadArb, (payload) => {
 				const slim = slimCatalogPayload(payload);
 				assert.strictEqual(
@@ -150,8 +150,8 @@ describe("shared/config openRouterCatalog properties", () => {
 		);
 	});
 
-	test("lookups never throw and honor the exact-then-unambiguous-suffix rule", () => {
-		fc.assert(
+	test("lookups never throw and honor the exact-then-unambiguous-suffix rule", async () => {
+		await fc.assert(
 			fc.property(payloadArb, idArb, fc.boolean(), (payload, rawId, implicitLookup) => {
 				const snapshot = parseCatalogSnapshot(payload);
 				const lookup = createCatalogLookup(snapshot, { implicitLookup });

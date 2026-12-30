@@ -123,8 +123,8 @@ function chunksOf(events: FuzzEvent[]): unknown[] {
 describe("fakeStack/collapseChunks properties", () => {
 	test(
 		"collapsed content is the in-order concatenation of every string delta.content",
-		() => {
-			fc.assert(
+		async () => {
+			await fc.assert(
 				fc.property(eventsArb, (events) => {
 					const chunks = chunksOf(events);
 					const choice = soleChoiceOf(collapseChunks(chunks));
@@ -139,8 +139,8 @@ describe("fakeStack/collapseChunks properties", () => {
 
 	test(
 		"delta-channel tool calls reassemble in index order with ids kept and arguments concatenated",
-		() => {
-			fc.assert(
+		async () => {
+			await fc.assert(
 				fc.property(deltaToolEventsArb, (events) => {
 					// This expectation leans on a generator guarantee: every event kind used here emits its first
 					// call's frames before its second's, so the Map insertion order matches both the numeric index
@@ -164,14 +164,14 @@ describe("fakeStack/collapseChunks properties", () => {
 
 	test(
 		"last string finish_reason and last non-null usage win",
-		() => {
+		async () => {
 			const usageArb = fc.oneof(
 				fc.constant(undefined),
 				fc.constant(null),
 				fc.record({ prompt_tokens: fc.nat({ max: 1000 }), completion_tokens: fc.nat({ max: 1000 }) })
 			);
 			const finishArb = fc.option(fc.constantFrom("stop", "length", "tool_calls", "content_filter"), { nil: null });
-			fc.assert(
+			await fc.assert(
 				fc.property(fc.array(fc.tuple(finishArb, usageArb), { maxLength: 10 }), (trailers) => {
 					const chunks = trailers.map(([finish, usage]) => ({
 						id: "chatcmpl-fuzz",
@@ -200,8 +200,8 @@ describe("fakeStack/collapseChunks properties", () => {
 
 	test(
 		"never throws on arbitrary JSON chunk lists and always returns the one-choice envelope",
-		() => {
-			fc.assert(
+		async () => {
+			await fc.assert(
 				fc.property(fc.array(fc.jsonValue({ maxDepth: 3 }), { maxLength: 12 }), (junk) => {
 					const collapsed = collapseChunks(junk);
 					const choice = soleChoiceOf(collapsed);

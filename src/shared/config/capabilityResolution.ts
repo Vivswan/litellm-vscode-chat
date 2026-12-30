@@ -69,12 +69,7 @@ export type CapabilityFieldValues = { readonly [K in CapabilityFieldName]: Capab
  * protocol.
  */
 export type CapabilityJsonValue =
-	| null
-	| boolean
-	| number
-	| string
-	| readonly CapabilityJsonValue[]
-	| { readonly [key: string]: CapabilityJsonValue };
+	null | boolean | number | string | readonly CapabilityJsonValue[] | { readonly [key: string]: CapabilityJsonValue };
 
 /** An invalid value is diagnosed and the field stays unset so a lower level can win. */
 export const CONSUMED_CAPABILITY_FIELDS = {
@@ -321,12 +316,7 @@ export type CapabilityOverrideLevel = "entry" | "global" | "directive";
 export type CapabilityFallbackLevel = "entry-fallback" | "global-fallback";
 
 export type CapabilityLevel =
-	| CapabilityOverrideLevel
-	| "server"
-	| CapabilityFallbackLevel
-	| "catalog"
-	| "derived"
-	| "floor";
+	CapabilityOverrideLevel | "server" | CapabilityFallbackLevel | "catalog" | "derived" | "floor";
 
 /**
  * The walk's levels in precedence order, highest first - the ONE declaration of that order, which

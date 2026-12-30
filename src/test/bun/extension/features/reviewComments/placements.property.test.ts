@@ -87,8 +87,8 @@ const structuredArb = fc.record({
 });
 
 describe("extension/features/reviewComments/placements properties", () => {
-	test("parsePlacements is total and every placement stays inside the document", () => {
-		fc.assert(
+	test("parsePlacements is total and every placement stays inside the document", async () => {
+		await fc.assert(
 			fc.property(answerArb, lineCountArb, (answer, lineCount) => {
 				const result = parsePlacements(answer, lineCount);
 				assert.ok(result.dropped >= 0, "dropped is non-negative");
@@ -98,8 +98,8 @@ describe("extension/features/reviewComments/placements properties", () => {
 		);
 	});
 
-	test("rendered findings all parse: counts, order, bodies, and clamped bounds, under any line ending", () => {
-		fc.assert(
+	test("rendered findings all parse: counts, order, bodies, and clamped bounds, under any line ending", async () => {
+		await fc.assert(
 			fc.property(structuredArb, ({ entries, separator, lineCount }) => {
 				const answer = entries.map((entry) => entry.line).join(separator);
 				const findings = entries.filter((entry) => entry.kind === "finding");

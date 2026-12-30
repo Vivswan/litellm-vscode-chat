@@ -59,8 +59,8 @@ const TOOL_CONFIG: ResponsesToolConfig = {
 const BASE_KEYS: ReadonlySet<string> = new Set(["model", "input", "stream", "max_output_tokens", "store", "include"]);
 
 describe("provider/transport/responses buildResponsesRequestBody ownership properties", () => {
-	test("owned and underscore keys never pass through; everything else does, forced over options over picker over records", () => {
-		fc.assert(
+	test("owned and underscore keys never pass through; everything else does, forced over options over picker over records", async () => {
+		await fc.assert(
 			fc.property(
 				sourceRecord,
 				pickerEffort,

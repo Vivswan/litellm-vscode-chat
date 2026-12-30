@@ -129,8 +129,8 @@ const proxyPlainCaseArb: fc.Arbitrary<Auth401Case> = fc
 	});
 
 describe("provider/errorMapping properties", () => {
-	test("mapSdkError is total: any input under any context maps to an Error and never throws", () => {
-		fc.assert(
+	test("mapSdkError is total: any input under any context maps to an Error and never throws", async () => {
+		await fc.assert(
 			fc.property(
 				fc.oneof(fc.anything({ maxDepth: 3, maxKeys: 5, withNullPrototype: true }), fc.jsonValue({ maxDepth: 3 })),
 				ctxArb,
@@ -143,8 +143,8 @@ describe("provider/errorMapping properties", () => {
 		);
 	});
 
-	test("401 bodies map to exactly one of the two fixed auth messages and never echo body text", () => {
-		fc.assert(
+	test("401 bodies map to exactly one of the two fixed auth messages and never echo body text", async () => {
+		await fc.assert(
 			fc.property(fc.oneof(upstreamCaseArb, proxyEnvelopeCaseArb, proxyPlainCaseArb), ctxArb, (authCase, ctx) => {
 				const mapped = mapSdkError(auth401(authCase.body), ctx, neverCancelled);
 				assert.ok(mapped instanceof RequestError, `expected RequestError, got ${mapped.name}: ${mapped.message}`);
@@ -164,8 +164,8 @@ describe("provider/errorMapping properties", () => {
 		);
 	});
 
-	test("an auth_error envelope outranks a litellm exception name in the message text", () => {
-		fc.assert(
+	test("an auth_error envelope outranks a litellm exception name in the message text", async () => {
+		await fc.assert(
 			fc.property(markerArb, litellmMentionArb, ctxArb, (marker, mention, ctx) => {
 				const body = { message: `${mention}${marker}`, type: "auth_error", param: "None", code: "401" };
 				const mapped = mapSdkError(auth401(body), ctx, neverCancelled);
@@ -176,8 +176,8 @@ describe("provider/errorMapping properties", () => {
 		);
 	});
 
-	test("an APIError's status is preserved and picks kind auth exactly for 401, http otherwise", () => {
-		fc.assert(
+	test("an APIError's status is preserved and picks kind auth exactly for 401, http otherwise", async () => {
+		await fc.assert(
 			fc.property(
 				fc.integer({ min: 100, max: 599 }),
 				fc.option(fc.jsonValue({ maxDepth: 2 }), { nil: undefined }),
@@ -223,11 +223,11 @@ describe("provider/errorMapping properties", () => {
 		);
 	});
 
-	test("every twoPartTexts product keeps the display/English pairing byte-faithful", () => {
+	test("every twoPartTexts product keeps the display/English pairing byte-faithful", async () => {
 		// The newline-flattened surfaces (chat's error block, the commit notification) get the "Details:" lead-in,
 		// which localizes, so the display leg holds under the test host's English fallback; the englishMessage leg is
 		// locale-independent.
-		fc.assert(
+		await fc.assert(
 			fc.property(
 				fc.constantFrom(...TRANSPORT_ERROR_SURFACES),
 				fc.string(),
@@ -243,8 +243,8 @@ describe("provider/errorMapping properties", () => {
 		);
 	});
 
-	test("timeouts map to the exact per-surface timeout message and aborts to kind aborted", () => {
-		fc.assert(
+	test("timeouts map to the exact per-surface timeout message and aborts to kind aborted", async () => {
+		await fc.assert(
 			fc.property(ctxArb, (ctx) => {
 				const timedOut = mapSdkError(new APIConnectionTimeoutError(), ctx, neverCancelled);
 				assert.ok(timedOut instanceof RequestError, `expected RequestError, got ${timedOut.name}`);
