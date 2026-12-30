@@ -72,7 +72,7 @@ function strictestContext(standalones: readonly TokenConstraints[]): number {
 }
 
 suite("provider/discovery deployment merge properties", () => {
-	test("merged token constraints: the output is the reporters' strictest figure under the other windows, the context their strictest window, the input budget derives under the merged output, the request default never exceeds a deployment's own", async () => {
+	test("merged token constraints: the output is the reporters' strictest figure under the other windows, the context their strictest window, the input budget derives under the merged output, no request default exceeds a deployment's own", async () => {
 		await fc.assert(
 			fc.property(fc.array(modelInfoArb, { minLength: 1, maxLength: 5 }), (infos) => {
 				const deployments = infos.map((modelInfo) =>
