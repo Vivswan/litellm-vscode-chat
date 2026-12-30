@@ -7,11 +7,14 @@ import type { TransportErrorClassification } from "../../shared/errorClassificat
 import { Logger, type RecordedError } from "../../shared/logger";
 import { GITHUB_REPO_URL } from "../../shared/util/links";
 import { openUrl } from "../../shared/util/openUrl";
+import { truncateKeepingHead } from "../../shared/util/text";
 import { copyToClipboard } from "./clipboard";
 import { showMessage } from "./notifier";
 
 const MAX_URL_LENGTH = 8000;
 const COMPACT_STACK_LINES = 8;
+const LOG_LINE_TIME = /^\[([^\]]+)\]/;
+const STALE_ERROR_NOTE = "- Note: older than the report's oldest log line, so the title does not name it";
 
 export interface ErrorContext {
 	source: string;
@@ -283,11 +286,13 @@ export class IssueReporter {
 	}
 
 	buildTitle(rawSnapshot: DiagnosticsSnapshot): string {
-		return titleOf(this.redacted(rawSnapshot));
+		const snapshot = this.redacted(rawSnapshot);
+		return titleOf(snapshot, logWindowOf(snapshot, { kind: "full" }));
 	}
 
 	buildBody(rawSnapshot: DiagnosticsSnapshot, variant: BodyVariant = { kind: "full" }): string {
-		return bodyOf(this.redacted(rawSnapshot), variant);
+		const snapshot = this.redacted(rawSnapshot);
+		return bodyOf(snapshot, variant, logWindowOf(snapshot, variant));
 	}
 
 	async openIssue(snapshot: DiagnosticsSnapshot): Promise<void> {
@@ -313,28 +318,33 @@ export class IssueReporter {
 	): IssuePayload {
 		const snapshot = this.redacted(rawSnapshot);
 		const { hint } = SINK_TEXT[sink];
-		const title = titleOf(snapshot);
-		const fullBody = bodyOf(snapshot, { kind: "full" });
+		const fullWindow = logWindowOf(snapshot, { kind: "full" });
+		const title = titleOf(snapshot, fullWindow);
+		const fullBody = bodyOf(snapshot, { kind: "full" }, fullWindow);
 		const fullUrl = createIssueUrl(title, fullBody);
 		if (fullUrl.length <= MAX_URL_LENGTH) {
 			return { url: fullUrl, fullBody, compacted: false };
 		}
 
-		const compactStackBody = bodyOf(snapshot, { kind: "compact-stack", hint });
+		// A compacted stack still prints every log line.
+		const compactStackBody = bodyOf(snapshot, { kind: "compact-stack", hint }, fullWindow);
 		const compactStackUrl = createIssueUrl(title, compactStackBody);
 		if (compactStackUrl.length <= MAX_URL_LENGTH) {
 			return { url: compactStackUrl, fullBody, compacted: true };
 		}
 
 		for (let omitted = 1; omitted <= snapshot.recentLogs.length; omitted++) {
-			const body = bodyOf(snapshot, { kind: "compact-logs", hint, omittedLogCount: omitted });
-			const url = createIssueUrl(title, body);
+			const variant: BodyVariant = { kind: "compact-logs", hint, omittedLogCount: omitted };
+			const window = logWindowOf(snapshot, variant);
+			const url = createIssueUrl(titleOf(snapshot, window), bodyOf(snapshot, variant, window));
 			if (url.length <= MAX_URL_LENGTH) {
 				return { url, fullBody, compacted: true };
 			}
 		}
 
-		const fallbackBody = buildClipboardFallbackBody(snapshot, sink);
+		// The fallback prints no log lines, so its title and its Note follow the full body, the one the reporter is
+		// asked to paste.
+		const fallbackBody = buildClipboardFallbackBody(snapshot, sink, fullWindow);
 		return {
 			url: createIssueUrl(title, fallbackBody),
 			fullBody,
@@ -343,20 +353,47 @@ export class IssueReporter {
 	}
 }
 
-/** `snapshot` is the redacted one (IssueReporter.redacted); nothing below masks again. */
-function titleOf(snapshot: DiagnosticsSnapshot): string {
-	const { latestError } = snapshot;
-	if (latestError) {
-		const firstLine = (latestError.message.split("\n")[0] ?? "").slice(0, 80);
-		return `[Bug] ${latestError.source}: ${firstLine}`;
-	}
-	return "[Bug] Issue report from diagnostics";
+/** The log entries a body variant prints, oldest first, and whether the latest error predates its window. */
+interface LogWindow {
+	readonly printed: readonly string[];
+	readonly staleLatestError: boolean;
 }
 
-function bodyOf(snapshot: DiagnosticsSnapshot, variant: BodyVariant): string {
-	const sections: string[] = [];
-	const recentLogs =
+/**
+ * The printed lines are the window, never the Logger's whole history: they are what a reader can check the Time line
+ * against (#754 was titled by a refusal half an hour older than the first printed line). A body that prints none of
+ * its own is judged by the full report, the one the reporter is asked to paste.
+ */
+function logWindowOf(snapshot: DiagnosticsSnapshot, variant: BodyVariant): LogWindow {
+	const printed =
 		variant.kind === "compact-logs" ? snapshot.recentLogs.slice(variant.omittedLogCount) : snapshot.recentLogs;
+	const judged = printed.length === 0 ? snapshot.recentLogs : printed;
+	const oldest = judged[0] === undefined ? undefined : LOG_LINE_TIME.exec(judged[0])?.[1];
+	if (snapshot.latestError === undefined || oldest === undefined) {
+		return { printed, staleLatestError: false };
+	}
+
+	// An unparsable time on either side is NaN, and NaN compares false: no evidence, the error counts as current.
+	return { printed, staleLatestError: Date.parse(snapshot.latestError.timestamp) < Date.parse(oldest) };
+}
+
+/**
+ * `snapshot` is the redacted one (IssueReporter.redacted); nothing below masks again. An error older than the body's
+ * log window gets the generic title, and the Latest error block's Note says why.
+ */
+function titleOf(snapshot: DiagnosticsSnapshot, window: LogWindow): string {
+	const { latestError } = snapshot;
+	if (latestError === undefined || window.staleLatestError) {
+		return "[Bug] Issue report from diagnostics";
+	}
+
+	const firstLine = truncateKeepingHead(latestError.message.split("\n")[0] ?? "", 80);
+	return `[Bug] ${latestError.source}: ${firstLine}`;
+}
+
+function bodyOf(snapshot: DiagnosticsSnapshot, variant: BodyVariant, window: LogWindow): string {
+	const sections: string[] = [];
+	const { printed } = window;
 
 	sections.push("## What happened\n\n<!-- Describe what happened -->\n");
 	sections.push("## Expected behavior\n\n<!-- What did you expect to happen? -->\n");
@@ -385,14 +422,14 @@ function bodyOf(snapshot: DiagnosticsSnapshot, variant: BodyVariant): string {
 	].filter((l): l is string => l !== null);
 
 	if (snapshot.latestError) {
-		diagLines.push(...latestErrorLines(snapshot.latestError));
-		diagLines.push(`- Message: ${bulletContinuation(snapshot.latestError.message)}`);
+		const message = bulletContinuation(snapshot.latestError.message);
+		diagLines.push(...latestErrorLines(snapshot.latestError, message, window));
 	}
 	diagLines.push("");
 	sections.push(diagLines.join("\n"));
 
-	if (recentLogs.length > 0 || variant.kind === "compact-logs") {
-		const logLines = [...recentLogs];
+	if (printed.length > 0 || variant.kind === "compact-logs") {
+		const logLines = [...printed];
 		if (variant.kind === "compact-logs") {
 			const omitted = variant.omittedLogCount;
 			logLines.unshift(`... (${omitted} older log line${omitted === 1 ? "" : "s"} omitted; ${variant.hint})`);
@@ -442,15 +479,17 @@ function classificationLine(classification: TransportErrorClassification): strin
 	return `- Classification: ${classification.kind}${status}${setupHint}`;
 }
 
-function latestErrorLines(error: ErrorContext): string[] {
-	return [
-		"",
-		"### Latest error",
-		"",
-		`- Source: ${error.source}`,
-		`- Time: ${error.timestamp}`,
-		...(error.classification !== undefined ? [classificationLine(error.classification)] : []),
-	];
+/** The Latest error block; `message` is the Message line's text, which each body renders its own way. */
+function latestErrorLines(error: ErrorContext, message: string, window: LogWindow): string[] {
+	const lines = ["", "### Latest error", "", `- Source: ${error.source}`, `- Time: ${error.timestamp}`];
+	if (error.classification !== undefined) {
+		lines.push(classificationLine(error.classification));
+	}
+	lines.push(`- Message: ${message}`);
+	if (window.staleLatestError) {
+		lines.push(STALE_ERROR_NOTE);
+	}
+	return lines;
 }
 
 /**
@@ -487,7 +526,11 @@ function compactStack(stack: string, hint: string): string {
 	].join("\n");
 }
 
-function buildClipboardFallbackBody(snapshot: DiagnosticsSnapshot, sink: CompactedDiagnosticsSink): string {
+function buildClipboardFallbackBody(
+	snapshot: DiagnosticsSnapshot,
+	sink: CompactedDiagnosticsSink,
+	window: LogWindow
+): string {
 	const { hint, action } = SINK_TEXT[sink];
 	const lines = [
 		"## What happened",
@@ -505,8 +548,8 @@ function buildClipboardFallbackBody(snapshot: DiagnosticsSnapshot, sink: Compact
 	];
 
 	if (snapshot.latestError) {
-		lines.push(...latestErrorLines(snapshot.latestError));
-		lines.push(`- Message: ${shortenLine(snapshot.latestError.message.split(/\r?\n/)[0] ?? "", 500)}`);
+		const message = shortenLine(snapshot.latestError.message.split(/\r?\n/)[0] ?? "", 500);
+		lines.push(...latestErrorLines(snapshot.latestError, message, window));
 	}
 
 	lines.push("", `Full redacted diagnostics were too large to prefill in GitHub. ${capitalizeFirst(hint)}. ${action}`);
@@ -523,5 +566,5 @@ function shortenLine(text: string, maxLength: number): string {
 		return text;
 	}
 
-	return `${text.slice(0, maxLength)}...`;
+	return `${truncateKeepingHead(text, maxLength)}...`;
 }

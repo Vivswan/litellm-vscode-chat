@@ -100,6 +100,137 @@ suite("IssueReporter", () => {
 		assert.ok(title.includes("diagnostics"));
 	});
 
+	test("an error older than the first printed log line gets the generic title and keeps its Time line", () => {
+		// #754: a report sent half an hour after a connection refusal was titled with that refusal while every log
+		// line in its body showed the configured server succeeding. A first line without the Logger's [ISO] prefix,
+		// or no line at all, is no evidence of staleness. The times below are invented; only their order matters.
+		const reporter = new IssueReporter();
+		const latestError = (timestamp: string) => ({
+			source: "Model discovery failed for provider group",
+			message: "Connection Error: Unable to connect to http://litellm.example:4000.\nfetch failed",
+			timestamp,
+		});
+		const errorTitle =
+			"[Bug] Model discovery failed for provider group: Connection Error: Unable to connect to http://litellm.example:4000.";
+		const genericTitle = "[Bug] Issue report from diagnostics";
+		const note = "- Note: older than the report's oldest log line, so the title does not name it";
+		const logs = [
+			'[2026-01-01T09:30:00.000Z] Registered models: {\n  "modelCount": 1\n}',
+			"[2026-01-01T09:33:00.000Z] SUCCESS: 1 models available",
+		];
+		const cases = [
+			{ name: "older than the first printed line", at: "2026-01-01T09:00:00.000Z", logs, title: genericTitle },
+			{ name: "between the printed lines", at: "2026-01-01T09:31:00.000Z", logs, title: errorTitle },
+			{ name: "at the first printed line's instant", at: "2026-01-01T09:30:00.000Z", logs, title: errorTitle },
+			{ name: "newer than the last printed line", at: "2026-01-01T09:40:00.000Z", logs, title: errorTitle },
+			{ name: "no printed line", at: "2026-01-01T09:00:00.000Z", logs: [], title: errorTitle },
+			{
+				name: "first line without a timestamp",
+				at: "2026-01-01T09:00:00.000Z",
+				logs: ["line 0", ...logs],
+				title: errorTitle,
+			},
+		];
+
+		for (const { name, at, logs: recentLogs, title } of cases) {
+			const snapshot = makeSnapshot({ latestError: latestError(at), recentLogs });
+			const body = reporter.buildBody(snapshot);
+			assert.deepStrictEqual(
+				{
+					title: reporter.buildTitle(snapshot),
+					timeLine: body.includes(`- Time: ${at}\n`),
+					noted: body.includes(`\n${note}\n`),
+				},
+				{ title, timeLine: true, noted: title === genericTitle },
+				name
+			);
+		}
+	});
+
+	test("a compacted URL body judges the latest error against the lines it prints, not the whole history", () => {
+		// The printed lines are what a reader can check against the Time line. The full report opens with a line older
+		// than the error, so its title keeps the error and its body (the clipboard copy) carries no Note; the URL body
+		// drops that line and goes generic. A body with no log line of its own, the clipboard fallback or a compaction
+		// that omitted every line, is judged by the full report, the one the reporter is asked to paste.
+		const reporter = new IssueReporter();
+		const note = "\n- Note: older than the report's oldest log line";
+		const genericTitle = "[Bug] Issue report from diagnostics";
+		const at = (ms: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, 0, ms)).toISOString();
+		const logs = Array.from({ length: 50 }, (_, i) => `[${at(i * 1000)}] log ${i} ${"x".repeat(140)}`);
+		const latestError = {
+			source: "fetchModels",
+			message: "network failure",
+			stack: Array.from({ length: 40 }, (_, i) => `    at frame${i} (file${i}.ts:1:1)`).join("\n"),
+			timestamp: at(500),
+		};
+		const compacted = new URL(reporter.buildIssueUrl(makeSnapshot({ latestError, recentLogs: logs }))).searchParams;
+		const compactedBody = compacted.get("body") ?? "";
+		assertContains(compactedBody, "older log lines omitted", "the fixture must force log compaction");
+
+		assert.deepStrictEqual(
+			{
+				urlTitle: compacted.get("title"),
+				urlNoted: compactedBody.includes(note),
+				fullTitle: reporter.buildTitle(makeSnapshot({ latestError, recentLogs: logs })),
+				fullNoted: reporter.buildBody(makeSnapshot({ latestError, recentLogs: logs })).includes("- Note:"),
+			},
+			{
+				urlTitle: genericTitle,
+				urlNoted: true,
+				fullTitle: "[Bug] fetchModels: network failure",
+				fullNoted: false,
+			}
+		);
+
+		const staleEverywhere = { ...latestError, message: `network failure ${"x".repeat(30000)}`, timestamp: at(-1) };
+		const fallback = new URL(reporter.buildIssueUrl(makeSnapshot({ latestError: staleEverywhere, recentLogs: logs })))
+			.searchParams;
+		const fallbackBody = fallback.get("body") ?? "";
+		assertContains(fallbackBody, "Full redacted diagnostics were too large to prefill in GitHub");
+		assert.deepStrictEqual(
+			{ title: fallback.get("title"), noted: fallbackBody.includes(note) },
+			{ title: genericTitle, noted: true }
+		);
+
+		const longMessage = { ...latestError, stack: undefined, message: `network failure ${"x".repeat(5500)}` };
+		const twoLongLines = [`[${at(0)}] ${"y".repeat(2500)}`, `[${at(1000)}] ${"z".repeat(2500)}`];
+		const allOmitted = new URL(
+			reporter.buildIssueUrl(
+				makeSnapshot({ latestError: { ...longMessage, timestamp: at(-1) }, recentLogs: twoLongLines })
+			)
+		).searchParams;
+		const allOmittedBody = allOmitted.get("body") ?? "";
+		assertContains(
+			allOmittedBody,
+			"2 older log lines omitted",
+			"the fixture must omit every line and still fit the URL"
+		);
+		assert.deepStrictEqual(
+			{ title: allOmitted.get("title"), noted: allOmittedBody.includes(note) },
+			{ title: genericTitle, noted: true }
+		);
+	});
+
+	test("the title's 80-unit cut and the fallback's 500-unit cut never sever a surrogate pair", () => {
+		// An emoji astride the cut: a plain slice leaves a lone high surrogate, which URLSearchParams rewrites to U+FFFD,
+		// so the issue title or the fallback's Message line would carry a replacement character.
+		const reporter = new IssueReporter();
+		const timestamp = "2026-01-01T00:00:00.000Z";
+		const titled = makeSnapshot({
+			latestError: { source: "chat", message: `${"x".repeat(79)}\u{1F600} tail`, timestamp },
+		});
+		const title = reporter.buildTitle(titled);
+		assert.strictEqual(title, `[Bug] chat: ${"x".repeat(79)}`);
+		assert.strictEqual(new URL(reporter.buildIssueUrl(titled)).searchParams.get("title"), title);
+
+		const fallback = makeSnapshot({
+			latestError: { source: "chat", message: `${"y".repeat(499)}\u{1F600}${"z".repeat(30000)}`, timestamp },
+		});
+		const fallbackBody = new URL(reporter.buildIssueUrl(fallback)).searchParams.get("body") ?? "";
+		assertContains(fallbackBody, "Full redacted diagnostics were too large to prefill in GitHub");
+		assertContains(fallbackBody, `- Message: ${"y".repeat(499)}...\n`);
+	});
+
 	test("buildBody includes environment and diagnostics sections", () => {
 		const reporter = new IssueReporter();
 		const body = reporter.buildBody(makeSnapshot());
