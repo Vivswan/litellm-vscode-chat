@@ -11,6 +11,16 @@ updates:
     directories:
       - "/"
       - "/.github/actions/**/*"
+    # A managed workflow is the sync's: the managed-files check holds it to the platform's render, so a bump here stays
+    # red until the platform ships the same pin. Its pins move with the platform (docs/toolchains.md, "The pins").
+    # The list is files.yml's managed workflows, module-selected ones included: a path the repository lacks excludes
+    # nothing. tests/files/dependabot_excludes.test.ts holds the two equal.
+    exclude-paths:
+      - ".github/workflows/auto-assign.yml"
+      - ".github/workflows/auto-fix.yml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/pr-title.yml"
+      - ".github/workflows/sync-branch.yml"
     # One PR per cycle for all action bumps, not one PR per action.
     groups:
       actions:
