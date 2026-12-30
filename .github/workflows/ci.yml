@@ -109,11 +109,14 @@ jobs:
       needs.all-green.result == 'success' &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main'
-    # The hook ceiling: contents write pushes a fast-forward branch (a packaged latest), id-token write mints the run's
-    # OIDC token for trusted publishing (npm, PyPI). A called job cannot exceed its caller, so both are granted here.
+    # The hook ceiling, granted here because a called job cannot exceed its caller:
+    #   contents: write      -> pushes a branch (a packaged latest, a refreshed generated file)
+    #   id-token: write      -> mints the run's OIDC token for trusted publishing (npm, PyPI)
+    #   pull-requests: write -> opens the pull request for a pushed branch with github.token
     permissions:
       contents: write
       id-token: write
+      pull-requests: write
     uses: ./.github/workflows/post-green.yml
     with:
       sha: ${{ github.sha }}
