@@ -164,6 +164,17 @@ suite("provider/transport/streaming part emitter", () => {
 		);
 	});
 
+	test("a beginning tool call flushes the pending reasoning before the spacer decision, so streaming arguments cannot hide it", () => {
+		// In agent mode the model reasons, then streams a long tool call; without text in between no part would go out
+		// until the arguments close, and the reasoning tail would wait that long.
+		const { emitter, parts } = emitterOn(() => 0);
+
+		emitter.emitThinking({ text: "plan" });
+		emitter.beginToolCalls();
+
+		assert.deepStrictEqual(parts.map(kindOf), ["thinking"], "the reasoning went out, and no spacer without text");
+	});
+
 	test("a bound flush that fails construction reports undelivered, as the empty-part path does", () => {
 		const { emitter, logs } = emitterOn(() => 0, throwingCtor);
 

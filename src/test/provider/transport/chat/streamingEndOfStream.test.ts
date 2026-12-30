@@ -710,14 +710,15 @@ suite("provider/streaming reasoning-only empty responses", () => {
 		);
 	});
 
-	test("reasoning streamed before a tool call the flush drops still reaches the host, ahead of the flush error", async () => {
-		// The pending part goes out when the wire ends, before the decoder settles its leftovers; the Responses property
-		// oracle holds a flush-error run to the clean run's thinking text.
+	test("the end of the stream delivers the pending reasoning before it reports an invalid tool call", async () => {
+		// The malformed call opens first, so the reasoning is still pending at the end of the stream, where it goes out
+		// before the decoder settles its leftovers; the Responses property oracle holds a flush-error run to the clean
+		// run's thinking text.
 		const { parts, progress } = collector();
 		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor);
 		const body = sseStream([
-			'data: {"choices":[{"delta":{"reasoning_content":"step one"}}]}\n',
 			'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"lookup","arguments":"{\\"q\\":"}}]}}]}\n',
+			'data: {"choices":[{"delta":{"reasoning_content":"step one"}}]}\n',
 			'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n',
 			"data: [DONE]\n",
 		]);

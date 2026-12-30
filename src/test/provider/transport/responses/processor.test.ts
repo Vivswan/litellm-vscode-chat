@@ -484,6 +484,62 @@ suite("provider/transport/responses stream decoder", () => {
 		);
 	});
 
+	for (const { opening, callEvents, thinkingBeforeEachRead } of [
+		{
+			opening: "an added event",
+			callEvents: [
+				callAdded("fc_1", "write_file", 1),
+				callArgs("fc_1", 1, '{"path":"a.txt","content":"'),
+				callArgs("fc_1", 1, 'long"}'),
+			],
+			thinkingBeforeEachRead: [0, 0, 1, 1, 1, 1],
+		},
+		{
+			opening: "argument events alone",
+			callEvents: [callArgsByIndex(1, '{"path":"a.txt","content":"'), callArgsByIndex(1, 'long"}')],
+			thinkingBeforeEachRead: [0, 0, 1, 1, 1],
+		},
+		{
+			opening: "an arguments done event alone",
+			callEvents: [callArgsDone("fc_1", 1, '{"path":"a.txt","content":"long"}')],
+			thinkingBeforeEachRead: [0, 0, 1, 1],
+		},
+	]) {
+		test(`a function call opening with ${opening} after reasoning flushes the pending part before its arguments finish`, async () => {
+			// In agent mode the model reasons, then streams a long tool call; the reasoning must show as the call opens,
+			// not when its arguments close. One read per event, and each read first notes what the reads before it
+			// produced.
+			const h = harness({ clock: () => 0 });
+			const pieces = sseOf([
+				{ type: "response.reasoning_summary_text.delta", item_id: "rs_1", output_index: 0, delta: "plan" },
+				...callEvents,
+				callDone("fc_1", "write_file", 1, '{"path":"a.txt","content":"long"}'),
+				completed(),
+			]);
+			const thinkingBeforeRead: number[] = [];
+			const encoder = new TextEncoder();
+			async function* reads(): AsyncGenerator<Uint8Array> {
+				for (const piece of pieces) {
+					thinkingBeforeRead.push(thinkingPartsOf(h.parts).length);
+					yield encoder.encode(piece);
+				}
+			}
+
+			await h.stream.processStreamingResponse(ReadableStream.from(reads()), new vscode.CancellationTokenSource().token);
+
+			assert.deepStrictEqual(
+				thinkingBeforeRead,
+				thinkingBeforeEachRead,
+				"the thinking part went out with the call's first event, before its remaining argument deltas"
+			);
+			assert.deepStrictEqual(
+				thinkingPartsOf(h.parts).map((part) => [part.text, part.id]),
+				[["plan", "rs_1"]]
+			);
+			assert.deepStrictEqual(eventSequenceOf(h.parts), ["tool:write_file"], "the call, and no spacer without text");
+		});
+	}
+
 	test("reasoning pending when response.failed arrives goes nowhere: a failed stream earns nothing behind its last event", async () => {
 		// The streaming property pins this too, but its default seed never reaches a failed terminal with reasoning
 		// pending; this example always does.

@@ -308,6 +308,12 @@ export class StreamProcessor {
 	}
 
 	processTextContent(input: string): { emittedText: boolean; emittedAny: boolean } {
+		// Content follows the reasoning: a text tool call the parser holds back would otherwise keep the pending
+		// reasoning waiting until the call closes. An empty string, which some backends send beside every reasoning
+		// delta, is no content.
+		if (input !== "") {
+			this._parts.flushThinking();
+		}
 		const result: TextParseResult = this._req.textParser.push(input);
 		let emittedText = false;
 		let emittedAny = false;

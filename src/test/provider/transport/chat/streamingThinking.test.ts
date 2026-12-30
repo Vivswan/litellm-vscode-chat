@@ -58,34 +58,79 @@ suite("provider/streaming thinking parts", () => {
 		assert.equal((parts[0] as unknown as FakeThinkingPart).text, "why");
 	});
 
-	test("a turn of 11k small reasoning deltas reaches the host in fewer thinking parts than the Agent Host's backlog holds, the text whole", async () => {
-		// #752: about 11k five-character reasoning_content deltas in one turn, one thinking part each, overflowed the
-		// Agent Host's 1024-message channel backlog (VS Code 1.151.1, agentHostChannelDelivery.ts maximumQueueLength).
-		// The whole turn must fit that backlog even undrained. The clock stands still, so the count is the size bound's.
-		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { clock: () => 0 });
-		const delta = "abcde";
-		const deltas = 11_000;
-		const chunks: unknown[] = Array.from({ length: deltas }, () => ({
-			choices: [{ delta: { reasoning_content: delta } }],
-		}));
-		chunks.push({ choices: [{ delta: {}, finish_reason: "stop" }] });
+	for (const { shape, beside } of [
+		{ shape: "bare", beside: {} },
+		{ shape: "beside an empty content string", beside: { content: "" } },
+	]) {
+		test(`a turn of 11k small reasoning deltas, ${shape}, reaches the host in fewer thinking parts than the Agent Host's backlog holds, the text whole`, async () => {
+			// #752: about 11k five-character reasoning_content deltas in one turn, one thinking part each, overflowed the
+			// Agent Host's 1024-message channel backlog (VS Code 1.151.1, agentHostChannelDelivery.ts
+			// maximumQueueLength). The whole turn must fit that backlog even undrained, and the empty content string
+			// some backends send beside every reasoning delta must not count as content. The clock stands still, so
+			// the count is the size bound's.
+			const { parts, progress } = collector();
+			const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { clock: () => 0 });
+			const delta = "abcde";
+			const deltas = 11_000;
+			const chunks: unknown[] = Array.from({ length: deltas }, () => ({
+				choices: [{ delta: { reasoning_content: delta, ...beside } }],
+			}));
+			chunks.push({ choices: [{ delta: {}, finish_reason: "stop" }] });
 
-		await playChunks(stream, chunks);
+			await playChunks(stream, chunks);
 
-		const thinking = parts.filter((p) => p instanceof FakeThinkingPart) as unknown as FakeThinkingPart[];
-		assert.strictEqual(thinking.length, parts.length, "nothing but thinking parts went out");
-		assert.ok(
-			thinking.length < 1024,
-			`${thinking.length} thinking parts for ${deltas} deltas still overflow the backlog`
-		);
-		assert.strictEqual(thinking.map((p) => p.text).join(""), delta.repeat(deltas));
-		assert.deepStrictEqual(
-			thinking.map((p) => [p.id, p.metadata]),
-			thinking.map(() => [undefined, undefined]),
-			"no id or metadata is minted for deltas that carried none"
-		);
-	});
+			const thinking = parts.filter((p) => p instanceof FakeThinkingPart) as unknown as FakeThinkingPart[];
+			assert.strictEqual(thinking.length, parts.length, "nothing but thinking parts went out");
+			assert.ok(
+				thinking.length < 1024,
+				`${thinking.length} thinking parts for ${deltas} deltas still overflow the backlog`
+			);
+			assert.strictEqual(thinking.map((p) => p.text).join(""), delta.repeat(deltas));
+			assert.deepStrictEqual(
+				thinking.map((p) => [p.id, p.metadata]),
+				thinking.map(() => [undefined, undefined]),
+				"no id or metadata is minted for deltas that carried none"
+			);
+		});
+	}
+
+	for (const { shape, opening, closing } of [
+		{
+			shape: "structured",
+			opening: { tool_calls: [{ index: 0, id: "call_1", function: { name: "write_file", arguments: '{"path":' } }] },
+			closing: { tool_calls: [{ index: 0, function: { arguments: '"a.txt"}' } }] },
+		},
+		{
+			shape: "text",
+			opening: { content: '<|tool_call_begin|>write_file<|tool_call_argument_begin|>{"path":' },
+			closing: { content: '"a.txt"}<|tool_call_end|>' },
+		},
+	]) {
+		test(`a ${shape} tool call opening after reasoning flushes the pending part before its arguments finish`, async () => {
+			// In agent mode the model reasons, then streams a long tool call; the reasoning must show as the call opens,
+			// not when its arguments close.
+			const { parts, progress } = collector();
+			const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { clock: () => 0 });
+
+			stream.processDelta({ choices: [{ delta: { reasoning_content: "plan" } }] });
+			stream.processDelta({ choices: [{ delta: opening }] });
+			assert.deepStrictEqual(
+				parts.map((p) => (p instanceof FakeThinkingPart ? `thinking:${p.text}` : "other")),
+				["thinking:plan"],
+				"the reasoning went out as the call opened, its arguments still streaming"
+			);
+
+			stream.processDelta({ choices: [{ delta: closing }] });
+			stream.endOfStream();
+
+			assert.deepStrictEqual(
+				parts.map((p) =>
+					p instanceof FakeThinkingPart ? `thinking:${p.text}` : `tool:${(p as vscode.LanguageModelToolCallPart).name}`
+				),
+				["thinking:plan", "tool:write_file"]
+			);
+		});
+	}
 
 	test("a throwing thinking constructor is logged and text in the same delta still emits", async () => {
 		const logs: string[] = [];

@@ -425,6 +425,8 @@ export class ResponsesStreamProcessor {
 				this.itemDone(event.item, event.output_index);
 				break;
 			case "response.function_call_arguments.delta": {
+				// A call can open with its arguments, no added event ahead: the pending reasoning goes out as it begins.
+				this._parts.flushThinking();
 				const call = this._req.calls.track({ id: event.item_id, index: event.output_index });
 				if (call !== undefined) {
 					call.args += event.delta;
@@ -432,6 +434,7 @@ export class ResponsesStreamProcessor {
 				break;
 			}
 			case "response.function_call_arguments.done": {
+				this._parts.flushThinking();
 				const call = this._req.calls.track({ id: event.item_id, index: event.output_index });
 				if (call !== undefined) {
 					call.args = event.arguments;

@@ -37,7 +37,8 @@ const FLUSH_CAUSE_PRECEDENCE: readonly ToolCallFlushCause[] = ["output_limit", "
  * Adjacent reasoning deltas sharing an id and metadata reach the host as one thinking part per flush, not one each.
  * VS Code's Agent Host coalesces text deltas on its chat channel but not thinking parts, and one turn of about 11k
  * five-character reasoning parts overflowed its 1024-message backlog and cancelled the request (#752). No timer: the
- * next delta, the next other part, or the end of the stream carries the leftovers, so nothing outlives the request.
+ * next delta, the next other part, a tool call's opening, or the end of the stream carries the leftovers, so nothing
+ * outlives the request.
  */
 
 /** The pending thinking part goes out once it holds this many characters. */
@@ -399,8 +400,9 @@ export class PartEmitter {
 
 	/**
 	 * The pending thinking part goes out, as one part; false when the host did not get it, and nothing pending is
-	 * nothing dropped. The parts and finish() call it themselves. A decoder calls it when the wire ended, before it
-	 * settles its tool call leftovers, so a flush error thrown there still leaves the reasoning on screen.
+	 * nothing dropped. The parts and finish() call it themselves. A decoder calls it when content or a tool call's
+	 * arguments begin, so streaming arguments never hide the reasoning, and when the wire ended, before it settles its
+	 * tool call leftovers, so a flush error thrown there still leaves the reasoning on screen.
 	 */
 	flushThinking(): boolean {
 		const sink = this._thinking;
@@ -449,8 +451,13 @@ export class PartEmitter {
 		return true;
 	}
 
-	/** Once per request, when assistant text already went out: the spacer before the first structured tool call. */
+	/**
+	 * A structured tool call is beginning: the pending reasoning goes out now, since the arguments can stream for a
+	 * while before any part follows. Then, once per request when assistant text already went out, the spacer before
+	 * the first structured tool call.
+	 */
 	beginToolCalls(): void {
+		this.flushThinking();
 		if (this._state.emittedBeginToolCallsHint || !this._state.hasEmittedAssistantText) {
 			return;
 		}
