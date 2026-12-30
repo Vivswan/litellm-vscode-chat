@@ -13,6 +13,7 @@ const fixture: RenderFixture = {
 			payload: {
 				projection: {
 					rows: [],
+					picker: [],
 					maxTokens: { source: "capped", value: 4096 },
 					diagnostics: [],
 				},

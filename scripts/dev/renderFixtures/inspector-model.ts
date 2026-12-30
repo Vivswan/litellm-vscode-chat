@@ -35,6 +35,7 @@ const fixture: RenderFixture = {
 							source: { layer: "global", key: "gpt-5*" },
 							inheritedBy: "gpt-5.6",
 							shadowed: [{ layer: "global", key: "*", value: 0.7 }],
+							forced: true,
 						},
 						{
 							name: "top_p",
@@ -50,6 +51,21 @@ const fixture: RenderFixture = {
 							skipReason: "underscore",
 							source: { layer: "global", key: "gpt-5*" },
 							shadowed: [],
+						},
+					],
+					picker: [
+						{
+							menu: "reasoningEffort",
+							options: [
+								{
+									option: "high",
+									params: { chat_template_kwargs: { reasoning_effort: 75, enable_thinking: true } },
+									forced: ["temperature"],
+									ignored: ["model", "_trace"],
+								},
+								{ option: "none", params: {}, forced: [], ignored: [] },
+							],
+							source: { layer: "global", key: "gpt-5*" },
 						},
 					],
 					maxTokens: { source: "limit", value: 16384 },

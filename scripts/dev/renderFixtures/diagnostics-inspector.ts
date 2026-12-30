@@ -35,6 +35,7 @@ const fixture: RenderFixture = {
 							shadowed: [],
 						},
 					],
+					picker: [],
 					maxTokens: { source: "limit", value: 16384 },
 					diagnostics: [],
 				},
