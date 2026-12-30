@@ -40,7 +40,9 @@ interface RunResult {
 /** `parts` is the caller's when a run is expected to throw at end of stream: it holds what emitted before the throw. */
 function runChunks(chunks: unknown[], parts: vscode.LanguageModelResponsePart[] = []): RunResult {
 	const progress = { report: (p: vscode.LanguageModelResponsePart) => parts.push(p) };
-	const processor = new StreamProcessor(idSource(), () => {}, progress);
+	// The clock stands still: the thinking flush's age bound would otherwise let a stall make two runs of one stream
+	// differ in how their reasoning is split.
+	const processor = new StreamProcessor(idSource(), () => {}, progress, undefined, undefined, { clock: () => 0 });
 	for (const raw of chunks) {
 		const chunk = parseChunk(raw);
 		if (chunk) {

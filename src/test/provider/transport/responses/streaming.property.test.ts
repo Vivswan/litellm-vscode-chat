@@ -163,7 +163,10 @@ class Decoder {
 			},
 		},
 		thinkingCtor,
-		FakeDataPart
+		FakeDataPart,
+		// The clock stands still: the thinking flush's age bound would otherwise let a stall make two runs of one
+		// stream differ in how their reasoning is split.
+		{ clock: () => 0 }
 	);
 
 	async play(events: readonly ResponsesWireEvent[], options: PlayOptions = {}): Promise<RunResult> {
@@ -286,6 +289,25 @@ function isDesignedThrow(error: unknown): boolean {
 /** Whether the run read every event and flushed at EOF: it resolved, or only the flush itself threw. */
 function flushRan(run: RunResult): boolean {
 	return run.error === undefined || isFlushError(run.error);
+}
+
+/**
+ * A failed run's parts against those the clean run's events before `at` earned. A failure frame earns nothing behind
+ * it, pending reasoning included: only a clean end of stream flushes it.
+ */
+function assertEarnedBefore(
+	run: RunResult,
+	clean: RunResult,
+	at: number,
+	events: readonly ResponsesWireEvent[],
+	failure: string
+): void {
+	const earned = clean.parts.filter((_, index) => expectDefined(clean.producedBy[index]) < at);
+	assert.deepStrictEqual(
+		descriptorsOf(run.parts),
+		descriptorsOf(earned),
+		`the parts differ from what the ${at} events before the ${failure} earned: ${shown(events)}`
+	);
 }
 
 /** The three "diverged" asserts of the chat suites, plus unique ids, each naming the failing event list. */
@@ -603,22 +625,20 @@ suite("provider/transport/responses streaming properties", () => {
 		);
 	});
 
-	test("response.failed in place of the terminal event throws the stream error frame after every part before it", async function () {
+	test("response.failed in place of the terminal event throws the stream error frame after exactly the parts the events before it earned", async function () {
 		this.timeout(Math.max(120000, NUM_RUNS * 50));
 		await fc.assert(
 			fc.property(renderedArb(false), seedArb, async ({ wire }, seed) => {
-				const clean = await playOnce(wire);
+				// One read per event in the clean run, so each part names the event that produced it.
+				const clean = await playOnce(wire, { readPerEvent: true });
 				const events = endFailed(wire, mulberry32(seed));
+				const at = events.findIndex((event) => event.type === "response.failed");
 				const run = await playOnce(events);
 				assert.ok(
 					isStreamErrorFrame(run.error),
 					`expected the stream error frame, got ${String(run.error)}: ${shown(events)}`
 				);
-				assert.deepStrictEqual(
-					descriptorsOf(run.parts),
-					descriptorsOf(clean.parts),
-					`parts diverged: ${shown(events)}`
-				);
+				assertEarnedBefore(run, clean, at, events, "failed terminal");
 			}),
 			{ numRuns: NUM_RUNS, seed: SEED }
 		);
@@ -636,12 +656,7 @@ suite("provider/transport/responses streaming properties", () => {
 					isStreamErrorFrame(run.error),
 					`expected the stream error frame at ${at}, got ${String(run.error)}: ${shown(events)}`
 				);
-				const earned = clean.parts.filter((_, index) => expectDefined(clean.producedBy[index]) < at);
-				assert.deepStrictEqual(
-					descriptorsOf(run.parts),
-					descriptorsOf(earned),
-					`the parts differ from what the ${at} events before the error frame earned: ${shown(events)}`
-				);
+				assertEarnedBefore(run, clean, at, events, "error frame");
 			}),
 			{ numRuns: NUM_RUNS, seed: SEED }
 		);

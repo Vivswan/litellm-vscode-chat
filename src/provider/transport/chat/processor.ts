@@ -65,7 +65,7 @@ export class StreamProcessor {
 		request: RequestFacts = {}
 	) {
 		this._req = freshRequestState();
-		this._parts = new PartEmitter(toolCallIds, log, progress, partCtor, dataCtor, request.hostToolName);
+		this._parts = new PartEmitter(toolCallIds, log, progress, partCtor, dataCtor, request);
 		this._log = log;
 		this._audioMime = audioMimeForFormat(request.audioFormat);
 	}
@@ -124,13 +124,18 @@ export class StreamProcessor {
 		}
 		// End-of-stream classification, not an emission guard (the emitter drops parts itself): a cancelled request's
 		// leftovers downgrade to logged drops and raise no flush error.
-		this.endOfStream(!token.isCancellationRequested);
+		this.endOfStream(token);
 	}
 
-	/** The one finish, run at EOF. A harness that feeds processDelta directly calls it to mirror the transport loop. */
-	endOfStream(finishedNormally = true): void {
+	/**
+	 * The one finish, run at EOF. The pending reasoning goes out before the token is read: the host may cancel inside
+	 * that very progress callback. A harness that feeds processDelta directly calls it, with no token, to mirror the
+	 * transport loop.
+	 */
+	endOfStream(token?: vscode.CancellationToken): void {
 		try {
-			this.finishStream(finishedNormally);
+			this._parts.flushThinking();
+			this.finishStream(!token?.isCancellationRequested);
 		} finally {
 			this.closeRequest();
 		}

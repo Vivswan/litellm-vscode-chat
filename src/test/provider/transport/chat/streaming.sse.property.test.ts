@@ -58,6 +58,8 @@ async function runBytes(byteChunks: Uint8Array[]): Promise<RunResult> {
 	const malformedPayloads: unknown[] = [];
 	const parts: vscode.LanguageModelResponsePart[] = [];
 	const progress = { report: (p: vscode.LanguageModelResponsePart) => parts.push(p) };
+	// The clock stands still: the thinking flush's age bound would otherwise let a stall make two runs of one stream
+	// differ in how their reasoning is split.
 	const processor = new StreamProcessor(
 		idSource(),
 		(message, data) => {
@@ -66,7 +68,10 @@ async function runBytes(byteChunks: Uint8Array[]): Promise<RunResult> {
 				malformedPayloads.push(data);
 			}
 		},
-		progress
+		progress,
+		undefined,
+		undefined,
+		{ clock: () => 0 }
 	);
 	await processor.processStreamingResponse(byteStream(byteChunks), new vscode.CancellationTokenSource().token);
 	return { parts, malformedLogs, malformedPayloads };
