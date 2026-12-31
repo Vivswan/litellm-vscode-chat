@@ -1,14 +1,10 @@
 import type * as vscode from "vscode";
-import type { DataPartCtor } from "../../../shared/conversion/dataPart";
-import { dataPartCtor } from "../../../shared/conversion/dataPart";
 import { isImageMimeType } from "../../../shared/conversion/mime";
-import type { ThinkingPartCtor } from "../../../shared/conversion/thinkingPart";
-import { thinkingPartCtor } from "../../../shared/conversion/thinkingPart";
 import { errorLabel } from "../../../shared/util/errorLabel";
 import { tryParseJSONObject } from "../../../shared/util/json";
 import type { AudioBuffer } from "../streaming/media";
 import { audioMimeForFormat, decodeBase64DataUrl, decodeBase64Strict } from "../streaming/media";
-import type { DecodedToolCall, RequestFacts, ToolCallCut, ToolCallIdSource } from "../streaming/partEmitter";
+import type { DecodedToolCall, DecoderOptions, ToolCallCut, ToolCallIdSource } from "../streaming/partEmitter";
 import { dropCountsUnder, flushArgsText, PartEmitter, toolCallFlushError } from "../streaming/partEmitter";
 import { sseFrames } from "../streaming/sse";
 import { streamErrorFrame } from "../transportErrors";
@@ -60,14 +56,12 @@ export class StreamProcessor {
 		toolCallIds: ToolCallIdSource,
 		log: (message: string, data?: unknown) => void,
 		progress: vscode.Progress<vscode.LanguageModelResponsePart>,
-		partCtor: ThinkingPartCtor | null | undefined = thinkingPartCtor,
-		dataCtor: DataPartCtor | null | undefined = dataPartCtor,
-		request: RequestFacts = {}
+		options: DecoderOptions = {}
 	) {
 		this._req = freshRequestState();
-		this._parts = new PartEmitter(toolCallIds, log, progress, partCtor, dataCtor, request);
+		this._parts = new PartEmitter(toolCallIds, log, progress, options);
 		this._log = log;
-		this._audioMime = audioMimeForFormat(request.audioFormat);
+		this._audioMime = audioMimeForFormat(options.request?.audioFormat);
 	}
 
 	/**

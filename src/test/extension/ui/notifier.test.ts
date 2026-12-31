@@ -12,8 +12,7 @@ import { transportClassificationOf } from "../../../shared/errorClassification";
 import { failureTexts } from "../../../shared/failureCause";
 import { Logger, publicErrorText } from "../../../shared/logger";
 import type { AggregatedStatus, ServerStatus } from "../../../shared/servers";
-import type { Timer } from "../../../shared/util/timer";
-import { expectDefined } from "../../pureHelpers";
+import { expectDefined, FakeTimer } from "../../pureHelpers";
 import { createStatusBarManager, RecordingItem } from "./statusBarHarness";
 import { windowNotifier } from "./verdictHarness";
 
@@ -101,35 +100,12 @@ suite("extension/ui/notifier", () => {
 		silent,
 	});
 
-	function manualTimer(): { timer: Timer; elapseGrace(): void; pendingCount(): number } {
-		let nextHandle = 0;
-		const pending = new Map<number, () => void>();
-		return {
-			timer: {
-				set: (callback) => {
-					nextHandle += 1;
-					const handle = nextHandle;
-					pending.set(handle, callback);
-					return () => pending.delete(handle);
-				},
-			},
-			elapseGrace: () => {
-				const callbacks = [...pending.values()];
-				pending.clear();
-				for (const callback of callbacks) {
-					callback();
-				}
-			},
-			pendingCount: () => pending.size,
-		};
-	}
-
 	function makeNotifier(hasConfiguredServers: () => boolean) {
-		const clock = manualTimer();
+		const timer = new FakeTimer();
 		return {
-			notifier: windowNotifier(hasConfiguredServers, { graceMs: 5000, timer: clock.timer }),
-			elapseGrace: clock.elapseGrace,
-			pendingCount: clock.pendingCount,
+			notifier: windowNotifier(hasConfiguredServers, { graceMs: 5000, timer }),
+			elapseGrace: () => timer.firePending(),
+			pendingCount: () => timer.pending().length,
 		};
 	}
 

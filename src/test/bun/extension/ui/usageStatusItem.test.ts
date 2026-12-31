@@ -7,6 +7,7 @@ import { UNPROBED_ENDPOINTS, UsageStore, usageAvailabilityOf } from "../../../..
 import type { StatusItemLike, StatusItemView } from "../../../../extension/ui/status";
 import { renderUsageStatus, UsageStatusBar } from "../../../../extension/ui/usageStatusItem";
 import { MAX_TIMER_MS } from "../../../../shared/config/settingSpec";
+import { FakeTimer } from "../../../pureHelpers";
 
 const NOW = Date.UTC(2026, 7, 1, 12);
 const POLL_INTERVAL_MS = 300_000;
@@ -362,7 +363,7 @@ describe("extension/ui usageStatusItem UsageStatusBar", () => {
 		const store = new UsageStore();
 		const item = new FakeItem();
 		const clock = { nowMs: NOW };
-		const timers: Array<{ callback: () => void; ms: number; cancelled: boolean; fired: boolean }> = [];
+		const timer = new FakeTimer();
 		let thresholds = options.thresholds ?? DEFAULT_THRESHOLDS;
 		let mode = options.mode ?? ("always" as const);
 		const bar = new UsageStatusBar({
@@ -374,29 +375,13 @@ describe("extension/ui usageStatusItem UsageStatusBar", () => {
 			getPollingOffWindowMs: () => options.pollingOffWindowMs ?? POLLING_OFF_WINDOW_MS,
 			getCurrencySymbol: () => "$",
 			clock: { now: () => clock.nowMs },
-			timer: {
-				set: (callback, ms) => {
-					const entry = {
-						callback: () => {
-							entry.fired = true;
-							callback();
-						},
-						ms,
-						cancelled: false,
-						fired: false,
-					};
-					timers.push(entry);
-					return () => {
-						entry.cancelled = true;
-					};
-				},
-			},
+			timer,
 		});
 		return {
 			store,
 			item,
 			clock,
-			timers,
+			timer,
 			bar,
 			setThresholds: (next: readonly number[]) => {
 				thresholds = next;
@@ -440,17 +425,17 @@ describe("extension/ui usageStatusItem UsageStatusBar", () => {
 	});
 
 	test("schedules a re-render at the moment the fresh data would go stale, and hides then", () => {
-		const { store, item, clock, timers } = harness();
+		const { store, item, clock, timer } = harness();
 		const lastUpdatedAt = NOW - 60_000;
 		store.upsert(usageState("alpha", { spend: 42, effectiveBudget: 100, lastUpdatedAt }), []);
 
-		const pending = timers.filter((timer) => !timer.cancelled);
+		const pending = timer.pending();
 		assert.strictEqual(pending.length, 1, "one stale-edge timer per render with fresh data");
 		const expected = lastUpdatedAt + usageFreshnessWindowMs(POLL_INTERVAL_MS, POLLING_OFF_WINDOW_MS) - NOW;
 		assert.strictEqual(pending[0]?.ms, expected);
 
 		clock.nowMs = lastUpdatedAt + usageFreshnessWindowMs(POLL_INTERVAL_MS, POLLING_OFF_WINDOW_MS);
-		pending[0]?.callback();
+		timer.firePending();
 
 		assert.strictEqual(item.visible, false, "the item hides on time instead of waiting for the next poll");
 	});
@@ -459,32 +444,32 @@ describe("extension/ui usageStatusItem UsageStatusBar", () => {
 		// usage.pollingOffFreshnessWindow 2147483648 is a legal age window; handed to setTimeout as is, the platform fires
 		// it after about 1 ms and every render re-arms it. The setting stays as written; the timer is what gets capped.
 		const windowMs = MAX_TIMER_MS + 1;
-		const { store, item, clock, timers } = harness({ pollIntervalMs: 0, pollingOffWindowMs: windowMs });
+		const { store, item, clock, timer } = harness({ pollIntervalMs: 0, pollingOffWindowMs: windowMs });
 		store.upsert(usageState("alpha", { spend: 42, effectiveBudget: 100, lastUpdatedAt: NOW }), []);
 
-		const first = timers.filter((timer) => !timer.cancelled);
+		const first = timer.pending();
 		assert.strictEqual(first.length, 1);
 		assert.strictEqual(first[0]?.ms, MAX_TIMER_MS, "armed at the ceiling, not past it");
 
 		const rendersBefore = item.views.length;
 		clock.nowMs = NOW + MAX_TIMER_MS;
-		first[0]?.callback();
+		timer.firePending();
 
 		assert.strictEqual(item.visible, true, "one millisecond of freshness remains");
 		assert.strictEqual(item.views.length, rendersBefore + 1, "the fire renders once");
-		const second = timers.filter((timer) => !timer.cancelled && !timer.fired);
+		const second = timer.pending();
 		assert.strictEqual(second.length, 1, "one timer pending, no loop");
 		assert.strictEqual(second[0]?.ms, 1, "re-armed for the remaining millisecond");
 	});
 
 	test("dispose cancels the stale-edge timer, unsubscribes, and disposes the item", () => {
-		const { store, item, timers, bar } = harness();
+		const { store, item, timer, bar } = harness();
 		store.upsert(usageState("alpha", { spend: 42, effectiveBudget: 100 }), []);
 
 		bar.dispose();
 
 		assert.ok(
-			timers.every((timer) => timer.cancelled),
+			timer.scheduled.every((tick) => tick.cancelled),
 			"no timer may fire after disposal"
 		);
 		assert.strictEqual(item.disposed, true);

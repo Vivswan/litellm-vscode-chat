@@ -70,8 +70,6 @@ async function runBytes(byteChunks: Uint8Array[]): Promise<RunResult> {
 			}
 		},
 		progress,
-		undefined,
-		undefined,
 		{ timer: NEVER_TIMER }
 	);
 	await processor.processStreamingResponse(byteStream(byteChunks), new vscode.CancellationTokenSource().token);

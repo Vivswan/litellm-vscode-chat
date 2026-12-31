@@ -42,7 +42,7 @@ function runChunks(chunks: unknown[], parts: vscode.LanguageModelResponsePart[] 
 	const progress = { report: (p: vscode.LanguageModelResponsePart) => parts.push(p) };
 	// The timer never fires: a timed flush would otherwise let a stall make two runs of one stream differ in how
 	// their reasoning is split.
-	const processor = new StreamProcessor(idSource(), () => {}, progress, undefined, undefined, { timer: NEVER_TIMER });
+	const processor = new StreamProcessor(idSource(), () => {}, progress, { timer: NEVER_TIMER });
 	for (const raw of chunks) {
 		const chunk = parseChunk(raw);
 		if (chunk) {

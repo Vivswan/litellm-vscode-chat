@@ -21,9 +21,16 @@ export const IMMEDIATE_TIMER: Timer = {
 	},
 };
 
-/** A timer the test fires by hand, recording every arm with its delay and whether it was cancelled. */
+/** One arm of a FakeTimer; a fired tick counts as cancelled, so pending() lists only what can still fire. */
+export interface ScheduledTick {
+	callback: () => void;
+	ms: number;
+	cancelled: boolean;
+}
+
+/** A timer the test fires by hand, recording every arm with its delay and whether it was cancelled or fired. */
 export class FakeTimer implements Timer {
-	readonly scheduled: { callback: () => void; ms: number; cancelled: boolean }[] = [];
+	readonly scheduled: ScheduledTick[] = [];
 
 	set(callback: () => void, ms: number): () => void {
 		const entry = { callback, ms, cancelled: false };
@@ -33,16 +40,23 @@ export class FakeTimer implements Timer {
 		};
 	}
 
-	pending(): { callback: () => void; ms: number; cancelled: boolean }[] {
+	pending(): ScheduledTick[] {
 		return this.scheduled.filter((entry) => !entry.cancelled);
+	}
+
+	/** Fire one tick, which is then spent; a cancelled or spent tick never fires, as a cleared timeout never does. */
+	fire(tick: ScheduledTick): void {
+		if (tick.cancelled) {
+			return;
+		}
+		tick.cancelled = true;
+		tick.callback();
 	}
 
 	/** Fire every currently pending tick (ticks scheduled by the firing are left pending). */
 	firePending(): void {
-		const now = this.pending();
-		for (const entry of now) {
-			entry.cancelled = true;
-			entry.callback();
+		for (const tick of this.pending()) {
+			this.fire(tick);
 		}
 	}
 }

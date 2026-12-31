@@ -574,7 +574,7 @@ suite("provider/streaming generated media", () => {
 		progress: vscode.Progress<vscode.LanguageModelResponsePart>,
 		log: (message: string, data?: unknown) => void = () => {}
 	): StreamProcessor {
-		return new StreamProcessor(idSource(), log, progress, null, FakeDataPart);
+		return new StreamProcessor(idSource(), log, progress, { partCtor: null, dataCtor: FakeDataPart });
 	}
 
 	function dataPartsOf(parts: vscode.LanguageModelResponsePart[]): FakeDataPart[] {
@@ -831,8 +831,10 @@ suite("provider/streaming generated media", () => {
 		];
 		for (const [format, expectedMime] of cases) {
 			const { parts, progress } = collector();
-			const stream = new StreamProcessor(idSource(), () => {}, progress, null, FakeDataPart, {
-				audioFormat: format,
+			const stream = new StreamProcessor(idSource(), () => {}, progress, {
+				partCtor: null,
+				dataCtor: FakeDataPart,
+				request: { audioFormat: format },
 			});
 			stream.processDelta({ choices: [{ delta: { audio: { id: "a1", data: "AQID" } } }] });
 			stream.endOfStream();
@@ -941,13 +943,10 @@ suite("provider/streaming generated media", () => {
 			) {}
 		}
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(
-			idSource(),
-			() => {},
-			progress,
-			FakeThinkingPart as unknown as ThinkingPartCtor,
-			FakeDataPart
-		);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, {
+			partCtor: FakeThinkingPart as unknown as ThinkingPartCtor,
+			dataCtor: FakeDataPart,
+		});
 
 		stream.processDelta({
 			choices: [
@@ -1004,7 +1003,10 @@ suite("provider/streaming generated media", () => {
 			}
 		} as unknown as DataPartCtor;
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), (msg) => logs.push(msg), progress, null, throwingCtor);
+		const stream = new StreamProcessor(idSource(), (msg) => logs.push(msg), progress, {
+			partCtor: null,
+			dataCtor: throwingCtor,
+		});
 
 		stream.processDelta({
 			choices: [
@@ -1055,8 +1057,14 @@ suite("provider/streaming media without DataPart support", () => {
 	test("media deltas are skipped without crashing, logged once across processors, and text still flows", async () => {
 		const logs: string[] = [];
 		const { parts, progress } = collector();
-		const first = new StreamProcessor(idSource(), (msg) => logs.push(msg), progress, null, null);
-		const second = new StreamProcessor(idSource(), (msg) => logs.push(msg), progress, null, null);
+		const first = new StreamProcessor(idSource(), (msg) => logs.push(msg), progress, {
+			partCtor: null,
+			dataCtor: null,
+		});
+		const second = new StreamProcessor(idSource(), (msg) => logs.push(msg), progress, {
+			partCtor: null,
+			dataCtor: null,
+		});
 
 		first.processDelta({
 			choices: [{ delta: { images: [{ type: "image_url", image_url: { url: "data:image/png;base64,AQID" } }] } }],

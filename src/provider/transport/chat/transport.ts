@@ -66,5 +66,5 @@ export const chatTransport: EndpointTransport = {
 	requestUrl: chatCompletionsUrl,
 	prepare,
 	createDecoder: (toolCallIds, log, progress, facts) =>
-		new StreamProcessor(toolCallIds, log, progress, undefined, undefined, facts),
+		new StreamProcessor(toolCallIds, log, progress, { request: facts }),
 };

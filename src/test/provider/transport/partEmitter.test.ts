@@ -43,14 +43,11 @@ suite("provider/transport/streaming part emitter", () => {
 	function emitterOn(timer: Timer, partCtor: ThinkingPartCtor = thinkingCtor) {
 		const logs: { message: string; data: unknown }[] = [];
 		const { parts, progress } = collector();
-		const emitter = new PartEmitter(
-			idSource(),
-			(message, data) => logs.push({ message, data }),
-			progress,
+		const emitter = new PartEmitter(idSource(), (message, data) => logs.push({ message, data }), progress, {
 			partCtor,
-			FakeDataPart,
-			{ timer }
-		);
+			dataCtor: FakeDataPart,
+			timer,
+		});
 		return { emitter, parts, logs };
 	}
 
@@ -229,7 +226,11 @@ suite("provider/transport/streaming part emitter", () => {
 				source.cancel();
 			},
 		};
-		const emitter = new PartEmitter(idSource(), () => {}, progress, thinkingCtor, FakeDataPart, { timer: NEVER_TIMER });
+		const emitter = new PartEmitter(idSource(), () => {}, progress, {
+			partCtor: thinkingCtor,
+			dataCtor: FakeDataPart,
+			timer: NEVER_TIMER,
+		});
 		emitter.bindCancellation(source.token);
 
 		emitter.emitThinking({ text: "a1", id: "wire-a" });
@@ -319,13 +320,10 @@ suite("provider/transport/streaming part emitter", () => {
 		const logs: { message: string; data: unknown }[] = [];
 		const { parts, progress } = collector();
 		const source = new vscode.CancellationTokenSource();
-		const emitter = new PartEmitter(
-			idSource(),
-			(message, data) => logs.push({ message, data }),
-			progress,
-			thinkingCtor,
-			FakeDataPart
-		);
+		const emitter = new PartEmitter(idSource(), (message, data) => logs.push({ message, data }), progress, {
+			partCtor: thinkingCtor,
+			dataCtor: FakeDataPart,
+		});
 		emitter.bindCancellation(source.token);
 		emitter.emitText("before");
 		emitter.recordSource("https://example.com/doc", "Doc");

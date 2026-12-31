@@ -58,5 +58,5 @@ export const responsesTransport: EndpointTransport = {
 	requestUrl: responsesUrl,
 	prepare,
 	createDecoder: (toolCallIds, log, progress, facts) =>
-		new ResponsesStreamProcessor(toolCallIds, log, progress, undefined, undefined, facts),
+		new ResponsesStreamProcessor(toolCallIds, log, progress, { request: facts }),
 };

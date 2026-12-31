@@ -611,7 +611,9 @@ suite("provider/streaming reasoning-only empty responses", () => {
 	test("a reasoning-only stream without the thinking class rejects with the fixed message instead of resolving empty", async () => {
 		const logs: Array<{ msg: string; data?: unknown }> = [];
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, null);
+		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, {
+			partCtor: null,
+		});
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"reasoning_content":"step one "}}]}\n',
 			'data: {"choices":[{"delta":{"reasoning_content":"step two"}}]}\n',
@@ -649,16 +651,10 @@ suite("provider/streaming reasoning-only empty responses", () => {
 	test("a reasoning-only stream with the thinking class resolves with one merged part and logs no drop", async () => {
 		const logs: Array<{ msg: string; data?: unknown }> = [];
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(
-			idSource(),
-			(msg, data) => logs.push({ msg, data }),
-			progress,
-			fakeCtor,
-			undefined,
-			{
-				timer: NEVER_TIMER,
-			}
-		);
+		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, {
+			partCtor: fakeCtor,
+			timer: NEVER_TIMER,
+		});
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"reasoning_content":"step one "}}]}\n',
 			'data: {"choices":[{"delta":{"reasoning_content":"step two"}}]}\n',
@@ -690,14 +686,10 @@ suite("provider/streaming reasoning-only empty responses", () => {
 				}
 			},
 		};
-		const stream = new StreamProcessor(
-			idSource(),
-			(msg, data) => logs.push({ msg, data }),
-			progress,
-			fakeCtor,
-			undefined,
-			{ timer: NEVER_TIMER }
-		);
+		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, {
+			partCtor: fakeCtor,
+			timer: NEVER_TIMER,
+		});
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"lookup","arguments":"{"}}]}}]}\n',
 			'data: {"choices":[{"delta":{"reasoning_content":"last"}}]}\n',
@@ -722,7 +714,7 @@ suite("provider/streaming reasoning-only empty responses", () => {
 		// before the decoder settles its leftovers; the Responses property oracle holds a flush-error run to the clean
 		// run's thinking text.
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { timer: NEVER_TIMER });
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: fakeCtor, timer: NEVER_TIMER });
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"lookup","arguments":"{\\"q\\":"}}]}}]}\n',
 			'data: {"choices":[{"delta":{"reasoning_content":"step one"}}]}\n',
@@ -745,7 +737,9 @@ suite("provider/streaming reasoning-only empty responses", () => {
 	test("a reasoning-plus-text stream without the class emits the text, resolves, and logs the drop aggregate once", async () => {
 		const logs: Array<{ msg: string; data?: unknown }> = [];
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, null);
+		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, {
+			partCtor: null,
+		});
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"reasoning_content":"quietly reasoning"}}]}\n',
 			'data: {"choices":[{"delta":{"content":"final answer"}}]}\n',
@@ -763,7 +757,7 @@ suite("provider/streaming reasoning-only empty responses", () => {
 
 	test("a cancelled reasoning-only stream does not gain a new failure", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, null);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: null });
 		const source = new vscode.CancellationTokenSource();
 		const body = sseStream(['data: {"choices":[{"delta":{"reasoning_content":"partial thoughts"}}]}\n'], () =>
 			source.cancel()
@@ -779,7 +773,9 @@ suite("provider/streaming reasoning-only empty responses", () => {
 		// reasoning-drop case errors, because there the extension itself discarded the output.
 		const logs: Array<{ msg: string; data?: unknown }> = [];
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, null);
+		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, {
+			partCtor: null,
+		});
 		const body = sseStream(["data: [DONE]\n"]);
 
 		await stream.processStreamingResponse(body, token());
@@ -798,7 +794,9 @@ suite("provider/streaming reasoning-only empty responses", () => {
 			}
 		} as unknown as ThinkingPartCtor;
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, throwingCtor);
+		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, {
+			partCtor: throwingCtor,
+		});
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"reasoning_content":"lost thoughts"}}]}\n',
 			'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n',
@@ -821,7 +819,7 @@ suite("provider/streaming reasoning-only empty responses", () => {
 
 	test("an invalid buffered tool call outranks the reasoning-only error at end of stream", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, null);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: null });
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"reasoning_content":"hidden"}}]}\n',
 			'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"t","arguments":"{\\"a\\":"}}]}}]}\n',
@@ -845,7 +843,9 @@ suite("provider/streaming reasoning-only empty responses", () => {
 	test("a reasoning-dropping stream whose only emission is a tool call resolves, with the drop logged", async () => {
 		const logs: Array<{ msg: string; data?: unknown }> = [];
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, null);
+		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, {
+			partCtor: null,
+		});
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"reasoning_content":"hidden"}}]}\n',
 			'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"t","arguments":"{}"}}]}}]}\n',
@@ -863,7 +863,7 @@ suite("provider/streaming reasoning-only empty responses", () => {
 		// The Sources trailer is not the response: it must not satisfy the empty-response check, and the terminal
 		// checks run before it would emit.
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, null);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: null });
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"reasoning_content":"hidden"}}],"citations":["https://example.test/cited"]}\n',
 			'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n',
@@ -882,7 +882,9 @@ suite("provider/streaming reasoning-only empty responses", () => {
 		// tie the lost reasoning to this turn.
 		const logs: Array<{ msg: string; data?: unknown }> = [];
 		const { progress } = collector();
-		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, null);
+		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, {
+			partCtor: null,
+		});
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"reasoning_content":"lost thoughts"}}]}\n',
 			'data: {"error":{"message":"upstream exploded"}}\n',
