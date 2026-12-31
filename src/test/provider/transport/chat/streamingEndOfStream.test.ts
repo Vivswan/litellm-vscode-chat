@@ -4,7 +4,7 @@ import { StreamProcessor } from "../../../../provider/transport/chat/processor";
 import { RequestError } from "../../../../provider/transport/transportErrors";
 import type { ThinkingPartCtor } from "../../../../shared/conversion/thinkingPart";
 import { resetThinkingPartLogOnce } from "../../../../shared/conversion/thinkingPart";
-import { expectDefined } from "../../../pureHelpers";
+import { expectDefined, NEVER_TIMER } from "../../../pureHelpers";
 import { collector, eventSequenceOf, idSource, sseStream, toolCallsOf, visibleTextOf } from "./streamingHelpers";
 
 suite("provider/streaming end-of-stream policy", () => {
@@ -646,10 +646,19 @@ suite("provider/streaming reasoning-only empty responses", () => {
 		assert.ok(!JSON.stringify(logs).includes("step two"), "reasoning text must never reach the logs");
 	});
 
-	test("the same stream with the thinking class emits thinking parts, resolves, and logs no drop", async () => {
+	test("a reasoning-only stream with the thinking class resolves with one merged part and logs no drop", async () => {
 		const logs: Array<{ msg: string; data?: unknown }> = [];
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), (msg, data) => logs.push({ msg, data }), progress, fakeCtor);
+		const stream = new StreamProcessor(
+			idSource(),
+			(msg, data) => logs.push({ msg, data }),
+			progress,
+			fakeCtor,
+			undefined,
+			{
+				timer: NEVER_TIMER,
+			}
+		);
 		const body = sseStream([
 			'data: {"choices":[{"delta":{"reasoning_content":"step one "}}]}\n',
 			'data: {"choices":[{"delta":{"reasoning_content":"step two"}}]}\n',
@@ -659,8 +668,78 @@ suite("provider/streaming reasoning-only empty responses", () => {
 
 		await stream.processStreamingResponse(body, token());
 
-		assert.strictEqual(parts.filter((p) => p instanceof FakeThinkingPart).length, 2);
+		assert.deepStrictEqual(
+			parts.flatMap((p) => (p instanceof FakeThinkingPart ? [p.text] : [])),
+			["step one step two"],
+			"the two deltas reach the host as one thinking part"
+		);
 		assert.ok(!logs.some((l) => l.msg === DROP_LOG), "a host with the class drops nothing and must not log a drop");
+	});
+
+	test("a cancel inside the end-of-stream thinking flush raises no flush error: the leftovers downgrade to logged drops", async () => {
+		// The decoder reads the token after that flush, not before it: the host may cancel inside the very progress
+		// callback the flushed reasoning ran, and a cancelled request never fails on its leftovers.
+		const logs: Array<{ msg: string; data?: unknown }> = [];
+		const source = new vscode.CancellationTokenSource();
+		const parts: vscode.LanguageModelResponsePart[] = [];
+		const progress = {
+			report: (part: vscode.LanguageModelResponsePart) => {
+				parts.push(part);
+				if (part instanceof FakeThinkingPart) {
+					source.cancel();
+				}
+			},
+		};
+		const stream = new StreamProcessor(
+			idSource(),
+			(msg, data) => logs.push({ msg, data }),
+			progress,
+			fakeCtor,
+			undefined,
+			{ timer: NEVER_TIMER }
+		);
+		const body = sseStream([
+			'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"lookup","arguments":"{"}}]}}]}\n',
+			'data: {"choices":[{"delta":{"reasoning_content":"last"}}]}\n',
+			'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n',
+			"data: [DONE]\n",
+		]);
+
+		await stream.processStreamingResponse(body, source.token);
+
+		assert.deepStrictEqual(
+			parts.flatMap((p) => (p instanceof FakeThinkingPart ? [p.text] : [])),
+			["last"]
+		);
+		assert.ok(
+			logs.some((l) => l.msg === "Invalid JSON for tool call"),
+			"the unparsable call is a logged drop, never a flush error on a cancelled request"
+		);
+	});
+
+	test("the end of the stream delivers the pending reasoning before it reports an invalid tool call", async () => {
+		// The malformed call opens first, so the reasoning is still pending at the end of the stream, where it goes out
+		// before the decoder settles its leftovers; the Responses property oracle holds a flush-error run to the clean
+		// run's thinking text.
+		const { parts, progress } = collector();
+		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { timer: NEVER_TIMER });
+		const body = sseStream([
+			'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"lookup","arguments":"{\\"q\\":"}}]}}]}\n',
+			'data: {"choices":[{"delta":{"reasoning_content":"step one"}}]}\n',
+			'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n',
+			"data: [DONE]\n",
+		]);
+
+		await assert.rejects(
+			() => stream.processStreamingResponse(body, token()),
+			(e: unknown) =>
+				(e as { englishMessage?: string }).englishMessage?.startsWith("Tool call flush failed at end of stream") ===
+				true
+		);
+		assert.deepStrictEqual(
+			parts.flatMap((p) => (p instanceof FakeThinkingPart ? [p.text] : [])),
+			["step one"]
+		);
 	});
 
 	test("a reasoning-plus-text stream without the class emits the text, resolves, and logs the drop aggregate once", async () => {

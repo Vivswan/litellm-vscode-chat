@@ -16,7 +16,7 @@ import {
 	TAIL_EVENT_KINDS,
 } from "../../../fuzzStream";
 import { extractThinkingParts } from "../../../hostApiHelpers";
-import { expectDefined } from "../../../pureHelpers";
+import { expectDefined, NEVER_TIMER } from "../../../pureHelpers";
 
 /**
  * StreamProcessor uses its default host-probed thinking ctor and the pinned host exposes LanguageModelThinkingPart,
@@ -40,7 +40,9 @@ interface RunResult {
 /** `parts` is the caller's when a run is expected to throw at end of stream: it holds what emitted before the throw. */
 function runChunks(chunks: unknown[], parts: vscode.LanguageModelResponsePart[] = []): RunResult {
 	const progress = { report: (p: vscode.LanguageModelResponsePart) => parts.push(p) };
-	const processor = new StreamProcessor(idSource(), () => {}, progress);
+	// The timer never fires: a timed flush would otherwise let a stall make two runs of one stream differ in how
+	// their reasoning is split.
+	const processor = new StreamProcessor(idSource(), () => {}, progress, undefined, undefined, { timer: NEVER_TIMER });
 	for (const raw of chunks) {
 		const chunk = parseChunk(raw);
 		if (chunk) {

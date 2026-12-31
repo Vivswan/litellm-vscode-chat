@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import * as l10n from "@vscode/l10n";
 import type { Link, List, ListItem, Parents, Text } from "mdast";
 import { gfmStrikethroughToMarkdown } from "mdast-util-gfm-strikethrough";
@@ -19,6 +20,7 @@ import {
 import { Logger } from "../../../shared/logger";
 import type { MirroredError } from "../../../shared/mirroredError";
 import { chatErrorMessage, localizedError } from "../../../shared/mirroredError";
+import { PendingCall, REAL_TIMER, type Timer } from "../../../shared/util/timer";
 import { knownUsageCounts, usageDataPartPayload } from "./usage";
 
 /**
@@ -31,6 +33,20 @@ const REASONING_ONLY_RESPONSE_MESSAGE =
 
 /** The flush error names the gravest cause with a call behind it: the limit the user can raise, then the server, then the model. */
 const FLUSH_CAUSE_PRECEDENCE: readonly ToolCallFlushCause[] = ["output_limit", "server_cut", "invalid_json"];
+
+/*
+ * Adjacent reasoning deltas sharing an id and metadata reach the host as one thinking part per flush, not one each.
+ * VS Code's Agent Host coalesces text deltas on its chat channel but not thinking parts, and one turn of about 11k
+ * five-character reasoning parts overflowed its 1024-message backlog and cancelled the request (#752). Each pending
+ * part arms one timer and disarms it as it goes out, at a bound, ahead of another part, or at the request's close,
+ * so nothing outlives the request.
+ */
+
+/** The pending thinking part goes out once it holds this many characters. */
+export const THINKING_FLUSH_CHARS = 512;
+
+/** The pending thinking part goes out this many milliseconds after its first delta, unless something sent it sooner. */
+export const THINKING_FLUSH_MS = 100;
 
 /**
  * Shared across concurrent requests, so next() must advance state synchronously: two overlapping streams may
@@ -47,21 +63,32 @@ export interface DecodedToolCall {
 	parsedArgs: Record<string, unknown>;
 }
 
-/** What the request declared and the response cannot be read without. */
+/** What a decoder takes beside the body: the request's declarations the response cannot be read without, and the timer. */
 export interface RequestFacts {
 	/** The user-set audio.format parameter, the only statement of a returned clip's encoding; chat completions only. */
 	audioFormat?: string | undefined;
-	/**
-	 * The host's name for a tool the model called by its wire name (shared/conversion/tools.ts). A name the request
-	 * never defined passes through, so the host reports it as unknown.
-	 */
+
+	/** The host's name for a tool called by its wire name (shared/conversion/tools.ts); an undefined name passes through as is. */
 	hostToolName?: ((wireName: string) => string) | undefined;
+
+	/** Arms the one-shot flush of a pending thinking part; REAL_TIMER when absent, and a test substitutes one it fires by hand. */
+	timer?: Timer | undefined;
 }
 
 export interface ThinkingContent {
 	text: string;
 	id?: string | undefined;
 	metadata?: unknown;
+}
+
+/**
+ * The host's thinking class, the reasoning the host has not seen yet as the one thinking part it becomes, and the
+ * one-shot flush armed with it; a host without the class has none of them.
+ */
+interface ThinkingSink {
+	ctor: ThinkingPartCtor;
+	pending: ThinkingContent | undefined;
+	flush: PendingCall;
 }
 
 /**
@@ -123,6 +150,11 @@ function freshEmitterState(): EmitterState {
 		droppedReasoning: freshDroppedReasoning(),
 		token: undefined,
 	};
+}
+
+/** Whether a delta belongs to the pending thinking part: the same id, and metadata equal in content. */
+function continuesThinking(pending: ThinkingContent, delta: ThinkingContent): boolean {
+	return pending.id === delta.id && isDeepStrictEqual(pending.metadata, delta.metadata);
 }
 
 /**
@@ -248,14 +280,13 @@ export class PartEmitter {
 	private readonly _toolCallIds: ToolCallIdSource;
 	private readonly _log: (message: string, data?: unknown) => void;
 	private readonly _progress: vscode.Progress<vscode.LanguageModelResponsePart>;
-	private readonly _thinkingPartCtor: ThinkingPartCtor | undefined;
+	private readonly _thinking: ThinkingSink | undefined;
 	private readonly _dataPartCtor: DataPartCtor | undefined;
 	private readonly _hostToolName: (wireName: string) => string;
 
 	/**
-	 * partCtor and dataCtor default to the probed host classes; null switches that kind of part off. hostToolName is
-	 * the host's name for a tool the model called by its wire name (shared/conversion/tools.ts); a name the request
-	 * never defined passes through, so the host reports it as unknown.
+	 * partCtor and dataCtor default to the probed host classes; null switches that kind of part off. Of the request's
+	 * facts this reads hostToolName and timer, each with its default when absent.
 	 */
 	constructor(
 		toolCallIds: ToolCallIdSource,
@@ -263,13 +294,14 @@ export class PartEmitter {
 		progress: vscode.Progress<vscode.LanguageModelResponsePart>,
 		partCtor: ThinkingPartCtor | null | undefined = thinkingPartCtor,
 		dataCtor: DataPartCtor | null | undefined = dataPartCtor,
-		hostToolName: (wireName: string) => string = (wireName) => wireName
+		request: RequestFacts = {}
 	) {
 		this._state = freshEmitterState();
 		this._toolCallIds = toolCallIds;
 		this._log = log;
 		this._progress = progress;
-		this._thinkingPartCtor = partCtor ?? undefined;
+		const timer: Timer = request.timer ?? REAL_TIMER;
+		this._thinking = partCtor ? { ctor: partCtor, pending: undefined, flush: new PendingCall(timer) } : undefined;
 		if (partCtor === thinkingPartCtor) {
 			logThinkingPartProbeErrorOnce(this._log);
 		}
@@ -277,7 +309,7 @@ export class PartEmitter {
 		if (dataCtor === dataPartCtor) {
 			logDataPartProbeErrorOnce(this._log);
 		}
-		this._hostToolName = hostToolName;
+		this._hostToolName = request.hostToolName ?? ((wireName) => wireName);
 	}
 
 	/**
@@ -289,7 +321,7 @@ export class PartEmitter {
 	}
 
 	/** False once the request's token cancelled: the part is dropped, with no log and no throw, and the host never sees it. */
-	private report(part: vscode.LanguageModelResponsePart): boolean {
+	private deliver(part: vscode.LanguageModelResponsePart): boolean {
 		if (this._state.token?.isCancellationRequested) {
 			return false;
 		}
@@ -298,12 +330,18 @@ export class PartEmitter {
 	}
 
 	/** A part the model produced, counted when the host got it; the callers may ignore the false of a dropped one. */
-	private emit(part: vscode.LanguageModelResponsePart): boolean {
-		if (!this.report(part)) {
+	private deliverContent(part: vscode.LanguageModelResponsePart): boolean {
+		if (!this.deliver(part)) {
 			return false;
 		}
 		this._state.contentParts += 1;
 		return true;
+	}
+
+	/** Any model-produced part but reasoning: the pending thinking part goes out first, so it never lands behind what followed it. */
+	private emit(part: vscode.LanguageModelResponsePart): boolean {
+		this.flushThinking();
+		return this.deliverContent(part);
 	}
 
 	/**
@@ -337,20 +375,17 @@ export class PartEmitter {
 	}
 
 	/**
-	 * Returns whether the host got the part; one no thinking class could build counts as dropped reasoning. Thinking
-	 * parts pass through as-is: the host merges adjacent thinking parts itself, so ids minted here would risk colliding
-	 * with wire ids or the host's thinking-title cache.
+	 * Returns whether the host got the part; one the thinking class failed to build counts as dropped reasoning. A
+	 * cancelled request builds nothing, so a failing class cannot log behind the cancel.
 	 */
-	emitThinking(thinking: ThinkingContent): boolean {
-		if (!this._thinkingPartCtor) {
-			logMissingThinkingPartSupportOnce(this._log);
-			this.recordDroppedReasoning(thinking);
+	private deliverThinking(ctor: ThinkingPartCtor, thinking: ThinkingContent): boolean {
+		if (this._state.token?.isCancellationRequested) {
 			return false;
 		}
 
 		let part: vscode.LanguageModelResponsePart | undefined;
 		try {
-			part = new this._thinkingPartCtor(thinking.text, thinking.id, thinking.metadata);
+			part = new ctor(thinking.text, thinking.id, thinking.metadata);
 		} catch (e) {
 			this._log("Failed to construct thinking part", { error: String(e) });
 		}
@@ -359,11 +394,73 @@ export class PartEmitter {
 			return false;
 		}
 
-		return this.emit(part);
+		return this.deliverContent(part);
 	}
 
-	/** Once per request, when assistant text already went out: the spacer before the first structured tool call. */
+	/**
+	 * The pending thinking part goes out, as one part; false when the host did not get it, and nothing pending is
+	 * nothing dropped. The parts and finish() call it themselves. A decoder calls it when content or a tool call's
+	 * arguments begin, so streaming arguments never hide the reasoning, and when the wire ended, before it settles its
+	 * tool call leftovers, so a flush error thrown there still leaves the reasoning on screen.
+	 */
+	flushThinking(): boolean {
+		const sink = this._thinking;
+		if (sink?.pending === undefined) {
+			return true;
+		}
+		const pending = sink.pending;
+		sink.pending = undefined;
+		sink.flush.cancel();
+		return this.deliverThinking(sink.ctor, pending);
+	}
+
+	/**
+	 * Returns whether the reasoning was accepted: buffered, or delivered when a bound or an empty part sent it at once.
+	 * An empty part goes out in place, never merged: the host reads an empty chunk as the separator between thinking
+	 * blocks (a signature, a history stamp). A part carries the wire's id or none.
+	 */
+	emitThinking(thinking: ThinkingContent): boolean {
+		const sink = this._thinking;
+		if (sink === undefined) {
+			logMissingThinkingPartSupportOnce(this._log);
+			this.recordDroppedReasoning(thinking);
+			return false;
+		}
+
+		if (thinking.text === "") {
+			this.flushThinking();
+			return this.deliverThinking(sink.ctor, thinking);
+		}
+
+		if (sink.pending !== undefined && !continuesThinking(sink.pending, thinking)) {
+			this.flushThinking();
+		}
+		// After the flush: the host may cancel inside the progress callback it just ran.
+		if (this._state.token?.isCancellationRequested) {
+			return false;
+		}
+
+		if (sink.pending === undefined) {
+			sink.pending = { text: thinking.text, id: thinking.id, metadata: thinking.metadata };
+			// Armed with the text in place: the Timer contract lets a fake fire inside set(), and it must deliver the part.
+			sink.flush.arm(() => this.flushThinking(), THINKING_FLUSH_MS);
+		} else {
+			sink.pending.text += thinking.text;
+		}
+
+		if (sink.pending !== undefined && sink.pending.text.length >= THINKING_FLUSH_CHARS) {
+			return this.flushThinking();
+		}
+		return true;
+	}
+
+	/**
+	 * A structured tool call is beginning: the pending reasoning goes out now, since the arguments can stream for a
+	 * while before any part follows. Then, once per request when assistant text already went out, the spacer before
+	 * the first structured tool call.
+	 */
 	beginToolCalls(): void {
+		this.flushThinking();
 		if (this._state.emittedBeginToolCallsHint || !this._state.hasEmittedAssistantText) {
 			return;
 		}
@@ -431,10 +528,10 @@ export class PartEmitter {
 		this._state.usage = usage;
 	}
 
-	/** Decoration, not response: the trailers report around the contentParts count, so they never satisfy a check. */
+	/** Decoration, not response: the trailers deliver around the contentParts count, so they never satisfy a check. */
 	private emitTrailers(): void {
 		if (this._state.citations.size > 0) {
-			this.report(new vscode.LanguageModelTextPart(`\n\nSources:\n${sourcesMarkdown(this._state.citations)}`));
+			this.deliver(new vscode.LanguageModelTextPart(`\n\nSources:\n${sourcesMarkdown(this._state.citations)}`));
 		}
 
 		// The retained usage trailer rides out as one DataPart with the bare mimeType "usage", the convention the
@@ -444,17 +541,19 @@ export class PartEmitter {
 			if (payload !== undefined && this._dataPartCtor) {
 				const part = this.constructDataPart((ctor) => ctor.text(JSON.stringify(payload), "usage"));
 				if (part !== undefined) {
-					this.report(part);
+					this.deliver(part);
 				}
 			}
 		}
 	}
 
 	/**
-	 * The end of a stream that completed. A stream that produced nothing the host can show, but did drop reasoning,
-	 * fails loudly instead of resolving empty; otherwise the trailers go out.
+	 * The end of a stream that completed. The pending reasoning goes out first, so it counts. A stream that produced
+	 * nothing the host can show, but did drop reasoning, fails loudly instead of resolving empty; otherwise the
+	 * trailers go out.
 	 */
 	finish(): void {
+		this.flushThinking();
 		if (this._state.contentParts === 0 && this._state.droppedReasoning.parts > 0) {
 			throw localizedError(reasoningOnlyResponseMessage(), REASONING_ONLY_RESPONSE_MESSAGE);
 		}
@@ -462,9 +561,11 @@ export class PartEmitter {
 	}
 
 	/**
-	 * The two end-of-request log lines, then a fresh state. Usage is one line per request, never one per chunk: a
-	 * server that stamps running usage on every chunk (vLLM's continuous_usage_stats, some proxies) would otherwise
-	 * push the real errors out of the issue report's bounded line buffer.
+	 * The two end-of-request log lines, then a fresh state. Reasoning still pending here belonged to a stream that
+	 * failed or was cancelled, and it goes nowhere, its timer disarmed: nothing buffered flushes behind an error (the
+	 * decoders' rule), and the cancel gate would drop it. Usage is one line per request, never one per chunk: a server
+	 * that stamps running usage on every chunk (vLLM's continuous_usage_stats, some proxies) would otherwise push the
+	 * real errors out of the issue report's bounded line buffer.
 	 */
 	close(): void {
 		const { droppedReasoning: dropped, usage } = this._state;
@@ -478,5 +579,9 @@ export class PartEmitter {
 			this._log("Token usage", knownUsageCounts(usage));
 		}
 		this._state = freshEmitterState();
+		if (this._thinking !== undefined) {
+			this._thinking.flush.cancel();
+			this._thinking.pending = undefined;
+		}
 	}
 }

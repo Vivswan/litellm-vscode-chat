@@ -8,6 +8,44 @@ import type { PreAttachModelInfo } from "../provider/catalog/groupModels";
 import { deriveListingRowConstraints, deriveTokenConstraints } from "../provider/catalog/modelCatalog";
 import type { LiteLLMProvider, ModelShape } from "../provider/catalog/schemas";
 import { Logger } from "../shared/logger";
+import type { Timer } from "../shared/util/timer";
+
+/** A timer that never fires: whatever it would have done waits for another trigger or never happens. */
+export const NEVER_TIMER: Timer = { set: () => () => {} };
+
+/** A timer that fires inside set(), the synchronous case the Timer contract allows. */
+export const IMMEDIATE_TIMER: Timer = {
+	set: (callback) => {
+		callback();
+		return () => {};
+	},
+};
+
+/** A timer the test fires by hand, recording every arm with its delay and whether it was cancelled. */
+export class FakeTimer implements Timer {
+	readonly scheduled: { callback: () => void; ms: number; cancelled: boolean }[] = [];
+
+	set(callback: () => void, ms: number): () => void {
+		const entry = { callback, ms, cancelled: false };
+		this.scheduled.push(entry);
+		return () => {
+			entry.cancelled = true;
+		};
+	}
+
+	pending(): { callback: () => void; ms: number; cancelled: boolean }[] {
+		return this.scheduled.filter((entry) => !entry.cancelled);
+	}
+
+	/** Fire every currently pending tick (ticks scheduled by the firing are left pending). */
+	firePending(): void {
+		const now = this.pending();
+		for (const entry of now) {
+			entry.cancelled = true;
+			entry.callback();
+		}
+	}
+}
 
 /**
  * Stands in for the host's LanguageModelDataPart where no VS Code runs: the constructor for bytes, the text factory

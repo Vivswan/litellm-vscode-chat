@@ -19,34 +19,9 @@ import type {
 import { activityWindow } from "../../../../extension/servers/usage/spendClient";
 import type { ServerUsageState, UsageAvailability, UsageChangeEvent } from "../../../../extension/servers/usage/store";
 import { RequestError } from "../../../../provider/transport/transportErrors";
-import type { Clock, Timer } from "../../../../shared/util/timer";
-import { expectDefined } from "../../../pureHelpers";
+import type { Clock } from "../../../../shared/util/timer";
+import { expectDefined, FakeTimer } from "../../../pureHelpers";
 import { REPO_ROOT } from "../../../util/repoRoot";
-
-class FakeTimer implements Timer {
-	readonly scheduled: { callback: () => void; ms: number; cancelled: boolean }[] = [];
-
-	set(callback: () => void, ms: number): () => void {
-		const entry = { callback, ms, cancelled: false };
-		this.scheduled.push(entry);
-		return () => {
-			entry.cancelled = true;
-		};
-	}
-
-	pending(): { callback: () => void; ms: number; cancelled: boolean }[] {
-		return this.scheduled.filter((entry) => !entry.cancelled);
-	}
-
-	/** Fire every currently pending tick (ticks scheduled by the firing are left pending). */
-	firePending(): void {
-		const now = this.pending();
-		for (const entry of now) {
-			entry.cancelled = true;
-			entry.callback();
-		}
-	}
-}
 
 const EMPTY_TOTALS: UsageTotals = {
 	spend: 0,

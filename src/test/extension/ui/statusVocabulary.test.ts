@@ -19,18 +19,10 @@ import type { AggregatedStatus, ServerStatusError } from "../../../shared/server
 import { isHiddenGroupServerStatus } from "../../../shared/servers";
 import { normalizeBaseUrl } from "../../../shared/util/baseUrl";
 import { fixedHeaderValue } from "../../../shared/util/headers";
-import type { Timer } from "../../../shared/util/timer";
+import { IMMEDIATE_TIMER } from "../../pureHelpers";
 import { declaredViews, rejectedReports, rowVerdict, WINDOW_STATE_ROWS } from "../../statusVocabulary";
 import { createStatusBarManager, RecordingItem } from "./statusBarHarness";
 import { windowNotifier } from "./verdictHarness";
-
-/** The notifier's deferral timer, fired synchronously so the deferred no-servers claim lands inside the test. */
-const IMMEDIATE_TIMER: Timer = {
-	set: (callback) => {
-		callback();
-		return () => {};
-	},
-};
 
 const EMPTY_READER: SettingsReader = { get: () => undefined, inspect: () => ({ defaultValue: undefined }) };
 

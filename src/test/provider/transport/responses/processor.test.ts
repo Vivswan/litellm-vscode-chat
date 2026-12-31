@@ -4,7 +4,8 @@ import { ResponsesStreamProcessor } from "../../../../provider/transport/respons
 import { RequestError } from "../../../../provider/transport/transportErrors";
 import type { ThinkingPartCtor } from "../../../../shared/conversion/thinkingPart";
 import { encryptedReasoningStampSchema } from "../../../../shared/conversion/thinkingPart";
-import { expectDefined, FakeDataPart } from "../../../pureHelpers";
+import type { Timer } from "../../../../shared/util/timer";
+import { expectDefined, FakeDataPart, NEVER_TIMER } from "../../../pureHelpers";
 import { collector, eventSequenceOf, idSource, sseStream, toolCallsOf, visibleTextOf } from "../chat/streamingHelpers";
 
 suite("provider/transport/responses stream decoder", () => {
@@ -36,9 +37,12 @@ suite("provider/transport/responses stream decoder", () => {
 
 		/** Runs inside the host's progress callback, where a user's stop lands as a cancel while a part is reported. */
 		onPart?: (part: vscode.LanguageModelResponsePart) => void;
+
+		/** The emitter's flush timer; one that never fires leaves the thinking flush to its size bound and the stream's end. */
+		timer?: Timer;
 	}
 
-	function harness({ hostToolName, onPart }: HarnessOptions = {}): Harness {
+	function harness({ hostToolName, onPart, timer }: HarnessOptions = {}): Harness {
 		const { parts, progress } = collector();
 		const logs: LogLine[] = [];
 		const log = (message: string, data?: unknown) => logs.push({ message, data });
@@ -50,6 +54,7 @@ suite("provider/transport/responses stream decoder", () => {
 		};
 		const stream = new ResponsesStreamProcessor(idSource(), log, reporting, thinkingCtor, FakeDataPart, {
 			hostToolName,
+			timer,
 		});
 		return { parts, logs, stream };
 	}
@@ -381,7 +386,7 @@ suite("provider/transport/responses stream decoder", () => {
 	});
 
 	test("a reasoning item streams its summary, then its encrypted content rides an empty part stamped for history", async () => {
-		const h = harness();
+		const h = harness({ timer: NEVER_TIMER });
 
 		await play(h, [
 			{ type: "response.output_item.added", output_index: 0, item: { type: "reasoning", id: "rs_1", summary: [] } },
@@ -395,15 +400,43 @@ suite("provider/transport/responses stream decoder", () => {
 		assert.deepStrictEqual(
 			thinking.map((part) => [part.text, part.id]),
 			[
-				["Think", "rs_1"],
-				["ing", "rs_1"],
+				["Thinking", "rs_1"],
 				["", "rs_1"],
 			],
-			"the streamed summary is not repeated from the done item"
+			"the streamed summary is one part, not repeated from the done item; the stamp stands alone behind it"
 		);
-		const stamp = encryptedReasoningStampSchema.safeParse(expectDefined(thinking[2]).metadata);
+		const stamp = encryptedReasoningStampSchema.safeParse(expectDefined(thinking[1]).metadata);
 		assert.ok(stamp.success, "the metadata is the shape messages.ts reads back as encrypted reasoning");
 		assert.deepStrictEqual(stamp.data, { type: "reasoning", id: "rs_1", encrypted_content: "gAAAAopaque" });
+	});
+
+	test("a turn of 11k small reasoning deltas reaches the host in fewer thinking parts than the Agent Host's backlog holds, under the item's id", async () => {
+		// #752: about 11k five-character reasoning deltas in one turn, one thinking part each, overflowed the Agent
+		// Host's 1024-message channel backlog (VS Code 1.151.1, agentHostChannelDelivery.ts maximumQueueLength). The
+		// whole turn must fit that backlog even undrained. The timer never fires, so the count is the size bound's.
+		const h = harness({ timer: NEVER_TIMER });
+		const delta = "abcde";
+		const deltas = 11_000;
+		const events: Event[] = Array.from({ length: deltas }, () => ({
+			type: "response.reasoning_summary_text.delta",
+			item_id: "rs_9",
+			output_index: 0,
+			delta,
+		}));
+
+		await play(h, [...events, completed()]);
+
+		const thinking = thinkingPartsOf(h.parts);
+		assert.ok(
+			thinking.length < 1024,
+			`${thinking.length} thinking parts for ${deltas} deltas still overflow the backlog`
+		);
+		assert.strictEqual(thinking.map((part) => part.text).join(""), delta.repeat(deltas));
+		assert.deepStrictEqual(
+			thinking.map((part) => [part.id, part.metadata]),
+			thinking.map(() => ["rs_9", undefined]),
+			"the item id rides every part and no metadata is invented"
+		);
 	});
 
 	test("a reasoning item whose summary never streamed emits the summary text once, paragraphs apart", async () => {
@@ -450,6 +483,82 @@ suite("provider/transport/responses stream decoder", () => {
 			["Once", ""],
 			"a second stamp would become a second reasoning item in the replayed history"
 		);
+	});
+
+	for (const { opening, callEvents, thinkingBeforeEachRead } of [
+		{
+			opening: "an added event",
+			callEvents: [
+				callAdded("fc_1", "write_file", 1),
+				callArgs("fc_1", 1, '{"path":"a.txt","content":"'),
+				callArgs("fc_1", 1, 'long"}'),
+			],
+			thinkingBeforeEachRead: [0, 0, 1, 1, 1, 1],
+		},
+		{
+			opening: "argument events alone",
+			callEvents: [callArgsByIndex(1, '{"path":"a.txt","content":"'), callArgsByIndex(1, 'long"}')],
+			thinkingBeforeEachRead: [0, 0, 1, 1, 1],
+		},
+		{
+			opening: "an arguments done event alone",
+			callEvents: [callArgsDone("fc_1", 1, '{"path":"a.txt","content":"long"}')],
+			thinkingBeforeEachRead: [0, 0, 1, 1],
+		},
+	]) {
+		test(`a function call opening with ${opening} flushes the pending reasoning on its first event`, async () => {
+			// In agent mode the model reasons, then streams a long tool call; the reasoning must show as the call opens,
+			// not when its arguments close. One read per event, and each read first notes what the reads before it
+			// produced.
+			const h = harness({ timer: NEVER_TIMER });
+			const pieces = sseOf([
+				{ type: "response.reasoning_summary_text.delta", item_id: "rs_1", output_index: 0, delta: "plan" },
+				...callEvents,
+				callDone("fc_1", "write_file", 1, '{"path":"a.txt","content":"long"}'),
+				completed(),
+			]);
+			const thinkingBeforeRead: number[] = [];
+			const encoder = new TextEncoder();
+			async function* reads(): AsyncGenerator<Uint8Array> {
+				for (const piece of pieces) {
+					thinkingBeforeRead.push(thinkingPartsOf(h.parts).length);
+					yield encoder.encode(piece);
+				}
+			}
+
+			await h.stream.processStreamingResponse(ReadableStream.from(reads()), new vscode.CancellationTokenSource().token);
+
+			assert.deepStrictEqual(
+				thinkingBeforeRead,
+				thinkingBeforeEachRead,
+				"the thinking part went out with the call's first event, before its remaining argument deltas"
+			);
+			assert.deepStrictEqual(
+				thinkingPartsOf(h.parts).map((part) => [part.text, part.id]),
+				[["plan", "rs_1"]]
+			);
+			assert.deepStrictEqual(eventSequenceOf(h.parts), ["tool:write_file"], "the call, and no spacer without text");
+		});
+	}
+
+	test("reasoning pending when response.failed arrives goes nowhere: a failed stream earns nothing behind its last event", async () => {
+		// The streaming property pins this too, but its default seed never reaches a failed terminal with reasoning
+		// pending; this example always does.
+		const h = harness({ timer: NEVER_TIMER });
+
+		await assert.rejects(
+			() =>
+				play(h, [
+					{ type: "response.reasoning_summary_text.delta", item_id: "rs_8", output_index: 0, delta: "Think" },
+					{
+						type: "response.failed",
+						response: { id: "resp_8", status: "failed", error: { code: "server_error", message: "upstream died" } },
+					},
+				]),
+			(e: unknown) => e instanceof RequestError && e.kind === "http"
+		);
+
+		assert.deepStrictEqual(thinkingPartsOf(h.parts), [], "the pending part is not flushed behind the error");
 	});
 
 	test("response.failed throws the classified stream error, and the ignored-event count logs once", async () => {
