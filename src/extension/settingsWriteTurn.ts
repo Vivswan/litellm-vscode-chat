@@ -6,11 +6,9 @@
  *
  *   SettingsAccess keyed writers     -> one write per turn
  *   dashboard intents, the dev seed  -> writeServersSettingFrom: an array derived from the fresh read
- *   the URL-spelling migration       -> replaceServersSetting: a value planned over an earlier read, refused once moved
  *   settings import and its undo     -> SettingsAccess.writeTurn: a plan judged against a same-turn read, then writes
  */
 
-import { isDeepStrictEqual } from "node:util";
 import { Mutex } from "async-mutex";
 
 const MINT = Symbol("mint");
@@ -76,24 +74,6 @@ export function writeServersSettingFrom(
 			return false;
 		}
 		await store.writeServersSetting(turn.servers(entries));
-		return true;
-	});
-}
-
-/**
- * Writes a value planned over an earlier read only while the setting still reads deep-equal to `plannedOver`; false
- * once it moved, since the decisions made over it no longer hold. An undefined `value` removes the user-scope value.
- */
-export function replaceServersSetting(
-	store: ServersSettingStore,
-	plannedOver: unknown,
-	value: unknown
-): Promise<boolean> {
-	return inSettingsWriteTurn(async (turn) => {
-		if (!isDeepStrictEqual(store.readServersSetting(), plannedOver)) {
-			return false;
-		}
-		await store.writeServersSetting(turn.servers(value));
 		return true;
 	});
 }

@@ -1,8 +1,6 @@
 import type * as vscode from "vscode";
 import type { Logger } from "../../shared/logger";
-import { canonicalUrlSpellingsMigration } from "./canonicalUrlSpellings";
 import type { MigrationStateId } from "./expiries";
-import { oauthStampClientIdMigration } from "./oauthStampClientId";
 
 // The expiry registry lives in its own zero-import leaf so the release-PR comment script can static-import it without
 // this module's vscode graph.
@@ -46,10 +44,7 @@ export interface ExtensionMigration<State extends string = MigrationStateId> {
  * Chronological by sourceRelease, ties keeping registration order (a test pins this). Registration order is execution
  * order.
  */
-export const MIGRATIONS = [
-	oauthStampClientIdMigration,
-	canonicalUrlSpellingsMigration,
-] as const satisfies readonly ExtensionMigration[];
+export const MIGRATIONS = [] as const satisfies readonly ExtensionMigration[];
 
 type RegisteredMigrationState = (typeof MIGRATIONS)[number]["state"];
 

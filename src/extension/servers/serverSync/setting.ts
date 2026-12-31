@@ -782,31 +782,20 @@ export function acceptedEntries(raw: unknown): { index: number; entry: DeclaredS
 
 /**
  * A raw entry with its URL fields in the one spelling the parser reads, every other byte untouched: what a settings
- * import writes and what the one-time migration rewrites, so a stored entry reads back as itself. `oldBaseUrl` is the
- * trimmed spelling the base URL had when it changed: the one field the sync fingerprint hashes (engine.ts
- * groupIdentityArgs), so the one whose old spelling a record carry needs.
+ * import writes, so a stored entry reads back as itself.
  */
-export function respellEntryUrls(raw: Readonly<Record<string, unknown>>): {
-	readonly record: Record<string, unknown>;
-	readonly changed: boolean;
-	readonly oldBaseUrl?: string;
-} {
+export function respellEntryUrls(raw: Readonly<Record<string, unknown>>): Record<string, unknown> {
 	const record: Record<string, unknown> = { ...raw };
-	let changed = false;
-	let oldBaseUrl: string | undefined;
 	const baseUrlText = usableHttpText(raw.baseUrl);
 	const baseUrl = baseUrlText === undefined ? undefined : canonicalBaseUrl(baseUrlText);
 	if (baseUrl !== undefined && baseUrl !== raw.baseUrl) {
 		record.baseUrl = baseUrl;
-		changed = true;
-		oldBaseUrl = baseUrlText;
 	}
 	if (isRecord(raw.auth) && isRecord(raw.auth.oauth)) {
 		const tokenUrlText = usableHttpText(raw.auth.oauth.tokenUrl);
 		const tokenUrl = tokenUrlText === undefined ? undefined : canonicalUrl(tokenUrlText);
 		if (tokenUrl !== undefined && tokenUrl !== raw.auth.oauth.tokenUrl) {
 			record.auth = { ...raw.auth, oauth: { ...raw.auth.oauth, tokenUrl } };
-			changed = true;
 		}
 	}
 	if (isRecord(raw.mcp)) {
@@ -814,10 +803,9 @@ export function respellEntryUrls(raw: Readonly<Record<string, unknown>>): {
 		const url = urlText === undefined ? undefined : canonicalUrl(urlText);
 		if (url !== undefined && url !== raw.mcp.url) {
 			record.mcp = { ...raw.mcp, url };
-			changed = true;
 		}
 	}
-	return { record, changed, ...(oldBaseUrl !== undefined ? { oldBaseUrl } : {}) };
+	return record;
 }
 
 /**

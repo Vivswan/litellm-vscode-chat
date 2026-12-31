@@ -187,27 +187,6 @@ export async function deleteServerSecrets(secrets: SecretStore, label: string): 
 }
 
 /**
- * Replace one stored field's stamp only while it still reads `from`; the migration that moves stamps between rules
- * (migrations/oauthStampClientId.ts) writes through here, so a pairing action landing first is never undone.
- */
-export async function restampServerSecretOwner(
-	secrets: SecretStore,
-	label: string,
-	field: SecretFieldId,
-	from: SecretOwner,
-	to: SecretOwner
-): Promise<void> {
-	await serializedWrite(label, async () => {
-		const record = await readServerSecretsRecord(secrets, label);
-		const current = record.owners[field];
-		if (record.values[field] === undefined || current === undefined || !sameSecretDestination(current, from)) {
-			return;
-		}
-		await writeRecord(secrets, label, { values: record.values, owners: { ...record.owners, [field]: to } });
-	});
-}
-
-/**
  * The destination one secret field's value is sent to when paired with an
  * entry: the ONE rule, now defined in shared/serverEntry.ts (the dashboard's
  * stale-key detection reads it too) and re-exported here where the stamping
@@ -218,9 +197,9 @@ export { secretDestination };
 
 /**
  * The one reader of a token URL string stamp (0.6.7 and earlier stamped the OAuth client secret with the token URL
- * alone): resolveOwnedSecrets judges through it, so a legacy stamp pairs the moment its entry is accepted, without
- * waiting for migrations/oauthStampClientId.ts to rewrite the blob; the undo of a settings import restores a
- * snapshot's stamps through it too.
+ * alone): resolveOwnedSecrets judges through it, so a legacy stamp pairs the moment its entry is accepted, and the
+ * undo of a settings import restores a snapshot's stamps through it too. Nothing rewrites a stored stamp: a string
+ * stamp stays until the field is next written.
  *
  *   string equal to the entry's token URL -> the entry's destination (both read in the one spelling)
  *   any other string                       -> { tokenUrl: <the string> } ("" -> {}), a mismatch under both rules

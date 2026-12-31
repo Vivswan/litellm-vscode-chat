@@ -1,12 +1,21 @@
 import * as assert from "node:assert";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ExtensionMigration, MigrationContext, MigrationOutcome } from "../../../extension/migrations";
+import type {
+	ExtensionMigration,
+	MigrationContext,
+	MigrationExpiry,
+	MigrationOutcome,
+} from "../../../extension/migrations";
 import { MIGRATION_EXPIRIES, MIGRATIONS, runMigrations } from "../../../extension/migrations";
 import { Logger } from "../../../shared/logger";
 import { expectDefined } from "../../pureHelpers";
 import { makeExtensionStorage } from "../../testUtils";
 import { REPO_ROOT } from "../../util/repoRoot";
+
+// Widened: the registry tuples know their length, so an empty registry would type each element as never.
+const expiries: readonly MigrationExpiry[] = MIGRATION_EXPIRIES;
+const migrations: readonly ExtensionMigration<string>[] = MIGRATIONS;
 
 function makeContext(): { ctx: MigrationContext; lines: string[] } {
 	const storage = makeExtensionStorage();
@@ -103,9 +112,9 @@ suite("extension/migrations/runner", () => {
 			assert.match(release, /^\d+\.\d+\.\d+$/, `sourceRelease "${release}" must be a plain semver triple`);
 			return release.split(".").map(Number);
 		};
-		for (let i = 1; i < MIGRATIONS.length; i++) {
-			const previous = expectDefined(MIGRATIONS[i - 1]);
-			const current = expectDefined(MIGRATIONS[i]);
+		for (let i = 1; i < migrations.length; i++) {
+			const previous = expectDefined(migrations[i - 1]);
+			const current = expectDefined(migrations[i]);
 			const a = parse(previous.sourceRelease);
 			const b = parse(current.sourceRelease);
 			const laterThanNext =
@@ -130,9 +139,9 @@ suite("extension/migrations/runner", () => {
 			// the type cannot see is whether the file is still there, whether the dates parse and order, and
 			// multiplicity: a union erases a duplicate row or a double registration, which would run a migration twice.
 			const states = (entries: readonly { readonly state: string }[]): string[] => entries.map((entry) => entry.state);
-			assert.strictEqual(new Set(states(MIGRATION_EXPIRIES)).size, MIGRATION_EXPIRIES.length, "duplicate expiry row");
-			assert.strictEqual(new Set(states(MIGRATIONS)).size, MIGRATIONS.length, "a migration is registered twice");
-			for (const entry of MIGRATION_EXPIRIES) {
+			assert.strictEqual(new Set(states(expiries)).size, expiries.length, "duplicate expiry row");
+			assert.strictEqual(new Set(states(migrations)).size, migrations.length, "a migration is registered twice");
+			for (const entry of expiries) {
 				assert.ok(
 					fs.existsSync(path.join(migrationsDir, entry.file)),
 					`MIGRATION_EXPIRIES entry "${entry.state}" names ${entry.file}, which no longer exists: delete the entry`
@@ -148,7 +157,7 @@ suite("extension/migrations/runner", () => {
 			// not - fails here until it carries a MIGRATION_EXPIRIES row (a support module inside a registered
 			// migration's own directory rides its entry). The type system cannot see a module nothing imports, which
 			// is exactly what a new out-of-runner view is until its row names it.
-			const registeredFiles: readonly string[] = MIGRATION_EXPIRIES.map((entry) => entry.file);
+			const registeredFiles: readonly string[] = expiries.map((entry) => entry.file);
 			for (const name of fs.readdirSync(migrationsDir)) {
 				// index.ts (the runner and registrations) and expiries.ts (the expiry registry itself) are registry
 				// machinery, not migrations.
@@ -169,7 +178,7 @@ suite("extension/migrations/runner", () => {
 			// The dead-man switch: migrations may not accumulate silently. Real ISO yyyy-mm-dd strings compare
 			// correctly as strings; no date library needed.
 			const today = new Date().toISOString().slice(0, 10);
-			for (const entry of MIGRATION_EXPIRIES) {
+			for (const entry of expiries) {
 				assert.ok(
 					today <= entry.expires,
 					`Migration "${entry.state}" expired on ${entry.expires}. Delete src/extension/migrations/${entry.file}, its ` +

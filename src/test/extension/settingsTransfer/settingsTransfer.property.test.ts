@@ -546,7 +546,7 @@ suite("extension/settingsTransfer property: merge invariants", () => {
 						assert.ok(isRecord(raw));
 						const relabeled = rawLabelOf(raw) === label ? raw : { ...raw, label };
 						const stripped = stripEntrySecrets(relabeled);
-						return { secrets: stripped.secrets, entry: respellEntryUrls(stripped.entry).record };
+						return { secrets: stripped.secrets, entry: respellEntryUrls(stripped.entry) };
 					};
 
 					const landed = application.counts.imported + application.counts.overwritten + application.counts.renamed;
