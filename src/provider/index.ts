@@ -241,6 +241,7 @@ export class LiteLLMChatModelProvider implements LanguageModelChatProvider<LiteL
 		this._reporter = new GroupStatusReporter(this._statusWindow);
 		this._decorator = new ServedModelDecorator({
 			getEntryModelCapabilities: options.getEntryModelCapabilities ?? (() => undefined),
+			getEntryModelParameters: options.getEntryModelParameters ?? (() => undefined),
 			getEntryDeclaredModels: options.getEntryDeclaredModels ?? (() => undefined),
 			getCatalogLookup: options.getCatalogLookup ?? (() => EMPTY_CATALOG_LOOKUP),
 			resolution: this._resolution,

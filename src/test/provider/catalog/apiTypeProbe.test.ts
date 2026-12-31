@@ -30,6 +30,7 @@ function recordingDecorator() {
 	const log = mock.fn<(message: string, data?: unknown) => void>();
 	const decorator = new ServedModelDecorator({
 		getEntryModelCapabilities: () => undefined,
+		getEntryModelParameters: () => undefined,
 		getEntryDeclaredModels: () => undefined,
 		getCatalogLookup: () => EMPTY_CATALOG_LOOKUP,
 		resolution: new ModelResolutionTable(),

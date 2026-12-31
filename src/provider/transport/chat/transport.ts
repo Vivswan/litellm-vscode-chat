@@ -3,7 +3,6 @@ import { applyPromptCacheBreakpoints } from "../../../shared/conversion/promptCa
 import { estimateToolTokens, estimateWireMessagesTokens } from "../../../shared/conversion/tokenEstimation";
 import { convertTools } from "../../../shared/conversion/tools";
 import { isRecord } from "../../../shared/util/json";
-import { requestParamsFromModelConfiguration } from "../../catalog/modelConfiguration";
 import { CHAT_COMPLETIONS_PATH, chatCompletionsUrl } from "../clients";
 import type { EndpointTransport, PreparedRequest, PrepareInput } from "../endpointTransport";
 import { hostToolNameOf } from "../endpointTransport";
@@ -20,6 +19,7 @@ function prepare(input: PrepareInput): PreparedRequest {
 		additionalSchemaKeywords,
 		modelParams,
 		forcedParams,
+		pickerParams,
 		maxTokens,
 	} = input;
 	const converted = convertMessages(messages, {
@@ -41,7 +41,7 @@ function prepare(input: PrepareInput): PreparedRequest {
 		modelParams,
 		forcedParams,
 		toolConfig: toolConfig && { tools: cachedTools ?? toolConfig.tools, tool_choice: toolConfig.tool_choice },
-		modelConfiguration: requestParamsFromModelConfiguration(options.modelConfiguration),
+		pickerParams,
 		modelOptions: options.modelOptions as Record<string, unknown> | undefined,
 	});
 

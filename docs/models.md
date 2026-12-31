@@ -363,6 +363,7 @@ The word selects the path under the entry's API root and the wire shape; the roo
 | Output limit           | `max_tokens`                                                                                                    | `max_output_tokens`, the same [`max_tokens` resolution](#the-max_tokens-exception) under the Responses name |
 | Tools                  | `{ "type": "function", "function": { "name", "parameters" } }`                                                  | `{ "type": "function", "name", "parameters" }`                                                              |
 | Thinking Effort        | `"reasoning_effort": "high"`                                                                                    | `"reasoning": { "effort": "high", "summary": "auto" }`                                                      |
+| A mapped level         | as written ([what a level sends](#what-a-level-sends-_picker))                                                  | as written; nothing is translated                                                                           |
 | Reasoning across turns | `reasoning_content` on replayed assistant messages, when [`replay_reasoning_content`](#capability-fields) is on | `"store": false` and `"include": ["reasoning.encrypted_content"]` on every request                          |
 | Your own parameters    | chat-shaped, as written                                                                                         | Responses-shaped, as written; nothing is translated                                                         |
 
@@ -404,7 +405,7 @@ When you configure nothing - or nothing that matches a given model - your model 
 
 - Every other key passes through unchanged, on either endpoint; the extension does not restrict which parameters you can set, and translates none: a Responses model takes Responses-shaped parameters (`"reasoning": { "effort": "high" }` where a chat model takes `reasoning_effort`).
 - A provider-owned key in your records is ignored (the [inspector](#inspectors) shows it muted); what goes out under that key, if anything, is the provider's own doing. `max_tokens` is the one you may set all the same: the [`max_tokens` exception](#the-max_tokens-exception) fills it only when nothing of yours does, and on Responses the value goes out as `max_output_tokens`.
-- Keys starting with `_` are extension directives ([`_force`](#forcing-parameters-_force)) and are never sent.
+- Keys starting with `_` are extension directives ([`_force`](#forcing-parameters-_force), [`_picker`](#what-a-level-sends-_picker)) and are never sent.
 
 ### The session id
 
@@ -431,7 +432,7 @@ Anything on the server entry already named `x-litellm-session-id` wins: a creden
 
 ### The `max_tokens` exception
 
-The one field the extension fills in on its own is `max_tokens` (sent as `max_output_tokens` on a [Responses model](#the-endpoint), by the same chain). When neither runtime options nor any parameters record sets it, the request carries the model's resolved max output tokens:
+The one field the extension fills in on its own is `max_tokens` (sent as `max_output_tokens` on a [Responses model](#the-endpoint), by the same chain). When neither runtime options, nor a [mapped level](#what-a-level-sends-_picker), nor any parameters record sets it, the request carries the model's resolved max output tokens:
 
 - **as-is** when the number is declared: reported by the server (for a [pooled model](#load-balanced-pools), only when every deployment declared one), or set by you in `models.capabilities` - an override or a `_fallback` value;
 - **capped at 4096** when it is a guess, a cap on the request default alone (the advertised limit stays whole): a catalog value (explicit `_openrouter_model` directive or implicit match), the built-in default, a pooled model's limit while a deployment declared none, or a provider-less `/v1/models` row's limit (LiteLLM lists the widest limit behind the name, a configured one first).
@@ -457,7 +458,7 @@ Four sources can set a parameter for a request, listed here from lowest to highe
 
 2. **Entry parameters** - a server entry's `models.parameters`, same grammar, applied above the global record field by field; the home for server-specific values ([Servers](servers.md#per-server-model-configuration)). A request picks up an entry's parameters only when the provider group it runs through matches the entry on both label and base URL; external groups with no entry, and stale groups left behind by a label or `baseUrl` edit, get only the global setting - the dashboard says so under the server's row ([Troubleshooting](troubleshooting.md#per-server-model-parameters-are-inactive)).
 
-3. **Picker configuration** - the per-model [Configure menu](#per-model-configuration) in Copilot's picker (today: reasoning effort). These choices count as user-set and are forwarded like any configured parameter, except only schema-declared properties go out, mapped to their wire keys.
+3. **Picker configuration** - the per-model [Configure menu](#per-model-configuration) in Copilot's picker: the Thinking Effort level. The choice counts as user-set and is forwarded like any configured parameter: a level a [`_picker`](#what-a-level-sends-_picker) directive maps sends the parameters it names, any other level goes out under its wire key, and nothing else of the picker's reaches the request.
 
 4. **Runtime options** - what the chat client (Copilot, or another extension calling the model) sets on the request itself.
 
@@ -507,7 +508,7 @@ Some models offer a Configure menu in the picker - this is the "picker configura
 
 What each choice sends:
 
-- Every request then carries the level: as `reasoning_effort` on a chat model, inside a `reasoning` object on a [Responses model](#the-endpoint). "Off" goes out as the level `none`, which turns thinking off on models that support that.
+- Every request then carries the level: as `reasoning_effort` on a chat model, inside a `reasoning` object on a [Responses model](#the-endpoint). "Off" goes out as the level `none`, which turns thinking off on models that support that. A level your [`_picker`](#what-a-level-sends-_picker) directive names sends the parameters you wrote for it instead.
 - "Provider default" (the initial state) sends nothing and lets your provider decide.
 
 The menu's levels resolve per model like any capability field ([precedence](#capability-precedence)), highest source first:
@@ -523,9 +524,40 @@ The menu's levels resolve per model like any capability field ([precedence](#cap
 }
 ```
 
-If a picked level still turns out wrong for the model (say, Max where the provider stops at High), the request fails with the server's own error message; pick a different level and retry. The list decides only the menu: whether the control exists at all stays with `supports_reasoning` and `supported_openai_params` above. Reasoning parameters beyond the effort level (a `thinking` block, a `reasoning` object, budgets) are not menu material and stay in the [`models.parameters` pass-through](#parameters).
+If a picked level still turns out wrong for the model (say, Max where the provider stops at High), the request fails with the server's own error message; pick a different level and retry. The list decides only the menu: whether the control exists at all stays with `supports_reasoning` and `supported_openai_params` above.
+
+Reasoning parameters beyond the effort level (a `thinking` block, a `reasoning` object, budgets) are not menu material. They stay in the [`models.parameters` pass-through](#parameters), unless a [`_picker`](#what-a-level-sends-_picker) entry ties them to a level.
 
 Temperature stays free-form in `models.parameters` on purpose: the Configure menu can only render fixed choices, so the extension does not add temperature presets there.
+
+### What a level sends: `_picker`
+
+A `_picker` directive in a [`models.parameters` record](#where-parameters-come-from) says what each Thinking Effort level sends, under the key `reasoningEffort`. One backend reads a numeric effort and a thinking switch from its chat template instead of `reasoning_effort`:
+
+```jsonc
+"litellm-vscode-chat.models.parameters": {
+  "local-vllm-model": {
+    "_picker": {
+      "reasoningEffort": {
+        "none":   { "chat_template_kwargs": { "enable_thinking": false } },
+        "low":    { "chat_template_kwargs": { "reasoning_effort": 30 } },
+        "medium": { "chat_template_kwargs": { "reasoning_effort": 60 } },
+        "high":   { "chat_template_kwargs": { "reasoning_effort": 75 } }
+      }
+    }
+  }
+}
+```
+
+Picking High now sends `{ "chat_template_kwargs": { "reasoning_effort": 75 } }` and no `reasoning_effort` key. Picking Extra High, which this record does not name, still sends `reasoning_effort: "xhigh"` as before.
+
+- **As written, on either endpoint.** A Responses model takes Responses-shaped fields here too, and nothing is translated. Nesting is plain JSON, and `{}` sends nothing for that level.
+- **The menu stays the capability's.** Its levels come from [`reasoning_effort_levels`](#per-model-configuration) and the server, never from the directive: a level listed only under `_picker` is not added, and a model without reasoning support shows no menu however much the directive maps. The picker describes a mapped level by what it sends.
+- **The picker's precedence.** A mapped level beats the records below it and loses to runtime options and [forced fields](#forcing-parameters-_force). Its object replaces a same-named record field wholesale, like every layer does, so a key you also want under a level is repeated inside it. A `max_tokens` inside it is the output cap, in the picker's slot of the [`max_tokens` chain](#the-max_tokens-exception).
+- **The record that spells it owns it.** Like every directive, `_picker` is never inherited: the most specific matching record's mapping applies, and an entry record's replaces a global one. An entry mapping spelled unusably removes the global one rather than reaching past to it, the [`_fim_template`](settings.md#record-directives) rule.
+- **Keys the request never sends are dropped.** A provider-owned field other than `max_tokens`, or an underscore key, leaves a level's object and shows as not sent. A level named `default` or empty, or one whose value is not an object, makes the mapping unusable, which the dashboard reports.
+- **One menu today.** VS Code's picker shows only the Thinking Effort menu, so a key other than `reasoningEffort` under `_picker` is reported in the dashboard and ignored. The directive's shape is ready for the day the picker shows more menus.
+- **The [inspector](#inspectors)** lists the mapping with what every level sends and the record that declares it.
 
 ### Pricing in the picker
 
@@ -584,7 +616,7 @@ Beyond plain text, four things can come back in (or about) a reply:
 
 Every rule on this page is observable. The [dashboard](dashboard.md)'s models list gives each model an Inspect action opening one panel with two provenance sections:
 
-- **Parameters** ([effective parameters](dashboard.md#effective-parameters)): every parameter that would go out, its resolved value, and the source that set it - which record, which matcher key - with shadowed values shown beneath the winner, plus the output limit the request would carry under its endpoint's name (`max_tokens` or `max_output_tokens`) and why.
+- **Parameters** ([effective parameters](dashboard.md#effective-parameters)): every parameter that would go out, its resolved value, and the source that set it - which record, which matcher key - with shadowed values shown beneath the winner, the [`_picker`](#what-a-level-sends-_picker) mapping with what each level sends, plus the output limit the request would carry under its endpoint's name (`max_tokens` or `max_output_tokens`) and why.
 - **Capabilities** ([effective capabilities](dashboard.md#effective-capabilities)): every capability field with its resolved value and source - an entry or global record key, an `_openrouter_model` derivation, the server's report, a `_fallback` fill, a catalog match, or the built-in default - again with the shadowed values beneath.
 
 The inspector also surfaces the diagnostics named on this page: invalid matcher keys, invalid values, unknown catalog IDs, and `_force` on unforceable keys - plus the advisory note on capability fields the extension does not know, shown only against real `/model/info` evidence and never blocking the value from applying ([capability fields](#capability-fields)). When a matcher does something surprising, start here - the answer is one Inspect click away.

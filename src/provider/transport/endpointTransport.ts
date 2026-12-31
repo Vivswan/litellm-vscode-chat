@@ -24,6 +24,8 @@ export interface PrepareInput {
 	/** The configured-parameters merge and its forced subset, as ModelResolutionTable.resolveParameters answers. */
 	readonly modelParams: Record<string, unknown>;
 	readonly forcedParams: Readonly<Record<string, unknown>>;
+	/** The picker's choice as a wire record for this model's endpoint (pickerParameters); undefined when nothing is picked. */
+	readonly pickerParams: Readonly<Record<string, unknown>> | undefined;
 	/** The output cap resolveMaxTokens decided; each transport spells it under its endpoint's field name. */
 	readonly maxTokens: number;
 }

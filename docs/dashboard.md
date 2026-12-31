@@ -114,7 +114,9 @@ Each row's quiet Inspect action opens the model inspector, one side panel with a
 - The output-limit line is always present under the endpoint's own name (`max_tokens` on a chat model, `max_output_tokens` on a Responses one), stating the value and where it came from: your configuration, the model's output limit, or the capped default.
 - The model's record-matching chain closes the section in the open, one Record path line per layer, each key jumping into the editor that owns it.
 
-The panel renders from the same resolution code the request path runs, so it cannot drift from real requests. Two things it honestly cannot show: runtime options the chat client sets on each request (they override any _unforced_ parameter listed), and a reasoning model's Configure Model pick, which VS Code stores on its side.
+The panel renders from the same resolution code the request path runs, so it cannot drift from real requests. Two things it honestly cannot show: runtime options the chat client sets on each request (they override any _unforced_ parameter listed), and the Configure Model pick itself, which VS Code stores on its side.
+
+The [`_picker`](models.md#what-a-level-sends-_picker) mapping is listed beside those caveats, each level with what it would send and the record that declares it.
 
 ### Effective capabilities
 

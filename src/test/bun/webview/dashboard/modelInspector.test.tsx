@@ -606,6 +606,82 @@ test("the runtime caveat always renders; the picker caveat only on reasoning mod
 	expect(reasoning.textContent).toContain("Overrides reasoning_effort here.");
 });
 
+test("a _picker menu lists what each choice sends, with the declaring record, beside the caveats", () => {
+	// The pick itself lives on the host's side, but what each choice WOULD send is configuration, and the inspector's
+	// one job is to show what a request would carry.
+	const root = mountParamsAnswered({
+		modelOverrides: { reasoning: true },
+		globalParameters: {
+			"gpt-4o": {
+				_picker: {
+					reasoningEffort: { high: { chat_template_kwargs: { reasoning_effort: 75 } } },
+					Thinking: { on: { chat_template_kwargs: { enable_thinking: true } }, off: {} },
+				},
+			},
+		},
+	});
+	const menus = [...root.querySelectorAll(".inspector-notes .picker-menu")].map((menu) =>
+		(menu.textContent ?? "").replace(/\s+/g, " ").trim()
+	);
+	expect(menus.length).toBe(1);
+	expect(menus[0]).toContain("Thinking Effort menu");
+	expect(menus[0]).toContain("high");
+	expect(menus[0]).toContain('sends {"chat_template_kwargs":{"reasoning_effort":75}}');
+	expect(menus[0]).toContain("A level not listed here goes out as the level itself, at the picker's precedence.");
+	expect(root.querySelectorAll(".inspector-notes .picker-menu .prov").length).toBe(1);
+	expect(root.textContent).toContain('Menu "Thinking" under _picker is ignored');
+	expect(root.textContent).toContain("Overrides every table row and menu choice above.");
+	expect(root.textContent).toContain(
+		"Overrides reasoning_effort here; a level the Thinking Effort menu maps sends its mapping instead."
+	);
+	expect(root.querySelector(".absent")).toBeNull();
+});
+
+test("a mapped level shows the keys the request drops as not sent, by reason, beside what it sends", () => {
+	const root = mountParamsAnswered({
+		modelOverrides: { reasoning: true },
+		globalParameters: { "gpt-4o": { _picker: { reasoningEffort: { high: { model: "x", _note: 1, top_p: 0.5 } } } } },
+	});
+	const text = (root.querySelector(".inspector-notes .picker-option")?.textContent ?? "").replace(/\s+/g, " ");
+	expect(text).toContain('high sends {"top_p":0.5}');
+	expect(text).toContain("not sent: _note");
+	expect(text).toContain("not sent: model");
+	const tips = [...root.querySelectorAll(".inspector-notes .picker-option [role='tooltip']")].map(
+		(tip) => tip.textContent
+	);
+	expect(tips.some((tip) => tip?.includes("directives"))).toBe(true);
+	expect(tips.some((tip) => tip?.includes("owns"))).toBe(true);
+});
+
+test("a mapped level names the keys a forced record field wins over instead of promising them", () => {
+	const root = mountParamsAnswered({
+		modelOverrides: { reasoning: true },
+		globalParameters: {
+			"gpt-4o": {
+				temperature: 0.2,
+				_force: ["temperature"],
+				_picker: { reasoningEffort: { high: { temperature: 0.9, top_p: 1 } } },
+			},
+		},
+	});
+	const text = (root.querySelector(".inspector-notes .picker-option")?.textContent ?? "").replace(/\s+/g, " ");
+	expect(text).toContain('high sends {"top_p":1}');
+	expect(text).toContain("forced wins: temperature");
+});
+
+test("a mapping on a model that shows no Thinking Effort menu is listed as inactive, kept for editing", () => {
+	const root = mountParamsAnswered({
+		modelOverrides: { reasoning: false },
+		globalParameters: { "gpt-4o": { _picker: { reasoningEffort: { high: { top_p: 0.5 } } } } },
+	});
+	const menu = (root.querySelector(".inspector-notes .picker-menu")?.textContent ?? "").replace(/\s+/g, " ");
+	expect(menu).toContain("Inactive: this model shows no Thinking Effort menu.");
+	expect(menu).toContain('high would send {"top_p":0.5}');
+	expect(menu).not.toContain("high sends");
+	expect(menu).not.toContain("goes out as the level itself");
+	expect(root.querySelector(".inspector-notes .picker-menu .prov")).not.toBeNull();
+});
+
 test("the zero-config empty state still shows max_tokens and the caveats", () => {
 	const root = mountParamsAnswered({});
 	expect(textOf(root, ".absent")).toContain("No configured parameters match this model");
@@ -921,7 +997,13 @@ test("a configured max_tokens whose layer the projection could not name wears no
 	// would then name a layer the panel does not know - so it says so in words instead.
 	const container = mount(<ModelInspector currencySymbol="$" model={model} stateSeq={0} onClose={() => {}} />);
 	respondTo(lastRequest("readModelParameters"), {
-		projection: { rows: [], maxTokens: { source: "configured", value: 2222 }, endpoint: "chat", diagnostics: [] },
+		projection: {
+			rows: [],
+			picker: [],
+			maxTokens: { source: "configured", value: 2222 },
+			endpoint: "chat",
+			diagnostics: [],
+		},
 	});
 	expect(normOf(container, ".max-tokens")).toBe("max_tokens 2,222 set in configuration");
 	expect(container.querySelector(".max-tokens .prov")).toBeNull();

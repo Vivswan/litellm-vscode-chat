@@ -25,6 +25,7 @@ function diagnosticsOf(id: string, records: Record<string, Record<string, unknow
 	"wrong-record-type": true,
 	"unknown-inherit-key": true,
 	"unforceable-key": true,
+	"unsupported-menu": true,
 	"unrecognized-key": true,
 	"invalid-value": true,
 }) satisfies Record<RecordDiagnosticKind, true>;

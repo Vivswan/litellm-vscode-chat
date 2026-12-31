@@ -1,6 +1,7 @@
 import type { CapabilityCatalogLookup, ModelCapabilitiesRecord } from "../../shared/config/capabilityResolution";
+import type { ModelParametersRecord } from "../../shared/config/parameterResolution";
 import type { ModelResolutionTable } from "../../shared/config/resolutionTable";
-import { getModelCapabilitiesConfig } from "../../shared/config/settings";
+import { getModelCapabilitiesConfig, getModelParametersConfig } from "../../shared/config/settings";
 import { logOnce } from "../../shared/conversion/messages";
 import type { ServerConfig } from "../../shared/servers";
 import { hostApiTypeProbe } from "./apiTypeProbe";
@@ -21,6 +22,8 @@ export interface EntryIdentity {
 export interface ServedModelDecoratorOptions {
 	/** Per-entry modelCapabilities resolver, matched by label and normalized base URL. */
 	getEntryModelCapabilities: (label: string, baseUrl: string) => ModelCapabilitiesRecord | undefined;
+	/** Per-entry modelParameters resolver, the request path's own, matched like getEntryModelCapabilities. */
+	getEntryModelParameters: (label: string, baseUrl: string) => ModelParametersRecord | undefined;
 	/** Per-entry discovery.declared model IDs, matched like getEntryModelCapabilities. */
 	getEntryDeclaredModels: (label: string, baseUrl: string) => readonly string[] | undefined;
 	/** The OpenRouter catalog lookup, read at serve time so a refreshed snapshot reaches the next attach. */
@@ -57,6 +60,9 @@ export class ServedModelDecorator {
 			globalCapabilities: getModelCapabilitiesConfig((message, data) => this._options.logAdvisory(message, data)),
 			entryCapabilities:
 				entryLabel !== undefined ? this._options.getEntryModelCapabilities(entryLabel, server.baseUrl) : undefined,
+			globalParameters: getModelParametersConfig((message, data) => this._options.logAdvisory(message, data)),
+			entryParameters:
+				entryLabel !== undefined ? this._options.getEntryModelParameters(entryLabel, server.baseUrl) : undefined,
 			entryDeclaredModels:
 				entryLabel !== undefined ? this._options.getEntryDeclaredModels(entryLabel, server.baseUrl) : undefined,
 			catalog: this._options.getCatalogLookup(),

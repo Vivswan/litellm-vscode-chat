@@ -4,6 +4,11 @@ import * as vscode from "vscode";
 import { entryModelParametersFor } from "../../../../extension/servers/serverSync/setting";
 import type { GroupServer, LiteLLMModelInfo } from "../../../../provider/catalog/groupModels";
 import { attachGroup, groupClientId, parseModelMetadata } from "../../../../provider/catalog/groupModels";
+import {
+	DEFAULT_REASONING_EFFORT_LEVELS,
+	pickerSchema,
+	reasoningEffortSchema,
+} from "../../../../provider/catalog/modelConfiguration";
 import { groupIdentity } from "../../../../provider/catalog/statusWindow";
 import { ChatClient } from "../../../../provider/transport/chatClient";
 import type { CapabilityCatalogLookup } from "../../../../shared/config/capabilityResolution";
@@ -24,7 +29,7 @@ import {
 	TEST_BASE_URL,
 	useMsw,
 } from "../../../mocks/handlers";
-import { DEFAULT_DISCOVERY_PAYLOAD, makeModelInfo } from "../../../pureHelpers";
+import { DEFAULT_DISCOVERY_PAYLOAD, expectDefined, makeModelInfo } from "../../../pureHelpers";
 import {
 	captureRequest,
 	captureRequestBody,
@@ -37,7 +42,8 @@ import {
 	withWorkspaceFolder,
 } from "../../../testUtils";
 
-const modelInfo = makeModelInfo();
+/** Served with the Thinking Effort control, as the decorator serves a reasoning model: a pick counts only for a menu the served schema offers. */
+const modelInfo = makeModelInfo({ configurationSchema: reasoningEffortSchema(DEFAULT_REASONING_EFFORT_LEVELS) });
 /** The Default group as the host serves it, for requests that bypass captureRequest. */
 const servedModel = attachGroup(modelInfo, groupIdentity(testGroupServer(), groupClientId(testGroupServer())));
 
@@ -915,6 +921,122 @@ suite("provider/request contract", () => {
 				})
 			);
 			assert.strictEqual(body.reasoning_effort, "high");
+		});
+
+		// The reporter's backend (#753) reads a numeric effort from the chat template and rejects reasoning_effort.
+		const MAPPED_EFFORT = {
+			"models.parameters": {
+				"test-model": {
+					_picker: {
+						reasoningEffort: { high: { chat_template_kwargs: { reasoning_effort: 75 } } },
+						Thinking: { off: { chat_template_kwargs: { enable_thinking: false } } },
+					},
+				},
+			},
+		};
+
+		test("a _picker mapping replaces what a Thinking Effort level sends (#753)", async () => {
+			const body = await withConfig(MAPPED_EFFORT, () =>
+				captureRequestBody(createConfiguredProvider(), modelInfo, {
+					toolMode: vscode.LanguageModelChatToolMode.Auto,
+					modelConfiguration: { reasoningEffort: "high" },
+				})
+			);
+			assert.deepStrictEqual(body.chat_template_kwargs, { reasoning_effort: 75 });
+			assert.ok(!("reasoning_effort" in body), "the mapped level sends only what the record names");
+			assert.ok(!("_picker" in body), "the directive itself never reaches the wire");
+		});
+
+		test("a level the mapping does not name goes out verbatim", async () => {
+			const body = await withConfig(MAPPED_EFFORT, () =>
+				captureRequestBody(createConfiguredProvider(), modelInfo, {
+					toolMode: vscode.LanguageModelChatToolMode.Auto,
+					modelConfiguration: { reasoningEffort: "medium" },
+				})
+			);
+			assert.strictEqual(body.reasoning_effort, "medium");
+			assert.ok(!("chat_template_kwargs" in body));
+		});
+
+		test("a menu VS Code's picker cannot show never sends, even when a pick for it arrives", async () => {
+			// The served schema is what the decorator builds from the same record: only the Thinking Effort menu.
+			const menus = resolveModelParameters({
+				rawModelId: "test-model",
+				globalParameters: MAPPED_EFFORT["models.parameters"],
+			}).picker;
+			const info = makeModelInfo({
+				configurationSchema: expectDefined(pickerSchema(DEFAULT_REASONING_EFFORT_LEVELS, menus, "chat", {})),
+			});
+			assert.deepStrictEqual(Object.keys(info.configurationSchema?.properties ?? {}), ["reasoningEffort"]);
+			const body = await withConfig(MAPPED_EFFORT, () =>
+				captureRequestBody(createConfiguredProvider(), info, {
+					toolMode: vscode.LanguageModelChatToolMode.Auto,
+					modelConfiguration: { reasoningEffort: "default", Thinking: "off" },
+				})
+			);
+			assert.ok(!("chat_template_kwargs" in body));
+			assert.ok(!("reasoning_effort" in body));
+		});
+
+		test("a pick for a menu the served schema does not offer is stale and sends nothing", async () => {
+			// The host merges saved picks without checking them against the current schema, so a level picked while the
+			// model still advertised reasoning keeps arriving after the control is gone.
+			const demoted = makeModelInfo();
+			const body = await withConfig(MAPPED_EFFORT, () =>
+				captureRequestBody(createConfiguredProvider(), demoted, {
+					toolMode: vscode.LanguageModelChatToolMode.Auto,
+					modelConfiguration: { reasoningEffort: "high", Thinking: "off" },
+				})
+			);
+			assert.ok(!("reasoning_effort" in body));
+			assert.ok(!("chat_template_kwargs" in body));
+		});
+
+		test("a mapped choice's max_tokens is the output cap, between runtime options and the records", async () => {
+			const config = {
+				"models.parameters": {
+					"test-model": { max_tokens: 1000, _picker: { reasoningEffort: { high: { max_tokens: 777 } } } },
+				},
+			};
+			const picked = await withConfig(config, () =>
+				captureRequestBody(createConfiguredProvider(), modelInfo, {
+					toolMode: vscode.LanguageModelChatToolMode.Auto,
+					modelConfiguration: { reasoningEffort: "high" },
+				})
+			);
+			assert.strictEqual(picked.max_tokens, 777, "the choice beats the record's max_tokens");
+			const runtime = await withConfig(config, () =>
+				captureRequestBody(createConfiguredProvider(), modelInfo, {
+					toolMode: vscode.LanguageModelChatToolMode.Auto,
+					modelOptions: { max_tokens: 555 },
+					modelConfiguration: { reasoningEffort: "high" },
+				})
+			);
+			assert.strictEqual(runtime.max_tokens, 555, "a runtime option beats the choice");
+		});
+
+		test("a mapped pick sits at the picker's precedence: under runtime options and forced fields, over records", async () => {
+			const config = {
+				"models.parameters": {
+					"test-model": {
+						temperature: 0.2,
+						top_p: 0.5,
+						seed: 1,
+						_force: ["temperature"],
+						_picker: { reasoningEffort: { high: { temperature: 0.9, top_p: 0.9, seed: 9 } } },
+					},
+				},
+			};
+			const body = await withConfig(config, () =>
+				captureRequestBody(createConfiguredProvider(), modelInfo, {
+					toolMode: vscode.LanguageModelChatToolMode.Auto,
+					modelOptions: { top_p: 0.7 },
+					modelConfiguration: { reasoningEffort: "high" },
+				})
+			);
+			assert.strictEqual(body.temperature, 0.2, "a forced field beats the mapped pick");
+			assert.strictEqual(body.top_p, 0.7, "a runtime option beats the mapped pick");
+			assert.strictEqual(body.seed, 9, "the mapped pick beats a plain record field");
 		});
 
 		test("an unknown picker string is a user-set level (open vocabulary) and outranks the config", async () => {

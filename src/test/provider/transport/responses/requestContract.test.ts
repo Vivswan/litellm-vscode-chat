@@ -2,6 +2,10 @@ import * as assert from "node:assert";
 import { HttpResponse, http } from "msw/http";
 import * as vscode from "vscode";
 import { attachGroup, groupClientId } from "../../../../provider/catalog/groupModels";
+import {
+	DEFAULT_REASONING_EFFORT_LEVELS,
+	reasoningEffortSchema,
+} from "../../../../provider/catalog/modelConfiguration";
 import { groupIdentity } from "../../../../provider/catalog/statusWindow";
 import { mswServer, responsesSseTextResponse, TEST_BASE_URL, useMsw } from "../../../mocks/handlers";
 import { DEFAULT_DISCOVERY_PAYLOAD, makeModelInfo } from "../../../pureHelpers";
@@ -22,8 +26,11 @@ import {
  */
 
 const chatInfo = makeModelInfo();
-/** The fixture stamped the way capabilityOverrides serves a model whose record names the Responses endpoint. */
-const responsesInfo = makeModelInfo({ litellm: { ...chatInfo.litellm, endpoint: "responses" } });
+/** The fixture stamped the way capabilityOverrides serves a reasoning model whose record names the Responses endpoint. */
+const responsesInfo = makeModelInfo({
+	litellm: { ...chatInfo.litellm, endpoint: "responses" },
+	configurationSchema: reasoningEffortSchema(DEFAULT_REASONING_EFFORT_LEVELS),
+});
 const options = { toolMode: vscode.LanguageModelChatToolMode.Auto };
 
 /** The captured body of one Responses-routed request under `config`, the parameters record empty unless given. */
@@ -121,6 +128,29 @@ suite("provider/transport/responses request contract", () => {
 		const body = await responsesBody({ ...options, modelConfiguration: { reasoningEffort: "high" } });
 		assert.deepStrictEqual(body.reasoning, { effort: "high", summary: "auto" });
 		assert.ok(!("reasoning_effort" in body), "the picker's chat spelling never reaches the Responses wire");
+	});
+
+	test("a _picker mapping goes out as written on Responses too: no respelling, no reasoning object (#753)", async () => {
+		const body = await responsesBody(
+			{ ...options, modelConfiguration: { reasoningEffort: "high" } },
+			{
+				"models.parameters": {
+					"test-model": { _picker: { reasoningEffort: { high: { chat_template_kwargs: { reasoning_effort: 75 } } } } },
+				},
+			}
+		);
+		assert.deepStrictEqual(body.chat_template_kwargs, { reasoning_effort: 75 });
+		assert.ok(!("reasoning" in body), "a mapped level is not respelled; the user wrote the whole object");
+		assert.ok(!("reasoning_effort" in body));
+	});
+
+	test("a mapped choice's max_tokens goes out as max_output_tokens, like a record's", async () => {
+		const body = await responsesBody(
+			{ ...options, modelConfiguration: { reasoningEffort: "high" } },
+			{ "models.parameters": { "test-model": { _picker: { reasoningEffort: { high: { max_tokens: 777 } } } } } }
+		);
+		assert.strictEqual(body.max_output_tokens, 777);
+		assert.ok(!("max_tokens" in body));
 	});
 
 	test("a user record's reasoning object passes through unchanged", async () => {

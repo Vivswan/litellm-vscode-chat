@@ -10,16 +10,26 @@
 
 import { type Endpoint, PROVIDER_OWNED_KEYS } from "./endpoints";
 import type { ModelRecordMap } from "./modelMatcher";
-import type { ParsedRecord, RecordChainResolution, RecordDiagnostic, RecordLayer } from "./recordResolution";
+import type {
+	ParsedRecord,
+	PickerMenuOptions,
+	PickerMenus,
+	RecordChainResolution,
+	RecordDiagnostic,
+	RecordLayer,
+} from "./recordResolution";
 import {
 	canonicalFieldKey,
 	FIM_TEMPLATE_DIRECTIVE,
 	FORCE_DIRECTIVE,
 	isFimTemplateValue,
 	lintRecordMap,
+	PICKER_DIRECTIVE,
 	parseMarkingDirective,
+	parsePickerDirective,
 	parseSharedDirectives,
 	resolveRecordChain,
+	SERVED_PICKER_MENUS,
 	wrongTypeDirectives,
 } from "./recordResolution";
 
@@ -94,6 +104,15 @@ export interface ParameterDiagnostic extends RecordDiagnostic {
 }
 
 /**
+ * A record's `_picker` directive as spelled: the host-shown menus it declares usably and the names it spelled unusably,
+ * or no object at all. Either way the spelling owns the outcome for its names at resolution, so a typo never reaches
+ * past to another layer's menu (the `_fim_template` rule).
+ */
+type ParsedPickerDirective =
+	| { readonly kind: "menus"; readonly menus: PickerMenus; readonly invalidMenus: readonly string[] }
+	| { readonly kind: "malformed" };
+
+/**
  * `fimTemplateDeclared` marks that the record SPELLED the directive at all, valid or not: an invalid spelling must
  * suppress a broader layer's template (falling back to the native prompt+suffix body, as documented) rather than
  * silently reaching past to it.
@@ -101,6 +120,56 @@ export interface ParameterDiagnostic extends RecordDiagnostic {
 export interface ParsedParameterRecord extends ParsedRecord {
 	readonly fimTemplate?: string | undefined;
 	readonly fimTemplateDeclared?: true;
+	/** The record's `_picker` directive; absent when the record spells none. */
+	readonly picker?: ParsedPickerDirective;
+}
+
+/** The diagnostic key of one dropped `_picker` menu; pickerMenuOfDiagnosticKey reads the name back off it. */
+function pickerMenuDiagnosticKey(menu: string): string {
+	return `${PICKER_DIRECTIVE}.${menu}`;
+}
+
+/** The menu name a `_picker.<menu>` diagnostic key carries, or undefined for any other key. */
+export function pickerMenuOfDiagnosticKey(key: string): string | undefined {
+	const prefix = `${PICKER_DIRECTIVE}.`;
+	return key.startsWith(prefix) ? key.slice(prefix.length) : undefined;
+}
+
+/** The wire name of the output cap per endpoint: a configured max_tokens goes out under it (the max_tokens exception). */
+export const OUTPUT_CAP_FIELD: Readonly<Record<Endpoint, string>> = {
+	chat: "max_tokens",
+	responses: "max_output_tokens",
+};
+
+/**
+ * What one picker choice puts on the wire for an endpoint, given the `_force`d fields that beat it: `sent` holds the
+ * keys that pass through plus a numeric `max_tokens`, spelled under the endpoint's cap name since it feeds the cap
+ * (resolveMaxTokens); `forced` names the keys a forced record field wins over; `ignored` names every other owned or
+ * underscore key. The schema's option descriptions and the inspector both read this, so neither can describe a value
+ * the request drops or overrides.
+ */
+export function pickerChoiceWire(
+	params: Readonly<Record<string, unknown>>,
+	endpoint: Endpoint,
+	forcedParams: Readonly<Record<string, unknown>>
+): { sent: Readonly<Record<string, unknown>>; forced: readonly string[]; ignored: readonly string[] } {
+	const sent: Record<string, unknown> = {};
+	const forced: string[] = [];
+	const ignored: string[] = [];
+	for (const [key, value] of Object.entries(params)) {
+		const cap = key === "max_tokens" && typeof value === "number";
+		// A forced cap wins only as a number, the rule resolveMaxTokens applies; any other forced field wins as is.
+		const forcedOver = cap ? typeof forcedParams.max_tokens === "number" : Object.hasOwn(forcedParams, key);
+		const wireKey = cap ? OUTPUT_CAP_FIELD[endpoint] : key;
+		if (!cap && parameterSkipReason(key, endpoint) !== undefined) {
+			ignored.push(key);
+		} else if (forcedOver) {
+			forced.push(wireKey);
+		} else {
+			sent[wireKey] = value;
+		}
+	}
+	return { sent, forced, ignored };
 }
 
 /**
@@ -135,6 +204,30 @@ export function parseParameterRecord(record: Readonly<Record<string, unknown>>):
 		}
 	}
 
+	let picker: ParsedPickerDirective | undefined;
+	if (Object.hasOwn(record, PICKER_DIRECTIVE)) {
+		const parsed = parsePickerDirective(record[PICKER_DIRECTIVE]);
+		// One diagnostic per menu dropped, keyed `_picker.<menu>` so the inspector can name it: unusable, or well
+		// formed but not shown by the host. A directive that is no object at all is one diagnostic under the bare name.
+		if (parsed === undefined) {
+			picker = { kind: "malformed" };
+			diagnostics.push({ kind: "invalid-directive", key: PICKER_DIRECTIVE });
+		} else {
+			const served: Record<string, PickerMenuOptions> = {};
+			for (const [menu, options] of Object.entries(parsed.menus)) {
+				if (SERVED_PICKER_MENUS.has(menu)) {
+					served[menu] = options;
+				} else {
+					diagnostics.push({ kind: "unsupported-menu", key: pickerMenuDiagnosticKey(menu) });
+				}
+			}
+			for (const menu of parsed.invalidMenus) {
+				diagnostics.push({ kind: "invalid-directive", key: pickerMenuDiagnosticKey(menu) });
+			}
+			picker = { kind: "menus", menus: served, invalidMenus: parsed.invalidMenus };
+		}
+	}
+
 	for (const directive of WRONG_TYPE_DIRECTIVES) {
 		if (Object.hasOwn(record, directive)) {
 			diagnostics.push({ kind: "wrong-record-type", key: directive });
@@ -152,6 +245,7 @@ export function parseParameterRecord(record: Readonly<Record<string, unknown>>):
 		inheritFrom: shared.inheritFrom,
 		...(fimTemplate !== undefined ? { fimTemplate } : {}),
 		...(fimTemplateDeclared ? { fimTemplateDeclared: true as const } : {}),
+		...(picker !== undefined ? { picker } : {}),
 		diagnostics,
 	};
 }
@@ -179,6 +273,12 @@ interface ResolvedSourceRef {
 	readonly layer: ParameterConfigLayer;
 	/** The record key whose literal field carries the value (the place to edit it). */
 	readonly key: string;
+}
+
+/** One picker menu as the request path and the inspector see it: its options and the record that declared it. */
+export interface ResolvedPickerMenu {
+	readonly options: PickerMenuOptions;
+	readonly source: ResolvedSourceRef;
 }
 
 interface ResolvedParameterSource {
@@ -222,8 +322,43 @@ export interface ResolvedModelParameters {
 	 *   the parse captures only usable templates -> Valid by construction
 	 */
 	readonly fimTemplate?: string | undefined;
+	/**
+	 * The host-shown `_picker` menus, keyed by menu name: each layer's WINNING record's (never inherited, like every
+	 * directive), an entry menu replacing the global one of its name. An entry menu spelled unusably removes the global
+	 * one of its name, and an entry directive that is no object removes them all: a typo never reaches past to the other
+	 * layer (the `_fim_template` rule).
+	 */
+	readonly picker: ReadonlyMap<string, ResolvedPickerMenu>;
 	/** Matcher, directive, and `_force` problems in the matching records, attributed to their layer. */
 	readonly diagnostics: readonly ParameterDiagnostic[];
+}
+
+/** The two layers' winning menus, global first; see ResolvedModelParameters.picker for what an entry spelling removes. */
+function resolvePickerMenus(
+	global: RecordChainResolution,
+	entry: RecordChainResolution
+): ReadonlyMap<string, ResolvedPickerMenu> {
+	const menus = new Map<string, ResolvedPickerMenu>();
+	for (const [layer, resolution] of [
+		["global", global],
+		["entry", entry],
+	] as const) {
+		const winner = resolution.winner as ParsedParameterRecord | undefined;
+		if (winner?.picker === undefined || resolution.winnerKey === undefined) {
+			continue;
+		}
+		if (winner.picker.kind === "malformed") {
+			menus.clear();
+			continue;
+		}
+		for (const menu of winner.picker.invalidMenus) {
+			menus.delete(menu);
+		}
+		for (const [menu, options] of Object.entries(winner.picker.menus)) {
+			menus.set(menu, { options, source: { layer, key: resolution.winnerKey } });
+		}
+	}
+	return menus;
 }
 
 export function resolveModelParameters(input: ResolveModelParametersInput): ResolvedModelParameters {
@@ -313,11 +448,12 @@ export function resolveModelParameters(input: ResolveModelParametersInput): Reso
 		forcedParams,
 		sources,
 		...(fimTemplate !== undefined ? { fimTemplate } : {}),
+		picker: resolvePickerMenus(global, entry),
 		diagnostics,
 	};
 }
 
-export type MaxTokensSource = "forced" | "runtime" | "configured" | "limit" | "capped";
+export type MaxTokensSource = "forced" | "runtime" | "picker" | "configured" | "limit" | "capped";
 
 export interface OutputLimits {
 	readonly maxOutputTokens: number;
@@ -330,13 +466,16 @@ export interface ResolveMaxTokensInput extends OutputLimits {
 	readonly forcedMaxTokens?: unknown;
 	/** options.modelOptions?.max_tokens, untyped: only a number counts. */
 	readonly runtimeMaxTokens: unknown;
+	/** The picker choice's max_tokens, untyped: only a number counts. */
+	readonly pickerMaxTokens: unknown;
 	/** The merged configured parameters' max_tokens, untyped: only a number counts. */
 	readonly configuredMaxTokens: unknown;
 }
 
 /**
- * The one home of the max_tokens fallback chain. The fallback is the decided default as-is; the two source names only
- * tell the inspector whether that default is the advertised limit itself or the cap under a guessed one.
+ * The one home of the max_tokens fallback chain: forced, runtime, picker, configured, then the decided default. The
+ * fallback is the default as-is; the two source names only tell the inspector whether that default is the advertised
+ * limit itself or the cap under a guessed one.
  */
 export function resolveMaxTokens(input: ResolveMaxTokensInput): { value: number; source: MaxTokensSource } {
 	if (typeof input.forcedMaxTokens === "number") {
@@ -344,6 +483,9 @@ export function resolveMaxTokens(input: ResolveMaxTokensInput): { value: number;
 	}
 	if (typeof input.runtimeMaxTokens === "number") {
 		return { value: input.runtimeMaxTokens, source: "runtime" };
+	}
+	if (typeof input.pickerMaxTokens === "number") {
+		return { value: input.pickerMaxTokens, source: "picker" };
 	}
 	if (typeof input.configuredMaxTokens === "number") {
 		return { value: input.configuredMaxTokens, source: "configured" };
@@ -368,10 +510,10 @@ export interface EffectiveParameterRow {
 	readonly forced?: true;
 }
 
-/** The inspector's max_tokens derivation. Runtime options are unknowable ahead of a request, so no "runtime" here. */
+/** The inspector's max_tokens derivation. Runtime options and picks are unknowable ahead of a request, so neither source appears here. */
 export interface ProjectedMaxTokens {
 	readonly value: number;
-	readonly source: Exclude<MaxTokensSource, "runtime">;
+	readonly source: Exclude<MaxTokensSource, "runtime" | "picker">;
 	/** Which layer set the value; present exactly when source is "configured" or "forced". */
 	readonly configuredSource?: ParameterSourceRef | undefined;
 }
@@ -387,9 +529,23 @@ export interface EffectiveParametersInput extends OutputLimits {
 	readonly entry?: { readonly label: string; readonly parameters: ModelParametersRecord } | undefined;
 }
 
+/** One `_picker` menu as the inspector lists it: every option with what it puts on the wire (pickerChoiceWire), and the declaring record. */
+export interface PickerMenuRow {
+	readonly menu: string;
+	readonly options: readonly {
+		readonly option: string;
+		readonly params: Readonly<Record<string, unknown>>;
+		readonly forced: readonly string[];
+		readonly ignored: readonly string[];
+	}[];
+	readonly source: ParameterSourceRef;
+}
+
 export interface EffectiveParametersProjection {
 	/** Configured parameters matching the model, sent and not-sent alike, sorted by name. */
 	readonly rows: readonly EffectiveParameterRow[];
+	/** The `_picker` menus in application order (see ResolvedModelParameters.picker). */
+	readonly picker: readonly PickerMenuRow[];
 	readonly maxTokens: ProjectedMaxTokens;
 	/** The owned set the rows were classified under; the inspector's cap name and always-sent list follow it. */
 	readonly endpoint: Endpoint;
@@ -469,16 +625,26 @@ export function projectResolvedParameters(
 	const resolvedMax = resolveMaxTokens({
 		forcedMaxTokens: resolved.forcedParams.max_tokens,
 		runtimeMaxTokens: undefined,
+		pickerMaxTokens: undefined,
 		configuredMaxTokens,
 		...limits,
 	});
 	const configuredSource = maxTokensConfigured ? resolved.sources.get("max_tokens")?.source : undefined;
 	const maxTokens: ProjectedMaxTokens = {
 		value: resolvedMax.value,
-		// resolveMaxTokens never answers "runtime" for an undefined runtime option.
-		source: resolvedMax.source as Exclude<MaxTokensSource, "runtime">,
+		// resolveMaxTokens never answers "runtime" or "picker" for the undefined inputs above.
+		source: resolvedMax.source as Exclude<MaxTokensSource, "runtime" | "picker">,
 		...(configuredSource !== undefined ? { configuredSource: sourceRef(configuredSource) } : {}),
 	};
 
-	return { rows, maxTokens, endpoint, diagnostics: resolved.diagnostics };
+	const picker: PickerMenuRow[] = [...resolved.picker.entries()].map(([menu, declared]) => ({
+		menu,
+		options: Object.entries(declared.options).map(([option, params]) => {
+			const wire = pickerChoiceWire(params, endpoint, resolved.forcedParams);
+			return { option, params: wire.sent, forced: wire.forced, ignored: wire.ignored };
+		}),
+		source: sourceRef(declared.source),
+	}));
+
+	return { rows, picker, maxTokens, endpoint, diagnostics: resolved.diagnostics };
 }

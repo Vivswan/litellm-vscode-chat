@@ -634,6 +634,12 @@ export interface ParsedModelMetadata {
 	readonly imageInput: boolean;
 	/** See LiteLLMModelMetadataBase.defaultMaxTokens. */
 	readonly defaultMaxTokens: number;
+	/**
+	 * The Configure Model menus the served schema offers, in schema order: the host hands the extension's own model
+	 * object back, schema included, so this is what the picker showed. A pick for a menu outside it is stale (the host
+	 * merges saved picks without checking them against the current schema) and contributes nothing.
+	 */
+	readonly pickerMenus: readonly string[];
 }
 
 /** The group identity is compared with the window's, never derived from, so any usable string is taken as-is. */
@@ -650,6 +656,7 @@ export function parseModelMetadata(model: LiteLLMModelInfo): ParsedModelMetadata
 		endpoint: modelEndpoint(model),
 		imageInput: model.capabilities?.imageInput === true,
 		defaultMaxTokens: modelDefaultMaxTokens(model),
+		pickerMenus: Object.keys(model.configurationSchema?.properties ?? {}),
 	};
 }
 

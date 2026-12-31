@@ -1,7 +1,10 @@
 import * as assert from "node:assert";
 import * as fc from "fast-check";
 import * as vscode from "vscode";
-import { DEFAULT_REASONING_EFFORT_LEVELS } from "../../../../provider/catalog/modelConfiguration";
+import {
+	DEFAULT_REASONING_EFFORT_LEVELS,
+	reasoningEffortSchema,
+} from "../../../../provider/catalog/modelConfiguration";
 import { resolveFuzzSeed } from "../../../fuzzStream";
 import { mswServer, useMsw } from "../../../mocks/handlers";
 import { makeModelInfo } from "../../../pureHelpers";
@@ -80,7 +83,8 @@ suite("provider/request full-pipeline pass-through properties", () => {
 					const body = await withConfig({ "models.parameters": { "test-model": modelParams } }, () =>
 						captureRequestBody(
 							createConfiguredProvider(),
-							makeModelInfo(),
+							// Served with the control, so the pick counts: a pick on a schema-less model is stale.
+							makeModelInfo({ configurationSchema: reasoningEffortSchema(DEFAULT_REASONING_EFFORT_LEVELS) }),
 							{
 								toolMode: vscode.LanguageModelChatToolMode.Auto,
 								modelOptions,

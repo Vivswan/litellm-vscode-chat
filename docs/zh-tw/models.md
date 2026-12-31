@@ -363,6 +363,7 @@
 | 輸出上限        | `max_tokens`                                                                         | `max_output_tokens`, 同一套 [`max_tokens` 解析](#max_tokens-例外), 換用 Responses 的名字 |
 | 工具            | `{ "type": "function", "function": { "name", "parameters" } }`                       | `{ "type": "function", "name", "parameters" }`                                           |
 | Thinking Effort | `"reasoning_effort": "high"`                                                         | `"reasoning": { "effort": "high", "summary": "auto" }`                                   |
+| 對應了的檔位    | 原樣 ([每個檔位送出什麼](#每個檔位送出什麼-_picker))                                 | 原樣; 不做任何轉換                                                                       |
 | 跨輪次的推理    | [`replay_reasoning_content`](#能力欄位) 開啟時, 重播的助理訊息帶 `reasoning_content` | 每個請求都帶 `"store": false` 與 `"include": ["reasoning.encrypted_content"]`            |
 | 您自己的參數    | 聊天形態, 原樣送出                                                                   | Responses 形態, 原樣送出; 什麼都不轉換                                                   |
 
@@ -404,7 +405,7 @@ Responses 請求上的 404 通常代表代理或模型沒有 `/v1/responses`: �
 
 - 其他每個鍵在任一端點上都原樣直通; 延伸模組不限制您能設定哪些參數, 也不轉換任何一個: Responses 模型接受 Responses 形態的參數 (`"reasoning": { "effort": "high" }`, 而聊天模型接受 `reasoning_effort`)。
 - 記錄裡提供者擁有的鍵會被忽略 ([檢查器](#檢查器)把它淡化顯示); 該鍵下送出什麼 (如果有的話) 由提供者自己決定。`max_tokens` 是您照樣可以設定的那一個: [`max_tokens` 例外](#max_tokens-例外)只在您什麼都沒設時填入它, 而在 Responses 上該值以 `max_output_tokens` 送出。
-- 以 `_` 開頭的鍵是延伸模組指示詞 ([`_force`](#強制參數-_force)), 從不送出。
+- 以 `_` 開頭的鍵是延伸模組指示詞 ([`_force`](#強制參數-_force)、[`_picker`](#每個檔位送出什麼-_picker)), 從不送出。
 
 ### 工作階段 ID
 
@@ -431,7 +432,7 @@ Copilot 的 `/compact` 命令發出的摘要請求不帶 ID, 並以該聊天的�
 
 ### `max_tokens` 例外
 
-延伸模組唯一會自行填入的欄位是 `max_tokens` (在 [Responses 模型](#端點)上以 `max_output_tokens` 送出, 走同一條鏈)。當執行階段選項與所有參數記錄都沒有設定它時, 請求攜帶模型解析出的最大輸出 token 數:
+延伸模組唯一會自行填入的欄位是 `max_tokens` (在 [Responses 模型](#端點)上以 `max_output_tokens` 送出, 走同一條鏈)。當執行階段選項、[對應了的檔位](#每個檔位送出什麼-_picker)與所有參數記錄都沒有設定它時, 請求攜帶模型解析出的最大輸出 token 數:
 
 - 數字為已宣告時**原樣送出**: 伺服器回報的 (對[池化模型](#負載平衡池), 僅當每個部署都宣告時), 或您在 `models.capabilities` 中設定的 - 覆寫或 `_fallback` 值皆可;
 - 數字為猜測時**封頂 4096**, 這個上限只管請求預設值 (通告的上限保持完整): 目錄值 (明確 `_openrouter_model` 指示詞或隱含比對)、內建預設值、有部署未宣告時的池化模型上限, 或無提供者 `/v1/models` 項目的限制 (LiteLLM 列出該名稱背後最寬的上限, 已設定的優先)。
@@ -457,7 +458,7 @@ Copilot 的 `/compact` 命令發出的摘要請求不帶 ID, 並以該聊天的�
 
 2. **項目參數** - 伺服器項目的 `models.parameters`, 語法相同, 逐欄位套用在全域記錄之上; 伺服器專屬值的家 ([伺服器](servers.md#各伺服器模型設定))。只有當請求經過的提供者群組在標籤與基底 URL 兩方面都與項目相符時, 請求才拾取該項目的參數; 沒有項目的外部群組, 以及標籤或 `baseUrl` 編輯留下的過時群組, 只得到全域設定 - 儀表板會在該伺服器列的下方說明 ([疑難排解](troubleshooting.md#各伺服器模型參數未生效))。
 
-3. **選擇器設定** - Copilot 選擇器中的各模型[設定選單](#各模型設定) (目前: 推理程度)。這些選擇算作使用者設定, 像任何設定的參數一樣轉送, 只是只有 schema 宣告的屬性會送出, 對應到它們的線上鍵。
+3. **選擇器設定** - Copilot 選擇器中的各模型[設定選單](#各模型設定): Thinking Effort 檔位。該選擇算作使用者設定, 像任何設定的參數一樣轉送: [`_picker`](#每個檔位送出什麼-_picker) 指示詞對應了的檔位送出它指名的參數, 其他檔位以其線上鍵送出, 選擇器的其他任何東西都不會到達要求。
 
 4. **執行階段選項** - 聊天用戶端 (Copilot, 或呼叫該模型的其他延伸模組) 在請求本身上設定的內容。
 
@@ -507,7 +508,7 @@ Copilot 的 `/compact` 命令發出的摘要請求不帶 ID, 並以該聊天的�
 
 每檔送出什麼:
 
-- 之後每個請求都攜帶該檔位: 在聊天模型上作為 `reasoning_effort`, 在 [Responses 模型](#端點)上放在 `reasoning` 物件裡。「關閉」以檔位 `none` 送出, 在支援該值的模型上關閉思考。
+- 之後每個請求都攜帶該檔位: 在聊天模型上作為 `reasoning_effort`, 在 [Responses 模型](#端點)上放在 `reasoning` 物件裡。「關閉」以檔位 `none` 送出, 在支援該值的模型上關閉思考。您的 [`_picker`](#每個檔位送出什麼-_picker) 指示詞指名的檔位改為送出您為它寫下的參數。
 - 「提供者預設」(初始狀態) 不送出任何東西, 由您的提供者決定。
 
 選單的檔位像任何能力欄位一樣按模型解析 ([優先順序](#能力優先順序)), 來源從高到低:
@@ -523,9 +524,40 @@ Copilot 的 `/compact` 命令發出的摘要請求不帶 ID, 並以該聊天的�
 }
 ```
 
-如果選中的檔位對該模型仍然不對 (比如在提供者最高只到 High 時選「最大」), 請求會帶著伺服器自己的錯誤訊息失敗; 換一檔重試即可。該清單只決定選單本身: 控制項是否存在仍由上面的 `supports_reasoning` 與 `supported_openai_params` 決定。強度檔位之外的推理參數 (`thinking` 區塊、`reasoning` 物件、預算) 不屬於選單, 仍走 [`models.parameters` 直通](#參數)。
+如果選中的檔位對該模型仍然不對 (比如在提供者最高只到 High 時選「最大」), 請求會帶著伺服器自己的錯誤訊息失敗; 換一檔重試即可。該清單只決定選單本身: 控制項是否存在仍由上面的 `supports_reasoning` 與 `supported_openai_params` 決定。
+
+強度檔位之外的推理參數 (`thinking` 區塊、`reasoning` 物件、預算) 不屬於選單。它們仍走 [`models.parameters` 直通](#參數), 除非 [`_picker`](#每個檔位送出什麼-_picker) 項目把它們綁到某一檔。
 
 temperature 刻意留在 `models.parameters` 中自由設定: 設定選單只能呈現固定選項, 所以延伸模組不在那裡加 temperature 預設檔。
+
+### 每個檔位送出什麼: `_picker`
+
+[`models.parameters` 記錄](#參數來自哪裡)中的 `_picker` 指示詞在鍵 `reasoningEffort` 下說明每個 Thinking Effort 檔位送出什麼。某個後端從聊天範本讀取數值強度與思考開關, 而不是 `reasoning_effort`:
+
+```jsonc
+"litellm-vscode-chat.models.parameters": {
+  "local-vllm-model": {
+    "_picker": {
+      "reasoningEffort": {
+        "none":   { "chat_template_kwargs": { "enable_thinking": false } },
+        "low":    { "chat_template_kwargs": { "reasoning_effort": 30 } },
+        "medium": { "chat_template_kwargs": { "reasoning_effort": 60 } },
+        "high":   { "chat_template_kwargs": { "reasoning_effort": 75 } }
+      }
+    }
+  }
+}
+```
+
+現在選 High 會送出 `{ "chat_template_kwargs": { "reasoning_effort": 75 } }`, 且沒有 `reasoning_effort` 鍵。選這筆記錄沒有指名的「極高」, 仍像以前一樣送出 `reasoning_effort: "xhigh"`。
+
+- **在任一端點上原樣送出。** Responses 模型在這裡同樣接受 Responses 形態的欄位, 不做任何轉換。巢狀就是普通 JSON, `{}` 表示該檔位不送出任何東西。
+- **選單仍由能力決定。** 檔位來自 [`reasoning_effort_levels`](#各模型設定) 與伺服器, 從不來自指示詞: 只在 `_picker` 下列出的檔位不會被加進選單, 不支援推理的模型無論指示詞對應了多少都不會顯示選單。選擇器以對應檔位送出的參數來描述它。
+- **選擇器的優先順序。** 對應了的檔位勝過其下的記錄, 輸給執行階段選項與[強制欄位](#強制參數-_force)。它的物件會整體取代同名的記錄欄位, 和每一層一樣, 所以您還想在某一檔下保留的鍵要在其中重複一遍。其中的 `max_tokens` 就是輸出上限, 處於 [`max_tokens` 鏈](#max_tokens-例外)中選擇器的那一格。
+- **寫下它的記錄擁有它。** 和每條指示詞一樣, `_picker` 從不繼承: 套用最具體的符合記錄的對應, 項目記錄的對應取代全域的。項目對應寫得不可用時會移除全域對應, 而不是越過它去取用, 這是 [`_fim_template`](settings.md#記錄指示詞) 的規則。
+- **要求從不送出的鍵會被丟棄。** `max_tokens` 之外的提供者擁有欄位, 或以底線開頭的鍵, 會從檔位的物件中去掉並顯示為未送出。名為 `default` 或為空的檔位, 或值不是物件的檔位, 會讓對應不可用, 儀表板會回報。
+- **目前只有一個選單。** VS Code 的選擇器只顯示 Thinking Effort 選單, 所以 `_picker` 下 `reasoningEffort` 之外的鍵會在儀表板中回報並被忽略。指示詞的形狀已為選擇器顯示更多選單的那一天準備好。
+- **[檢查器](#檢查器)**列出該對應、每個檔位送出什麼以及宣告它的記錄。
 
 ### 選擇器中的價格
 
@@ -584,7 +616,7 @@ temperature 刻意留在 `models.parameters` 中自由設定: 設定選單只能
 
 本頁的每條規則都可觀察。[儀表板](dashboard.md)的模型清單給每個模型一個「檢查」動作, 開啟一個帶兩個來源區段的面板:
 
-- **參數** ([有效參數](dashboard.md#有效參數)): 將要送出的每個參數、解析出的值, 以及設定它的來源 - 哪筆記錄、哪個比對鍵 - 被遮蔽的值顯示在勝出者下方, 外加請求將以其端點的名字 (`max_tokens` 或 `max_output_tokens`) 攜帶的輸出上限及其原因。
+- **參數** ([有效參數](dashboard.md#有效參數)): 將要送出的每個參數、解析出的值, 以及設定它的來源 - 哪筆記錄、哪個比對鍵 - [`_picker`](#每個檔位送出什麼-_picker) 對應及每個檔位送出什麼, 被遮蔽的值顯示在勝出者下方, 外加請求將以其端點的名字 (`max_tokens` 或 `max_output_tokens`) 攜帶的輸出上限及其原因。
 - **能力** ([有效能力](dashboard.md#有效能力)): 每個能力欄位及其解析值與來源 - 項目或全域記錄鍵、`_openrouter_model` 衍生、伺服器的回報、`_fallback` 補缺、目錄比對, 或內建預設值 - 同樣在下方顯示被遮蔽的值。
 
 檢查器還會呈現本頁點名的診斷: 無效的比對鍵、無效值、未知的目錄 ID, 以及作用在不可強制鍵上的 `_force` - 外加針對延伸模組不認識的能力欄位的建議性說明, 它只在有真實的 `/model/info` 證據時顯示, 並且從不阻止該值生效 ([能力欄位](#能力欄位))。當比對器做出出人意料的事時, 從這裡開始 - 答案離您只有一次「檢查」點擊的距離。

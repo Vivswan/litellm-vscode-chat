@@ -18,6 +18,9 @@ import {
 	INHERIT_FROM_DIRECTIVE,
 	INHERITABLE_DIRECTIVE,
 	OPENROUTER_MODEL_DIRECTIVE,
+	PICKER_DIRECTIVE,
+	parsePickerDirective,
+	SERVED_PICKER_MENUS,
 	wrongTypeDirectives,
 } from "../shared/config/recordResolution";
 import type { HeaderScalar } from "../shared/util/headers";
@@ -361,6 +364,44 @@ export function parseGroups(groups: readonly PrefixGroup[]): GroupsParse {
 				}
 				params[INHERIT_FROM_DIRECTIVE] = judged.value;
 				paramHints[index] = judged.hint;
+				return undefined;
+			}
+			// The `_picker` row is typed too: the same grammar the resolver applies, so the editor and the resolver
+			// refuse the same shapes.
+			if (param.key === PICKER_DIRECTIVE) {
+				const parsed = parseJsonValue(param.valueText);
+				if (!parsed.ok) {
+					return { field: "value", message: parsed.error };
+				}
+				const picker = parsePickerDirective(parsed.value);
+				if (picker === undefined) {
+					return {
+						field: "value",
+						message: l10n.t(
+							'Enter menus as an object of menu name to option name to parameters, e.g. {"reasoningEffort": {"high": {"chat_template_kwargs": {"reasoning_effort": 75}}}}'
+						),
+					};
+				}
+				const [unusable] = picker.invalidMenus;
+				if (unusable !== undefined) {
+					return {
+						field: "value",
+						message: l10n.t(
+							'Menu "{0}" is not usable: a menu name is non-empty and not _-led, each option name is non-empty and never "default", and each option is an object',
+							unusable
+						),
+					};
+				}
+				// A well-formed menu the host cannot show is kept and hinted, not refused: the record shape is ahead of
+				// the host on purpose (SERVED_PICKER_MENUS).
+				const unsupported = Object.keys(picker.menus).find((menu) => !SERVED_PICKER_MENUS.has(menu));
+				if (unsupported !== undefined) {
+					paramHints[index] = l10n.t(
+						'Menu "{0}" is ignored: VS Code\'s picker shows only the Thinking Effort menu today',
+						unsupported
+					);
+				}
+				params[PICKER_DIRECTIVE] = parsed.value;
 				return undefined;
 			}
 			// A sibling record type's directive: the setting keeps the row and the resolver diagnoses it

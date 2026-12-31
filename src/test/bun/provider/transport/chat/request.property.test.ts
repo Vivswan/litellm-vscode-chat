@@ -5,7 +5,6 @@
 import { describe, test } from "bun:test";
 import * as assert from "node:assert";
 import * as fc from "fast-check";
-import type { ModelConfigurationRequestParams } from "../../../../../provider/catalog/modelConfiguration";
 import { buildRequestBody } from "../../../../../provider/transport/chat/request";
 import type { OpenAIChatMessage } from "../../../../../shared/conversion/wire";
 import { resolveFuzzSeed } from "../../../../fuzzStream";
@@ -42,14 +41,14 @@ describe("provider/request buildRequestBody ownership properties", () => {
 				sourceRecord,
 				sourceRecord,
 				fc.integer({ min: 1, max: 100000 }),
-				(modelParams, modelConfiguration, modelOptions, maxTokens) => {
+				(modelParams, pickerRecord, modelOptions, maxTokens) => {
 					const body = buildRequestBody({
 						rawModelId: "test-model",
 						openaiMessages: MESSAGES,
 						maxTokens,
 						modelParams,
 						toolConfig: undefined,
-						modelConfiguration: modelConfiguration as ModelConfigurationRequestParams,
+						pickerParams: pickerRecord,
 						modelOptions,
 					});
 
@@ -62,7 +61,7 @@ describe("provider/request buildRequestBody ownership properties", () => {
 					assert.ok(!("tool_choice" in body), "tool_choice may come only from toolConfig");
 
 					const expected: Record<string, unknown> = {};
-					for (const source of [modelParams, modelConfiguration, modelOptions]) {
+					for (const source of [modelParams, pickerRecord, modelOptions]) {
 						for (const [key, value] of Object.entries(source)) {
 							if (OWNED_KEY_SET.has(key) || key.startsWith("_")) {
 								continue;

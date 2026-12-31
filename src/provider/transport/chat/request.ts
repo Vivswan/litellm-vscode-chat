@@ -1,7 +1,6 @@
 import { passThroughParameters } from "../../../shared/config/parameterResolution";
 import type { ToolConfig } from "../../../shared/conversion/tools";
 import type { OpenAIChatMessage } from "../../../shared/conversion/wire";
-import type { ModelConfigurationRequestParams } from "../../catalog/modelConfiguration";
 
 export interface RequestBodyParams {
 	rawModelId: string;
@@ -12,27 +11,19 @@ export interface RequestBodyParams {
 	forcedParams?: Readonly<Record<string, unknown>> | undefined;
 	/** Tools and tool_choice as one unit (see ToolConfig); absent means the request carries neither. */
 	toolConfig: ToolConfig | undefined;
-	/** Wire params resolved from the host's modelConfiguration, i.e. the user's model-picker choices. */
-	modelConfiguration?: ModelConfigurationRequestParams | undefined;
+	/** The picker's choice as a wire record (pickerParameters); absent when nothing is picked. */
+	pickerParams?: Readonly<Record<string, unknown>> | undefined;
 	modelOptions?: Record<string, unknown> | undefined;
 }
 
 /**
- * User-set sources apply in ascending precedence: modelParameters config, then the model-picker configuration, then
- * runtime modelOptions, then the config records' `_force`d fields (which is what "forced" means: not even runtime
- * options override them).
+ * User-set sources apply in ascending precedence: modelParameters config, then the model-picker choices, then runtime
+ * modelOptions, then the config records' `_force`d fields (which is what "forced" means: not even runtime options
+ * override them).
  */
 export function buildRequestBody(params: RequestBodyParams): Record<string, unknown> {
-	const {
-		rawModelId,
-		openaiMessages,
-		maxTokens,
-		modelParams,
-		forcedParams,
-		toolConfig,
-		modelConfiguration,
-		modelOptions,
-	} = params;
+	const { rawModelId, openaiMessages, maxTokens, modelParams, forcedParams, toolConfig, pickerParams, modelOptions } =
+		params;
 
 	// max_tokens is owned too: the caller already decided its value, so no source's own spelling passes through.
 	const body = passThroughParameters(
@@ -45,7 +36,7 @@ export function buildRequestBody(params: RequestBodyParams): Record<string, unkn
 		},
 		"chat",
 		modelParams,
-		modelConfiguration,
+		pickerParams,
 		modelOptions,
 		forcedParams
 	);

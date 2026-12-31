@@ -2,15 +2,20 @@ import * as l10n from "@vscode/l10n";
 import type { LanguageModelConfigurationSchema } from "vscode";
 import type { EffectiveCapabilityFields } from "../../shared/config/capabilityResolution";
 import { capabilityField } from "../../shared/config/capabilityResolution";
+import type { Endpoint } from "../../shared/config/endpoints";
+import type { ResolvedPickerMenu } from "../../shared/config/parameterResolution";
+import { pickerChoiceWire } from "../../shared/config/parameterResolution";
+import type { PickerMenuOptions } from "../../shared/config/recordResolution";
+import { PICKER_DEFAULT_OPTION, REASONING_EFFORT_MENU_KEY } from "../../shared/config/recordResolution";
 import { isRecord } from "../../shared/util/json";
 import type { LiteLLMProvider } from "./schemas";
 
 /**
- * A model that returns a `configurationSchema` gets a Configure Model submenu rendered from the schema's enum
- * properties; the host persists the user's choice in the provider group's settings and resolves it back into
- * `options.modelConfiguration` on every chat request. Registration decides which models carry the schema (a capability
- * question), and the request path maps the resolved values onto wire parameters (a parameter question), so both sides
- * live in this one module.
+ * A model that returns a `configurationSchema` gets the picker's Thinking Effort menu rendered from the schema's enum
+ * property; the host persists the user's choice in the provider group's settings and resolves it back into
+ * `options.modelConfiguration` on every chat request. Whether the menu exists and which levels it lists are capability
+ * questions; what a level sends is a parameter question, answered by a record's `_picker` directive when it maps the
+ * level. Both sides live in this one module.
  */
 
 /**
@@ -25,20 +30,12 @@ import type { LiteLLMProvider } from "./schemas";
 export const DEFAULT_REASONING_EFFORT_LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 /**
- * The host can only unset a stored choice by selecting the schema default, so without this entry a picked level could
- * never be undone from the menu. The sentinel never reaches the wire: requestParamsFromModelConfiguration drops it,
- * which keeps the pass-through invariant intact even though the host folds this schema default into every request's
- * modelConfiguration.
- */
-const PROVIDER_DEFAULT = "default";
-
-/**
  * The localized label of a known picker value; an unknown level shows its raw wire string, a protocol term that stays
  * unlocalized. Resolved at call time, never at module level: modules load before the l10n bundle is configured.
  */
 function pickerLabel(value: string): string {
 	switch (value) {
-		case PROVIDER_DEFAULT:
+		case PICKER_DEFAULT_OPTION:
 			return l10n.t("Provider default");
 		case "none":
 			return l10n.t({ message: "Off", comment: ["Reasoning effort level label in the model picker"] });
@@ -61,7 +58,7 @@ function pickerLabel(value: string): string {
 
 function pickerDescription(value: string): string {
 	switch (value) {
-		case PROVIDER_DEFAULT:
+		case PICKER_DEFAULT_OPTION:
 			return l10n.t("Send no reasoning effort; the provider's own default applies");
 		case "none":
 			return l10n.t("Ask the model to skip reasoning entirely, on models that can turn thinking off");
@@ -83,41 +80,92 @@ function pickerDescription(value: string): string {
 }
 
 /**
- * Sanitized rather than trusted: a level equal to the sentinel would make "send this level" and "send nothing" one
- * menu entry, and an empty string cannot be a wire value.
+ * Sanitized rather than trusted: an option equal to the sentinel would make "send this" and "send nothing" one menu
+ * entry, and an empty string cannot be a wire value.
  */
-export function reasoningEffortPickerValues(levels: readonly string[]): readonly string[] {
-	const seen = new Set<string>([PROVIDER_DEFAULT, ""]);
-	const values: string[] = [PROVIDER_DEFAULT];
-	for (const level of levels) {
-		if (!seen.has(level)) {
-			seen.add(level);
-			values.push(level);
+export function pickerEnumValues(options: readonly string[]): readonly string[] {
+	const seen = new Set<string>([PICKER_DEFAULT_OPTION, ""]);
+	const values: string[] = [PICKER_DEFAULT_OPTION];
+	for (const option of options) {
+		if (!seen.has(option)) {
+			seen.add(option);
+			values.push(option);
 		}
 	}
 	return values;
 }
 
+type PickerProperty = NonNullable<LanguageModelConfigurationSchema["properties"]>[string];
+
+/**
+ * What a mapped level sends, as the menu's own description: the user's JSON, since it is the user's own text, cut to
+ * what the endpoint lets through and no forced field overrides (pickerChoiceWire), so the menu never promises a value
+ * the request drops.
+ */
+function mappedDescription(
+	params: Readonly<Record<string, unknown>>,
+	endpoint: Endpoint,
+	forcedParams: Readonly<Record<string, unknown>>
+): string {
+	const { sent } = pickerChoiceWire(params, endpoint, forcedParams);
+	return Object.keys(sent).length === 0 ? l10n.t("Sends no parameters") : l10n.t("Sends {0}", JSON.stringify(sent));
+}
+
 /**
  * Labels and descriptions are built from the values so the host's requirement that `enumItemLabels`/`enumDescriptions`
- * match the enum's length and order holds by construction. The default is the PROVIDER_DEFAULT sentinel, not a real
- * effort level: an unset picker resolves to it and the request path sends nothing.
+ * match the enum's length and order holds by construction. The default is the PICKER_DEFAULT_OPTION sentinel, not a
+ * real effort level: an unset picker resolves to it and the request path sends nothing. A level the `_picker` directive
+ * maps describes what it sends instead of the built-in prose.
  */
+function reasoningEffortProperty(
+	levels: readonly string[],
+	mapped: PickerMenuOptions | undefined,
+	endpoint: Endpoint,
+	forcedParams: Readonly<Record<string, unknown>>
+): PickerProperty {
+	const values = pickerEnumValues(levels);
+	const describe = (value: string): string => {
+		const params = mapped !== undefined && Object.hasOwn(mapped, value) ? mapped[value] : undefined;
+		return params === undefined ? pickerDescription(value) : mappedDescription(params, endpoint, forcedParams);
+	};
+	return {
+		type: "string",
+		title: l10n.t("Reasoning Effort"),
+		description: l10n.t("How much reasoning the model puts in before it answers."),
+		enum: [...values],
+		enumItemLabels: values.map(pickerLabel),
+		enumDescriptions: values.map(describe),
+		default: PICKER_DEFAULT_OPTION,
+		// Promotes the control to a primary action in the picker.
+		group: "navigation",
+	};
+}
+
+/** The reasoning-only schema registration advertises before any record is applied; nothing is mapped yet, so the endpoint is moot. */
 export function reasoningEffortSchema(levels: readonly string[]): LanguageModelConfigurationSchema {
-	const values = reasoningEffortPickerValues(levels);
+	return { properties: { [REASONING_EFFORT_MENU_KEY]: reasoningEffortProperty(levels, undefined, "chat", {}) } };
+}
+
+/**
+ * The schema a served model carries: the Thinking Effort menu when the capability walk grants the control
+ * (`reasoningLevels` present), its levels the capability's, each level describing its `_picker` mapping when the record
+ * names it. `menus` holds the host-shown menus only (SERVED_PICKER_MENUS), today that one; a model without the control
+ * carries no schema, however much a record maps. `endpoint` and `forcedParams` are the model's, for the descriptions
+ * of what a mapped level sends.
+ */
+export function pickerSchema(
+	reasoningLevels: readonly string[] | undefined,
+	menus: ReadonlyMap<string, ResolvedPickerMenu>,
+	endpoint: Endpoint,
+	forcedParams: Readonly<Record<string, unknown>>
+): LanguageModelConfigurationSchema | undefined {
+	if (reasoningLevels === undefined) {
+		return undefined;
+	}
+	const mapping = menus.get(REASONING_EFFORT_MENU_KEY)?.options;
 	return {
 		properties: {
-			reasoningEffort: {
-				type: "string",
-				title: l10n.t("Reasoning Effort"),
-				description: l10n.t("How much reasoning the model puts in before it answers."),
-				enum: [...values],
-				enumItemLabels: values.map(pickerLabel),
-				enumDescriptions: values.map(pickerDescription),
-				default: PROVIDER_DEFAULT,
-				// Promotes the control to a primary action in the picker.
-				group: "navigation",
-			},
+			[REASONING_EFFORT_MENU_KEY]: reasoningEffortProperty(reasoningLevels, mapping, endpoint, forcedParams),
 		},
 	};
 }
@@ -267,21 +315,48 @@ export function supportsReasoningEffort(provider: LiteLLMProvider): boolean {
 	return Array.isArray(params) && params.includes("reasoning_effort");
 }
 
-/** A type literal, not an interface, so it satisfies buildRequestBody's Record-typed pass-through. */
-export type ModelConfigurationRequestParams = {
-	reasoning_effort?: string;
-};
+/**
+ * One menu's pick, or undefined for no pick: non-strings drop because the host merges the group's stored settings in
+ * verbatim, unchecked against the schema. The sentinel drops too, which is how an unset menu sends nothing: the host
+ * can only unset a stored choice by selecting the schema default, so every menu opens with it, and it never reaches the
+ * wire.
+ */
+function pickedOption(modelConfiguration: Readonly<Record<string, unknown>>, menu: string): string | undefined {
+	const value = Object.hasOwn(modelConfiguration, menu) ? modelConfiguration[menu] : undefined;
+	return typeof value === "string" && value !== "" && value !== PICKER_DEFAULT_OPTION ? value : undefined;
+}
 
 /**
- * Never spread, so host-added properties this version's schema never declared cannot leak into the request, and
- * non-strings drop because the host merges the group's stored settings in verbatim, unchecked against the schema. The
- * level vocabulary is open on purpose, so any non-empty string except the PROVIDER_DEFAULT sentinel goes out as-is;
- * the sentinel's drop is how an unset picker sends nothing.
+ * The unmapped Thinking Effort level in each endpoint's spelling; the Responses one asks for a summary so the host
+ * can show the thinking. Only this built-in pick is respelled: user records, runtime options, and mapped choices reach
+ * LiteLLM as written.
  */
-export function requestParamsFromModelConfiguration(modelConfiguration: unknown): ModelConfigurationRequestParams {
-	if (!isRecord(modelConfiguration)) {
-		return {};
+function reasoningEffortParams(level: string, endpoint: Endpoint): Readonly<Record<string, unknown>> {
+	return endpoint === "responses" ? { reasoning: { effort: level, summary: "auto" } } : { reasoning_effort: level };
+}
+
+/**
+ * The picker configuration's contribution to a request: the Thinking Effort level's `_picker` mapping when the record
+ * names the level, else the verbatim level in the endpoint's spelling; undefined when nothing is picked. The pick counts
+ * only when the served schema offers the menu (`offered`, ParsedModelMetadata.pickerMenus): the host merges saved picks
+ * without checking them against the current schema, so a level picked while the model still advertised reasoning keeps
+ * arriving after the control is gone, and a host-added property is never a menu.
+ */
+export function pickerParameters(
+	modelConfiguration: unknown,
+	offered: readonly string[],
+	menus: ReadonlyMap<string, ResolvedPickerMenu>,
+	endpoint: Endpoint
+): Readonly<Record<string, unknown>> | undefined {
+	if (!isRecord(modelConfiguration) || !offered.includes(REASONING_EFFORT_MENU_KEY)) {
+		return undefined;
 	}
-	const effort: unknown = modelConfiguration.reasoningEffort;
-	return typeof effort === "string" && effort !== "" && effort !== PROVIDER_DEFAULT ? { reasoning_effort: effort } : {};
+	const level = pickedOption(modelConfiguration, REASONING_EFFORT_MENU_KEY);
+	if (level === undefined) {
+		return undefined;
+	}
+	const mapping = menus.get(REASONING_EFFORT_MENU_KEY)?.options;
+	return mapping !== undefined && Object.hasOwn(mapping, level)
+		? mapping[level]
+		: reasoningEffortParams(level, endpoint);
 }

@@ -49,7 +49,8 @@ const bodyKey = fc.oneof(
 	{ arbitrary: safeKey.map((key) => `_${key}`), weight: 1 }
 );
 const sourceRecord = fc.dictionary(bodyKey, fc.jsonValue({ maxDepth: 2 }), { maxKeys: 6 });
-const pickerEffort = fc.option(fc.constantFrom("none", "low", "medium", "high"), { nil: undefined });
+/** pickerParameters already spelled the pick for the endpoint; an unset picker contributes no record. */
+const pickerRecord = fc.option(sourceRecord, { nil: undefined });
 
 const INPUT: ResponseInputItem[] = [{ role: "user", content: "hi" }];
 const TOOL_CONFIG: ResponsesToolConfig = {
@@ -63,12 +64,12 @@ describe("provider/transport/responses buildResponsesRequestBody ownership prope
 		await fc.assert(
 			fc.property(
 				sourceRecord,
-				pickerEffort,
+				pickerRecord,
 				sourceRecord,
 				sourceRecord,
 				fc.boolean(),
 				fc.integer({ min: 1, max: 100000 }),
-				(modelParams, effort, modelOptions, forcedParams, withTools, maxOutputTokens) => {
+				(modelParams, pickerParams, modelOptions, forcedParams, withTools, maxOutputTokens) => {
 					const body = buildResponsesRequestBody({
 						rawModelId: "test-model",
 						input: INPUT,
@@ -76,9 +77,7 @@ describe("provider/transport/responses buildResponsesRequestBody ownership prope
 						modelParams,
 						forcedParams,
 						toolConfig: withTools ? TOOL_CONFIG : undefined,
-						// An unset picker is an empty configuration (requestParamsFromModelConfiguration's answer), which
-						// adds nothing.
-						modelConfiguration: effort === undefined ? {} : { reasoning_effort: effort },
+						pickerParams,
 						modelOptions,
 					});
 
@@ -101,24 +100,19 @@ describe("provider/transport/responses buildResponsesRequestBody ownership prope
 						assert.ok(!("tool_choice" in body), "tool_choice may come only from toolConfig");
 					}
 
-					// The chain restated by hand: records, then the picker's respelling (the one translated source),
-					// then runtime options, then the forced fields; owned and underscore keys drop from every source.
+					// The chain restated by hand: records, then the picker's record, then runtime options, then the
+					// forced fields; owned and underscore keys drop from every source.
 					const expected: Record<string, unknown> = {};
-					const fromPicker = new Set<string>();
 					const passThrough = (source: Record<string, unknown>) => {
 						for (const [key, value] of Object.entries(source)) {
 							if (OWNED_KEY_SET.has(key) || key.startsWith("_")) {
 								continue;
 							}
 							expected[key] = value;
-							fromPicker.delete(key);
 						}
 					};
 					passThrough(modelParams);
-					if (effort !== undefined) {
-						expected.reasoning = { effort, summary: "auto" };
-						fromPicker.add("reasoning");
-					}
+					passThrough(pickerParams ?? {});
 					passThrough(modelOptions);
 					passThrough(forcedParams);
 
@@ -127,9 +121,6 @@ describe("provider/transport/responses buildResponsesRequestBody ownership prope
 					);
 					assert.deepStrictEqual(passed, expected);
 					for (const [key, value] of Object.entries(expected)) {
-						if (fromPicker.has(key)) {
-							continue;
-						}
 						assert.ok(Object.is(body[key], value), `body.${key} must be the winning source's value unchanged`);
 					}
 				}

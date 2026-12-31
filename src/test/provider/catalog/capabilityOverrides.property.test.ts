@@ -266,6 +266,7 @@ const scenario: fc.Arbitrary<Scenario> = fc
 			globalCapabilities,
 			entryCapabilities,
 			...(entryDeclaredModels.length > 0 ? { entryDeclaredModels } : {}),
+			globalParameters: {},
 			catalog,
 			resolution: new ModelResolutionTable(),
 			log: () => {},

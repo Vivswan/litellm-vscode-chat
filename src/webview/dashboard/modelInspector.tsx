@@ -44,11 +44,21 @@ import type {
 	EffectiveParameterRow,
 	ParameterDiagnostic,
 	ParameterSourceRef,
+	PickerMenuRow,
 	ProjectedMaxTokens,
 	ShadowedParameterValue,
 } from "../../shared/config/parameterResolution";
-import { DEFAULT_MAX_TOKENS_CAP } from "../../shared/config/parameterResolution";
-import { FALLBACK_DIRECTIVE } from "../../shared/config/recordResolution";
+import {
+	DEFAULT_MAX_TOKENS_CAP,
+	OUTPUT_CAP_FIELD,
+	pickerMenuOfDiagnosticKey,
+} from "../../shared/config/parameterResolution";
+import {
+	FALLBACK_DIRECTIVE,
+	FIM_TEMPLATE_DIRECTIVE,
+	PICKER_DIRECTIVE,
+	REASONING_EFFORT_MENU_KEY,
+} from "../../shared/config/recordResolution";
 import { DOCS_LINK_CAPS_INSPECTOR, DOCS_LINK_PARAMS_INSPECTOR } from "./docsLinks";
 import { HoverTip } from "./help";
 import { helpCapsInspector, helpParamsInspector } from "./helpText";
@@ -101,6 +111,7 @@ function parameterDiagnosticText(diagnostic: ParameterDiagnostic): string {
 		diagnostic.layer === "entry"
 			? l10n.t("server entry key {0}", diagnostic.recordKey)
 			: l10n.t("settings key {0}", diagnostic.recordKey);
+	const pickerMenu = pickerMenuOfDiagnosticKey(diagnostic.key);
 	switch (diagnostic.kind) {
 		case "unforceable-key":
 			return l10n.t(
@@ -122,7 +133,30 @@ function parameterDiagnosticText(diagnostic: ParameterDiagnostic): string {
 				diagnostic.key,
 				where
 			);
+		case "unsupported-menu":
+			return l10n.t(
+				'Menu "{0}" under _picker is ignored: VS Code\'s picker shows only the Thinking Effort menu today ({1})',
+				pickerMenu ?? diagnostic.key,
+				where
+			);
 		default:
+			if (diagnostic.key === PICKER_DIRECTIVE) {
+				return l10n.t('"{0}" must be an object of menus and is ignored ({1})', diagnostic.key, where);
+			}
+			if (pickerMenu !== undefined) {
+				return l10n.t(
+					'Menu "{0}" under _picker is ignored: a menu name is non-empty and not _-led, each option name is non-empty and never "default", and each option is an object ({1})',
+					pickerMenu,
+					where
+				);
+			}
+			if (diagnostic.key === FIM_TEMPLATE_DIRECTIVE) {
+				return l10n.t(
+					'"{0}" must be a string carrying both the prefix and the suffix placeholder; inline completions use the native body instead ({1})',
+					diagnostic.key,
+					where
+				);
+			}
 			// Deliberately "offending entries", not "ignored": the resolver salvages the valid names of a partly bad
 			// list, so those stay applied.
 			return l10n.t(
@@ -132,12 +166,6 @@ function parameterDiagnosticText(diagnostic: ParameterDiagnostic): string {
 			);
 	}
 }
-
-/** The wire name of the output cap the derivation line decides: a configured max_tokens goes out under it. */
-const OUTPUT_CAP_FIELD: Readonly<Record<Endpoint, string>> = {
-	chat: "max_tokens",
-	responses: "max_output_tokens",
-};
 
 /** The request fields the extension itself writes, per endpoint; rendered as code, never prose. */
 const ALWAYS_SENT_FIELDS: Readonly<Record<Endpoint, readonly string[]>> = {
@@ -388,6 +416,116 @@ function ParameterRow({
 	);
 }
 
+/** The runtime-options caveat, counting the menu choices and the forced rows the section shows. */
+function runtimeCaveat(menusShown: boolean, forcedShown: boolean): string {
+	if (menusShown) {
+		return forcedShown
+			? l10n.t("Overrides every table row and menu choice above except forced rows.")
+			: l10n.t("Overrides every table row and menu choice above.");
+	}
+	return forcedShown
+		? l10n.t("Overrides every table row above except forced rows.")
+		: l10n.t("Overrides every table row above.");
+}
+
+/** What the Thinking Effort pick does here, per endpoint, and that a mapped level sends its mapping instead. */
+function pickCaveat(endpoint: Endpoint, effortMapped: boolean): string {
+	if (endpoint === "responses") {
+		return effortMapped
+			? l10n.t(
+					"Overrides reasoning here, sent as reasoning.effort; a level the Thinking Effort menu maps sends its mapping instead."
+				)
+			: l10n.t("Overrides reasoning here, sent as reasoning.effort.");
+	}
+	return effortMapped
+		? l10n.t("Overrides reasoning_effort here; a level the Thinking Effort menu maps sends its mapping instead.")
+		: l10n.t("Overrides reasoning_effort here.");
+}
+
+/** The dropped keys of one mapped level, grouped by the reason the request drops them, each group under its own tip. */
+function DroppedKeys({ ignored }: { ignored: readonly string[] }) {
+	const groups = [
+		{ reason: "underscore" as const, keys: ignored.filter((key) => key.startsWith("_")) },
+		{ reason: "provider-owned" as const, keys: ignored.filter((key) => !key.startsWith("_")) },
+	].filter((group) => group.keys.length > 0);
+	return (
+		<>
+			{groups.map((group) => (
+				<Fragment key={group.reason}>
+					{" "}
+					<span className="mark-quiet">
+						<HoverTip tip={skipReasonText(group.reason)}>
+							<span>{l10n.t("not sent: {0}", group.keys.join(", "))}</span>
+						</HoverTip>
+					</span>
+				</Fragment>
+			))}
+		</>
+	);
+}
+
+/**
+ * One `_picker` menu beside the runtime caveat: what each level sends, with the record that declared the mapping. The
+ * host shows one menu of ours today (SERVED_PICKER_MENUS), so the title is the picker's name for it. On a model that
+ * shows no Thinking Effort menu the mapping is inactive and says so; its levels stay listed for editing.
+ */
+function PickerMenuNote({
+	menu,
+	active,
+	onEditSource,
+}: {
+	menu: PickerMenuRow;
+	active: boolean;
+	onEditSource?: ((source: ParameterSourceRef) => void) | undefined;
+}) {
+	const sends = (params: Readonly<Record<string, unknown>>): string => {
+		if (Object.keys(params).length === 0) {
+			return active ? l10n.t("sends nothing") : l10n.t("would send nothing");
+		}
+		return active ? l10n.t("sends {0}", formatJsonValue(params)) : l10n.t("would send {0}", formatJsonValue(params));
+	};
+	return (
+		<div className="picker-menu">
+			<dt>{l10n.t("Thinking Effort menu")}</dt>
+			<dd>
+				<Provenance source={parameterProvenance(menu.source)} />{" "}
+				{onEditSource !== undefined ? (
+					<RowEdit
+						label={
+							menu.source.layer === "entry"
+								? l10n.t('Edit in server entry "{0}"', menu.source.entryLabel)
+								: l10n.t('Edit record "{0}" in settings', menu.source.key)
+						}
+						onClick={() => onEditSource(menu.source)}
+					/>
+				) : null}
+				{active ? null : <div className="hint">{l10n.t("Inactive: this model shows no Thinking Effort menu.")}</div>}
+				{menu.options.map(({ option, params, forced, ignored }) => (
+					<div key={option} className="picker-option">
+						<code>{option}</code> <span className="hint">{sends(params)}</span>
+						{forced.length > 0 ? (
+							<>
+								{" "}
+								<span className="mark-quiet">
+									<HoverTip tip={l10n.t("A forced record field beats the mapped level.")}>
+										<span>{l10n.t("forced wins: {0}", forced.join(", "))}</span>
+									</HoverTip>
+								</span>
+							</>
+						) : null}
+						<DroppedKeys ignored={ignored} />
+					</div>
+				))}
+				{active ? (
+					<span className="hint">
+						{l10n.t("A level not listed here goes out as the level itself, at the picker's precedence.")}
+					</span>
+				) : null}
+			</dd>
+		</div>
+	);
+}
+
 function CapShadowedLine({
 	name,
 	shadow,
@@ -499,6 +637,7 @@ function capabilityDiagnosticText(diagnostic: CapabilityDiagnostic): string {
 				where
 			);
 		case "unforceable-key":
+		case "unsupported-menu":
 		case "invalid-directive":
 			//   the same diagnostic covers a malformed value and bad list entries -> `_fallback` gets its own copy
 			//   bad list entries                                                   -> the valid ones still apply
@@ -764,8 +903,15 @@ export function ModelInspector({
 	const paramsEmpty =
 		projection !== undefined &&
 		projection.rows.length === 0 &&
+		projection.picker.length === 0 &&
 		projection.maxTokens.source !== "configured" &&
 		projection.maxTokens.source !== "forced";
+	// An inactive mapping (no Thinking Effort menu on this model) is listed for editing, never counted as a choice.
+	const menusShown = projection !== undefined && projection.picker.length > 0 && model.reasoning;
+	const effortMapped = projection?.picker.some((menu) => menu.menu === REASONING_EFFORT_MENU_KEY) === true;
+	const forcedShown =
+		projection !== undefined &&
+		(projection.rows.some((row) => row.forced === true) || projection.maxTokens.source === "forced");
 	const sentCount = projection === undefined ? 0 : projection.rows.filter((row) => row.sent).length;
 	const maxTokens = projection === undefined ? undefined : maxTokensParts(projection.maxTokens);
 	// The endpoint the whole section renders under: the projection's once it lands (its rows were classified under
@@ -926,16 +1072,18 @@ export function ModelInspector({
 								<code>tools</code> <code>tool_choice</code>
 							</dd>
 						</div>
+						{/* The menus sit above the runtime caveat, which names them: a choice loses to runtime options
+						    and forced rows exactly as a table row does. */}
+						{projection?.picker.map((menu) => (
+							<PickerMenuNote key={menu.menu} menu={menu} active={model.reasoning} onEditSource={editParamSource} />
+						))}
 						<div>
 							<dt>{l10n.t("Runtime options")}</dt>
 							<dd className="hint">
 								{/* max_tokens is forced from the derivation line, not from a row, and runtime options
 								    lose to it just the same - so the exception has to count it or this line contradicts
 								    the forced value rendered directly above it. */}
-								{projection !== undefined &&
-								(projection.rows.some((row) => row.forced === true) || projection.maxTokens.source === "forced")
-									? l10n.t("Overrides every table row above except forced rows.")
-									: l10n.t("Overrides every table row above.")}
+								{runtimeCaveat(menusShown, forcedShown)}
 							</dd>
 						</div>
 						{model.reasoning ? (
@@ -943,11 +1091,7 @@ export function ModelInspector({
 								{/* The label names the command that owns the pick, which is the only pointer to where
 								    the value actually lives. */}
 								<dt>{l10n.t("Configure Model pick")}</dt>
-								<dd className="hint">
-									{endpoint === "responses"
-										? l10n.t("Overrides reasoning here, sent as reasoning.effort.")
-										: l10n.t("Overrides reasoning_effort here.")}
-								</dd>
+								<dd className="hint">{pickCaveat(endpoint, effortMapped)}</dd>
 							</div>
 						) : null}
 					</dl>

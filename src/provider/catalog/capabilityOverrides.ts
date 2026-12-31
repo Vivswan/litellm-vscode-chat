@@ -19,12 +19,13 @@ import {
 	consumedFieldsOfKind,
 } from "../../shared/config/capabilityResolution";
 import { type Endpoint, endpointOrDefault } from "../../shared/config/endpoints";
+import type { ModelParametersRecord } from "../../shared/config/parameterResolution";
 import type { ModelResolutionTable } from "../../shared/config/resolutionTable";
 import { getCurrencySymbol } from "../../shared/config/settings";
 import type { ServerConfig } from "../../shared/servers";
 import type { PreAttachModelInfo } from "./groupModels";
 import { buildExposedModelId } from "./modelCatalog";
-import { effectiveReasoningLevels, reasoningEffortSchema } from "./modelConfiguration";
+import { effectiveReasoningLevels, pickerSchema } from "./modelConfiguration";
 import type { ModelPricing } from "./registration";
 import { COMMON_MODEL_FIELDS, pricingFromCosts, serverDisplayContext } from "./registration";
 import type { DeclaredPerTokenCosts } from "./schemas";
@@ -34,6 +35,10 @@ export interface CapabilityOverrideOptions {
 	readonly globalCapabilities: ModelCapabilitiesRecord;
 	/** The matched declared entry's own capability records, when the served server has one. */
 	readonly entryCapabilities?: ModelCapabilitiesRecord | undefined;
+	/** The models.parameters setting as the request path reads it: the `_picker` menus ride the schema from here. */
+	readonly globalParameters: ModelParametersRecord;
+	/** The matched declared entry's own parameters records, matched like entryCapabilities. */
+	readonly entryParameters?: ModelParametersRecord | undefined;
 	/**
 	 * The matched declared entry's discovery.declared model IDs: exact IDs to register when discovery does not list
 	 * them, inert when it does.
@@ -101,6 +106,29 @@ function reasoningReplayFrom(fields: EffectiveCapabilityFields): boolean {
 
 function endpointFrom(fields: EffectiveCapabilityFields): Endpoint {
 	return endpointOrDefault(capabilityField(fields, "endpoint")?.value);
+}
+
+/**
+ * The Configure Model schema from the effective fields and the `_picker` menus: the reasoning gate decides whether the
+ * Thinking Effort menu exists, and the parameters resolution (the same cached one requests read) supplies the menus. A
+ * model with no control resolves no parameters here: nothing of theirs could reach its schema, and a serve pass walks
+ * every model.
+ */
+function configurationSchemaFrom(
+	opts: CapabilityOverrideOptions,
+	serverId: string,
+	rawModelId: string,
+	fields: EffectiveCapabilityFields
+): Pick<PreAttachModelInfo, "configurationSchema"> {
+	if (!reasoningGate(fields)) {
+		return {};
+	}
+	const { picker, forcedParams } = opts.resolution.resolveParameters(serverId, rawModelId, {
+		globalParameters: opts.globalParameters,
+		entryParameters: opts.entryParameters,
+	});
+	const schema = pickerSchema(effectiveReasoningLevels(fields), picker, endpointFrom(fields), forcedParams);
+	return schema === undefined ? {} : { configurationSchema: schema };
 }
 
 /**
@@ -172,8 +200,8 @@ export function applyCapabilityOverrides(
 		});
 		logDiagnostics(effective.diagnostics);
 		const fields = effective.fields;
-		// The menu's contents and the price are effective fields too, so both rebuild from scratch: a price the walk
-		// no longer justifies never survives.
+		// The menus and the price are effective configuration too, so both rebuild from scratch: a price the walk no
+		// longer justifies, or a menu a record no longer declares, never survives.
 		const { configurationSchema: _replaced, ...rest } = info;
 		const base = withoutPricing(rest);
 		return {
@@ -186,9 +214,7 @@ export function applyCapabilityOverrides(
 				imageInput: fields.supports_vision.value,
 			},
 			...pricingFieldsFromEffective(fields, currencySymbol),
-			...(reasoningGate(fields)
-				? { configurationSchema: reasoningEffortSchema(effectiveReasoningLevels(fields)) }
-				: {}),
+			...configurationSchemaFrom(opts, server.id, rawModelId, fields),
 			litellm: {
 				...info.litellm,
 				supportsPromptCaching: promptCachingFrom(fields),
@@ -257,9 +283,7 @@ export function synthesizeDeclaredModels(
 			// The same effective-field reads as applyCapabilityOverrides, over the declared baseline (no server level
 			// at all): a user cost record prices a declared model, and the caching and reasoning gates apply alike.
 			...pricingFieldsFromEffective(fields, currencySymbol),
-			...(reasoningGate(fields)
-				? { configurationSchema: reasoningEffortSchema(effectiveReasoningLevels(fields)) }
-				: {}),
+			...configurationSchemaFrom(opts, server.id, spec.rawId, fields),
 			litellm: {
 				rawModelId: spec.rawId,
 				supportsPromptCaching: promptCachingFrom(fields),

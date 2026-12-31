@@ -21,6 +21,7 @@ import {
 	INHERIT_FROM_DIRECTIVE,
 	INHERITABLE_DIRECTIVE,
 	OPENROUTER_MODEL_DIRECTIVE,
+	PICKER_DIRECTIVE,
 	RECORD_TYPE_DIRECTIVES,
 } from "../../../shared/config/recordResolution";
 import { EXPECTED_FAILURE_CATEGORIES } from "../../../shared/serverEntry";
@@ -148,6 +149,36 @@ describe("dashboard/recordDraft", () => {
 			assert.strictEqual(problems[0]?.params[0]?.field, "value", "a bare string blocks the value input");
 			assert.ok(problems[0]?.params[0]?.message.includes('["temperature"]'), "the message leads with the example");
 			assert.strictEqual(problems[0]?.params[1], undefined, "other underscore keys stay open JSON");
+		});
+	});
+
+	describe("the _picker row", () => {
+		test("a well-formed menu map round-trips; a menu the host cannot show hints; a malformed one blocks with the example", () => {
+			const value = {
+				"gpt-4": { _picker: { reasoningEffort: { high: { chat_template_kwargs: { reasoning_effort: 75 } } } } },
+			};
+			const served = parseGroups(toGroups(value));
+			assert.deepStrictEqual(parsedValue(served), value);
+			assert.deepStrictEqual(served.hints, [{ params: [undefined] }], "the served menu needs no hint");
+
+			const ahead = { "gpt-4": { _picker: { Thinking: { off: {} } } } };
+			const hinted = parseGroups(toGroups(ahead));
+			assert.deepStrictEqual(parsedValue(hinted), ahead, "the record may be ahead of the host");
+			assert.ok(hinted.hints[0]?.params[0]?.includes('"Thinking"'), "and says the host shows no such menu");
+
+			const problems = parsedProblems(
+				parseGroups([{ prefix: "gpt-4", params: [newParamRow("_picker", '{"Thinking": {"default": {}}}')] }])
+			);
+			assert.strictEqual(problems[0]?.params[0]?.field, "value", "an option named default blocks");
+			assert.ok(problems[0]?.params[0]?.message.includes('"Thinking"'), "the message names the unusable menu");
+
+			// The non-object refusal's example must itself parse as a served mapping, or the repair it offers is a dud.
+			const scalar = parsedProblems(parseGroups([{ prefix: "gpt-4", params: [newParamRow("_picker", "42")] }]));
+			const example = /e\.g\. (.*)$/.exec(scalar[0]?.params[0]?.message ?? "")?.[1];
+			assert.ok(example !== undefined, "the refusal carries an example");
+			const repaired = parseGroups([{ prefix: "gpt-4", params: [newParamRow("_picker", example)] }]);
+			assert.ok(repaired.ok, "the example parses");
+			assert.deepStrictEqual(repaired.hints, [{ params: [undefined] }], "and names a menu the host shows");
 		});
 	});
 
@@ -477,7 +508,9 @@ describe("dashboard/recordDraft", () => {
 		test("the parameters editor hints exactly the capabilities row's names, without blocking", () => {
 			const expected = new Set<string>(RECORD_TYPE_DIRECTIVES.capabilities);
 			for (const name of universe) {
-				const parse = parseGroups([{ prefix: "gpt-4", params: [newParamRow(name, "true")] }]);
+				// The typed _picker row takes an object where every other directive takes true.
+				const valueText = name === PICKER_DIRECTIVE ? "{}" : "true";
+				const parse = parseGroups([{ prefix: "gpt-4", params: [newParamRow(name, valueText)] }]);
 				assert.ok(parse.ok, `${name} must not block`);
 				const hint = parse.hints[0]?.params[0];
 				if (expected.has(name)) {

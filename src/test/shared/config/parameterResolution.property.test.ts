@@ -270,6 +270,7 @@ suite("shared/config parameterResolution equivalence properties", () => {
 					const { value: maxTokens } = resolveMaxTokens({
 						forcedMaxTokens: resolved.forcedParams.max_tokens,
 						runtimeMaxTokens: modelOptions?.max_tokens,
+						pickerMaxTokens: undefined,
 						configuredMaxTokens: resolved.params.max_tokens,
 						maxOutputTokens: s.maxOutputTokens,
 						defaultMaxTokens: s.defaultMaxTokens,

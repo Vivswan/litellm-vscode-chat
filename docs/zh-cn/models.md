@@ -363,6 +363,7 @@
 | 输出限制        | `max_tokens`                                                                         | `max_output_tokens`, 同一套 [`max_tokens` 解析](#max_tokens-例外), 换用 Responses 的名字 |
 | 工具            | `{ "type": "function", "function": { "name", "parameters" } }`                       | `{ "type": "function", "name", "parameters" }`                                           |
 | Thinking Effort | `"reasoning_effort": "high"`                                                         | `"reasoning": { "effort": "high", "summary": "auto" }`                                   |
+| 映射了的档位    | 原样 ([每个档位发送什么](#每个档位发送什么-_picker))                                 | 原样; 不做任何转换                                                                       |
 | 跨轮次的推理    | [`replay_reasoning_content`](#能力字段) 开启时, 重放的助手消息带 `reasoning_content` | 每个请求都带 `"store": false` 和 `"include": ["reasoning.encrypted_content"]`            |
 | 你自己的参数    | 聊天形态, 原样发出                                                                   | Responses 形态, 原样发出; 什么都不转换                                                   |
 
@@ -404,7 +405,7 @@ Responses 请求上的 404 通常意味着代理或模型没有 `/v1/responses`:
 
 - 其他每个键在任一终结点上都原样透传; 扩展不限制你能设置哪些参数, 也不转换任何一个: Responses 模型接受 Responses 形态的参数 (`"reasoning": { "effort": "high" }`, 而聊天模型接受 `reasoning_effort`)。
 - 记录里提供程序拥有的键会被忽略 ([检查器](#检查器)把它弱化显示); 该键下发出什么 (如果有的话) 由提供程序自己决定。`max_tokens` 是你照样可以设置的那一个: [`max_tokens` 例外](#max_tokens-例外)只在你什么都没设时填入它, 而在 Responses 上该值以 `max_output_tokens` 发出。
-- 以 `_` 开头的键是扩展指令 ([`_force`](#强制参数-_force)), 从不发送。
+- 以 `_` 开头的键是扩展指令 ([`_force`](#强制参数-_force)、[`_picker`](#每个档位发送什么-_picker)), 从不发送。
 
 ### 会话 ID
 
@@ -431,7 +432,7 @@ Copilot 的 `/compact` 命令发出的摘要请求不带 ID, 并以该聊天的�
 
 ### `max_tokens` 例外
 
-扩展唯一会自行填入的字段是 `max_tokens` (在 [Responses 模型](#终结点)上以 `max_output_tokens` 发出, 走同一条链)。当运行时选项和所有参数记录都没有设置它时, 请求携带模型解析出的最大输出 token 数:
+扩展唯一会自行填入的字段是 `max_tokens` (在 [Responses 模型](#终结点)上以 `max_output_tokens` 发出, 走同一条链)。当运行时选项、[映射了的档位](#每个档位发送什么-_picker)和所有参数记录都没有设置它时, 请求携带模型解析出的最大输出 token 数:
 
 - 数字为已声明时**原样发送**: 服务器报告的 (对[池化模型](#负载均衡池), 仅当每个部署都声明时), 或你在 `models.capabilities` 中设置的 - 覆盖或 `_fallback` 值皆可;
 - 数字为猜测时**封顶 4096**, 这个上限只管请求默认值 (通告的限制保持完整): 目录值 (显式 `_openrouter_model` 指令或隐式匹配)、内置默认值、有部署未声明时的池化模型限制, 或无提供方 `/v1/models` 条目的限制 (LiteLLM 列出该名称背后最宽的限制, 已配置的优先)。
@@ -457,7 +458,7 @@ Copilot 的 `/compact` 命令发出的摘要请求不带 ID, 并以该聊天的�
 
 2. **条目参数** - 服务器条目的 `models.parameters`, 语法相同, 逐字段应用在全局记录之上; 服务器专属值的家 ([服务器](servers.md#每服务器模型配置))。只有当请求经过的提供程序组在标签和基础 URL 两方面都与条目匹配时, 请求才拾取该条目的参数; 没有条目的外部组, 以及标签或 `baseUrl` 编辑留下的过期组, 只得到全局设置 - 仪表板会在该服务器行的下方说明 ([故障排除](troubleshooting.md#每服务器模型参数未生效))。
 
-3. **选择器配置** - Copilot 选择器中的每模型[配置菜单](#每模型配置) (目前: 推理强度)。这些选择算作用户设置, 像任何配置的参数一样转发, 只是只有 schema 声明的属性会发出, 映射到它们的线上键。
+3. **选择器配置** - Copilot 选择器中的每模型[配置菜单](#每模型配置): Thinking Effort 档位。该选择算作用户设置, 像任何配置的参数一样转发: [`_picker`](#每个档位发送什么-_picker) 指令映射了的档位发送它点名的参数, 其他档位以其线上键发出, 选择器的其他任何东西都不会到达请求。
 
 4. **运行时选项** - 聊天客户端 (Copilot, 或调用该模型的其他扩展) 在请求本身上设置的内容。
 
@@ -507,7 +508,7 @@ Copilot 的 `/compact` 命令发出的摘要请求不带 ID, 并以该聊天的�
 
 每档发送什么:
 
-- 之后每个请求都携带该档位: 在聊天模型上作为 `reasoning_effort`, 在 [Responses 模型](#终结点)上放在 `reasoning` 对象里。「关闭」以档位 `none` 发出, 在支持该取值的模型上关闭思维。
+- 之后每个请求都携带该档位: 在聊天模型上作为 `reasoning_effort`, 在 [Responses 模型](#终结点)上放在 `reasoning` 对象里。「关闭」以档位 `none` 发出, 在支持该取值的模型上关闭思维。你的 [`_picker`](#每个档位发送什么-_picker) 指令点名的档位改为发送你为它写下的参数。
 - 「提供方默认」(初始状态) 不发送任何东西, 由你的提供方决定。
 
 菜单的档位像任何能力字段一样按模型解析 ([优先级](#能力优先级)), 来源从高到低:
@@ -523,9 +524,40 @@ Copilot 的 `/compact` 命令发出的摘要请求不带 ID, 并以该聊天的�
 }
 ```
 
-如果选中的档位对该模型仍然不对 (比如在提供方最高只到 High 时选「最大」), 请求会带着服务器自己的错误消息失败; 换一档重试即可。该列表只决定菜单本身: 控件是否存在仍由上面的 `supports_reasoning` 和 `supported_openai_params` 决定。强度档位之外的推理参数 (`thinking` 块、`reasoning` 对象、预算) 不属于菜单, 仍走 [`models.parameters` 透传](#参数)。
+如果选中的档位对该模型仍然不对 (比如在提供方最高只到 High 时选「最大」), 请求会带着服务器自己的错误消息失败; 换一档重试即可。该列表只决定菜单本身: 控件是否存在仍由上面的 `supports_reasoning` 和 `supported_openai_params` 决定。
+
+强度档位之外的推理参数 (`thinking` 块、`reasoning` 对象、预算) 不属于菜单。它们仍走 [`models.parameters` 透传](#参数), 除非 [`_picker`](#每个档位发送什么-_picker) 条目把它们绑到某一档。
 
 temperature 有意留在 `models.parameters` 中自由设置: 配置菜单只能呈现固定选项, 所以扩展不在那里添加 temperature 预设。
+
+### 每个档位发送什么: `_picker`
+
+[`models.parameters` 记录](#参数来自哪里)中的 `_picker` 指令在键 `reasoningEffort` 下说明每个 Thinking Effort 档位发送什么。某个后端从聊天模板读取数值强度和思维开关, 而不是 `reasoning_effort`:
+
+```jsonc
+"litellm-vscode-chat.models.parameters": {
+  "local-vllm-model": {
+    "_picker": {
+      "reasoningEffort": {
+        "none":   { "chat_template_kwargs": { "enable_thinking": false } },
+        "low":    { "chat_template_kwargs": { "reasoning_effort": 30 } },
+        "medium": { "chat_template_kwargs": { "reasoning_effort": 60 } },
+        "high":   { "chat_template_kwargs": { "reasoning_effort": 75 } }
+      }
+    }
+  }
+}
+```
+
+现在选 High 会发送 `{ "chat_template_kwargs": { "reasoning_effort": 75 } }`, 且没有 `reasoning_effort` 键。选这条记录没有点名的「极高」, 仍像以前一样发送 `reasoning_effort: "xhigh"`。
+
+- **在任一终结点上原样发出。** Responses 模型在这里同样接受 Responses 形态的字段, 不做任何转换。嵌套就是普通 JSON, `{}` 表示该档位不发送任何东西。
+- **菜单仍由能力决定。** 档位来自 [`reasoning_effort_levels`](#每模型配置) 和服务器, 从不来自指令: 只在 `_picker` 下列出的档位不会被加进菜单, 不支持推理的模型无论指令映射了多少都不会显示菜单。选择器以映射档位发送的参数来描述它。
+- **选择器的优先级。** 映射了的档位胜过其下的记录, 输给运行时选项和[强制字段](#强制参数-_force)。它的对象会整体替换同名的记录字段, 和每一层一样, 所以你还想在某一档下保留的键要在其中重复一遍。其中的 `max_tokens` 就是输出上限, 处于 [`max_tokens` 链](#max_tokens-例外)中选择器的那一格。
+- **写下它的记录拥有它。** 和每条指令一样, `_picker` 从不继承: 应用最具体的匹配记录的映射, 条目记录的映射替换全局的。条目映射写得不可用时会移除全局映射, 而不是越过它去取用, 这是 [`_fim_template`](settings.md#记录指令) 的规则。
+- **请求从不发送的键会被丢弃。** `max_tokens` 之外的提供程序拥有字段, 或以下划线开头的键, 会从档位的对象中去掉并显示为未发送。名为 `default` 或为空的档位, 或值不是对象的档位, 会让映射不可用, 仪表板会报告。
+- **目前只有一个菜单。** VS Code 的选择器只显示 Thinking Effort 菜单, 所以 `_picker` 下 `reasoningEffort` 之外的键会在仪表板中报告并被忽略。指令的形状已为选择器显示更多菜单的那一天准备好。
+- **[检查器](#检查器)**列出该映射、每个档位发送什么以及声明它的记录。
 
 ### 选择器中的定价
 
@@ -584,7 +616,7 @@ temperature 有意留在 `models.parameters` 中自由设置: 配置菜单只能
 
 本页的每条规则都可观察。[仪表板](dashboard.md)的模型列表给每个模型一个「检查」操作, 打开一个带两个来源区块的面板:
 
-- **参数** ([生效参数](dashboard.md#生效参数)): 将要发出的每个参数、解析出的值, 以及设置它的来源 - 哪条记录、哪个匹配键 - 被遮蔽的值显示在胜出者下方, 外加请求将以其终结点的名字 (`max_tokens` 或 `max_output_tokens`) 携带的输出限制及其原因。
+- **参数** ([生效参数](dashboard.md#生效参数)): 将要发出的每个参数、解析出的值, 以及设置它的来源 - 哪条记录、哪个匹配键 - [`_picker`](#每个档位发送什么-_picker) 映射及每个档位发送什么, 被遮蔽的值显示在胜出者下方, 外加请求将以其终结点的名字 (`max_tokens` 或 `max_output_tokens`) 携带的输出限制及其原因。
 - **能力** ([生效能力](dashboard.md#生效能力)): 每个能力字段及其解析值和来源 - 条目或全局记录键、`_openrouter_model` 派生、服务器的报告、`_fallback` 补缺、目录匹配, 或内置默认值 - 同样在下方显示被遮蔽的值。
 
 检查器还会呈现本页点名的诊断: 无效的匹配键、无效值、未知的目录 ID, 以及作用在不可强制键上的 `_force` - 外加针对扩展不认识的能力字段的建议性说明, 它只在有真实的 `/model/info` 证据时显示, 并且从不阻止该值生效 ([能力字段](#能力字段))。当匹配器做出出人意料的事时, 从这里开始 - 答案离你只有一次「检查」点击的距离。

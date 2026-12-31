@@ -10,6 +10,7 @@ import type { ModelParametersRecord, ParameterConfigLayer } from "../../../../sh
 import {
 	DEFAULT_MAX_TOKENS_CAP,
 	passThroughParameters,
+	pickerChoiceWire,
 	projectEffectiveParameters,
 	resolveMaxTokens,
 	resolveModelParameters,
@@ -266,11 +267,203 @@ describe("shared/config parameterResolution resolveModelParameters", () => {
 	});
 });
 
+describe("shared/config parameterResolution: the _picker directive", () => {
+	const EFFORT = { high: { chat_template_kwargs: { reasoning_effort: 75 } } };
+	const ENTRY_EFFORT = { high: { chat_template_kwargs: { reasoning_effort: 90 } } };
+	const THINKING = { on: { chat_template_kwargs: { enable_thinking: true } }, off: {} };
+
+	test("the mapping rides the layer winners: the entry's replaces the global one, and the directive never enters params", () => {
+		const resolved = resolveModelParameters({
+			rawModelId: "local-r1",
+			globalParameters: { "*": { _picker: { reasoningEffort: EFFORT }, temperature: 1 } },
+			entryParameters: { "local-*": { _picker: { reasoningEffort: ENTRY_EFFORT } } },
+		});
+		assert.deepStrictEqual(
+			[...resolved.picker.entries()].map(([menu, declared]) => [menu, declared.options, declared.source]),
+			[["reasoningEffort", ENTRY_EFFORT, { layer: "entry", key: "local-*" }]]
+		);
+		assert.deepStrictEqual(Object.keys(resolved.params), ["temperature"], "the directive never enters params");
+	});
+
+	test("a well-formed menu the host cannot show is dropped with the unsupported-menu diagnostic; the served one stays", () => {
+		// VS Code's picker card draws the Thinking Effort property and nothing else of ours, so a record is allowed to
+		// be ahead of the host, with a diagnostic rather than a silent no-op.
+		const resolved = resolveModelParameters({
+			rawModelId: "m1",
+			globalParameters: { m1: { _picker: { Thinking: THINKING, reasoningEffort: EFFORT } } },
+		});
+		assert.deepStrictEqual([...resolved.picker.keys()], ["reasoningEffort"]);
+		assert.deepStrictEqual(
+			resolved.diagnostics.map((d) => [d.kind, d.key]),
+			[["unsupported-menu", "_picker.Thinking"]]
+		);
+	});
+
+	test("the mapping is never inherited: a broader record's does not reach a more specific winner", () => {
+		const resolved = resolveModelParameters({
+			rawModelId: "local-r1",
+			globalParameters: {
+				"*": { _picker: { reasoningEffort: EFFORT }, temperature: 1, _inheritable: true },
+				"local-*": { top_p: 1, _inherit_from: true },
+			},
+		});
+		assert.deepStrictEqual(resolved.params, { temperature: 1, top_p: 1 });
+		assert.strictEqual(resolved.picker.size, 0);
+	});
+
+	test("an unusable menu is dropped with the invalid-directive diagnostic; its siblings still apply", () => {
+		const junkMenus = {
+			"": THINKING,
+			_reserved: THINKING,
+			constructor: THINKING,
+			notAnObject: "on",
+			badOption: { "": { a: 1 } },
+			sentinelOption: { default: { a: 1 } },
+			prototypeOption: JSON.parse('{"__proto__": {"a": 1}}') as Record<string, unknown>,
+			scalarParams: { on: 1 },
+		};
+		const resolved = resolveModelParameters({
+			rawModelId: "m1",
+			globalParameters: { m1: { _picker: { ...junkMenus, reasoningEffort: EFFORT } } },
+		});
+		assert.deepStrictEqual([...resolved.picker.keys()], ["reasoningEffort"]);
+		assert.deepStrictEqual(
+			resolved.diagnostics.filter((d) => d.kind === "invalid-directive").map((d) => d.key),
+			Object.keys(junkMenus).map((menu) => `_picker.${menu}`),
+			"each unusable menu is named, so the inspector can point at it"
+		);
+	});
+
+	test("an entry spelling owns its menus' names: an unusable entry menu removes the global one, a non-object directive removes them all", () => {
+		const unusable = resolveModelParameters({
+			rawModelId: "local-r1",
+			globalParameters: { "*": { _picker: { reasoningEffort: EFFORT } } },
+			entryParameters: { "local-*": { _picker: { reasoningEffort: "typo" } } },
+		});
+		assert.strictEqual(
+			unusable.picker.size,
+			0,
+			"the typo falls back to no mapping, never to the global one (the _fim_template rule)"
+		);
+		const scalar = resolveModelParameters({
+			rawModelId: "local-r1",
+			globalParameters: { "*": { _picker: { reasoningEffort: EFFORT } } },
+			entryParameters: { "local-*": { _picker: 42 } },
+		});
+		assert.strictEqual(scalar.picker.size, 0);
+		const silent = resolveModelParameters({
+			rawModelId: "local-r1",
+			globalParameters: { "*": { _picker: { reasoningEffort: EFFORT } } },
+			entryParameters: { "local-*": { top_p: 1 } },
+		});
+		assert.deepStrictEqual(
+			[...silent.picker.keys()],
+			["reasoningEffort"],
+			"an entry that spells nothing keeps the global mapping"
+		);
+	});
+
+	test("a directive that is no object reads as no menus and diagnoses", () => {
+		for (const junk of [42, "Thinking", ["Thinking"], null]) {
+			const resolved = resolveModelParameters({ rawModelId: "m1", globalParameters: { m1: { _picker: junk } } });
+			assert.strictEqual(resolved.picker.size, 0, `junk ${String(junk)} must read as no menus`);
+			assert.ok(resolved.diagnostics.some((d) => d.kind === "invalid-directive" && d.key === "_picker"));
+		}
+	});
+
+	test("the projection lists the mapping with what each level puts on the wire and the declaring record, entry label stamped", () => {
+		const projection = projectEffectiveParameters({
+			rawModelId: "local-r1",
+			globalParameters: { "*": { _picker: { reasoningEffort: EFFORT } } },
+			entry: {
+				label: "Prod",
+				parameters: {
+					"local-*": { _picker: { reasoningEffort: { ...EFFORT, low: { model: "x", _n: 1, top_p: 0.5 } } } },
+				},
+			},
+			endpoint: "chat",
+			maxOutputTokens: 1000,
+			defaultMaxTokens: 1000,
+		});
+		assert.deepStrictEqual(projection.picker, [
+			{
+				menu: "reasoningEffort",
+				options: [
+					{ option: "high", params: { chat_template_kwargs: { reasoning_effort: 75 } }, forced: [], ignored: [] },
+					{ option: "low", params: { top_p: 0.5 }, forced: [], ignored: ["model", "_n"] },
+				],
+				source: { layer: "entry", key: "local-*", entryLabel: "Prod" },
+			},
+		]);
+		assert.deepStrictEqual(projection.rows, [], "the directive is no row");
+	});
+
+	test("pickerChoiceWire keeps a numeric max_tokens as effective under the endpoint's cap name: it feeds the cap", () => {
+		assert.deepStrictEqual(pickerChoiceWire({ max_tokens: 10, model: "x", top_p: 1 }, "chat", {}), {
+			sent: { max_tokens: 10, top_p: 1 },
+			forced: [],
+			ignored: ["model"],
+		});
+		assert.deepStrictEqual(pickerChoiceWire({ max_tokens: 10 }, "responses", {}), {
+			sent: { max_output_tokens: 10 },
+			forced: [],
+			ignored: [],
+		});
+		assert.deepStrictEqual(pickerChoiceWire({ max_tokens: "10", input: [] }, "responses", {}), {
+			sent: {},
+			forced: [],
+			ignored: ["max_tokens", "input"],
+		});
+	});
+
+	test("pickerChoiceWire counts a forced max_tokens as winning only when numeric, the resolver's own rule", () => {
+		assert.deepStrictEqual(pickerChoiceWire({ max_tokens: 777 }, "chat", { max_tokens: "1000" }), {
+			sent: { max_tokens: 777 },
+			forced: [],
+			ignored: [],
+		});
+		assert.deepStrictEqual(pickerChoiceWire({ max_tokens: 777 }, "chat", { max_tokens: 1000 }), {
+			sent: {},
+			forced: ["max_tokens"],
+			ignored: [],
+		});
+		assert.deepStrictEqual(
+			pickerChoiceWire({ max_tokens: 777 }, "responses", { max_tokens: 1000 }),
+			{ sent: {}, forced: ["max_output_tokens"], ignored: [] },
+			"a forced cap is named under the endpoint's cap name, like a sent one"
+		);
+	});
+
+	test("pickerChoiceWire names the keys a forced record field wins over, so no preview promises them", () => {
+		assert.deepStrictEqual(
+			pickerChoiceWire({ temperature: 0.9, max_tokens: 10, top_p: 1 }, "chat", { temperature: 0.2, max_tokens: 50 }),
+			{
+				sent: { top_p: 1 },
+				forced: ["temperature", "max_tokens"],
+				ignored: [],
+			}
+		);
+		const projection = projectEffectiveParameters({
+			rawModelId: "m1",
+			globalParameters: {
+				m1: { temperature: 0.2, _force: ["temperature"], _picker: { reasoningEffort: { high: { temperature: 0.9 } } } },
+			},
+			endpoint: "chat",
+			maxOutputTokens: 1000,
+			defaultMaxTokens: 1000,
+		});
+		assert.deepStrictEqual(projection.picker[0]?.options, [
+			{ option: "high", params: {}, forced: ["temperature"], ignored: [] },
+		]);
+	});
+});
+
 describe("shared/config parameterResolution resolveMaxTokens", () => {
 	test("the chain: runtime, configured, declared as-is, else min(cap, model max)", () => {
 		assert.deepStrictEqual(
 			resolveMaxTokens({
 				runtimeMaxTokens: 111,
+				pickerMaxTokens: undefined,
 				configuredMaxTokens: 222,
 				maxOutputTokens: 999,
 				defaultMaxTokens: 999,
@@ -280,6 +473,7 @@ describe("shared/config parameterResolution resolveMaxTokens", () => {
 		assert.deepStrictEqual(
 			resolveMaxTokens({
 				runtimeMaxTokens: undefined,
+				pickerMaxTokens: undefined,
 				configuredMaxTokens: 222,
 				maxOutputTokens: 999,
 				defaultMaxTokens: 999,
@@ -289,6 +483,7 @@ describe("shared/config parameterResolution resolveMaxTokens", () => {
 		assert.deepStrictEqual(
 			resolveMaxTokens({
 				runtimeMaxTokens: undefined,
+				pickerMaxTokens: undefined,
 				configuredMaxTokens: 22200,
 				maxOutputTokens: 999,
 				defaultMaxTokens: 999,
@@ -299,6 +494,7 @@ describe("shared/config parameterResolution resolveMaxTokens", () => {
 		assert.deepStrictEqual(
 			resolveMaxTokens({
 				runtimeMaxTokens: undefined,
+				pickerMaxTokens: undefined,
 				configuredMaxTokens: undefined,
 				maxOutputTokens: 32000,
 				defaultMaxTokens: 32000,
@@ -308,6 +504,7 @@ describe("shared/config parameterResolution resolveMaxTokens", () => {
 		assert.deepStrictEqual(
 			resolveMaxTokens({
 				runtimeMaxTokens: undefined,
+				pickerMaxTokens: undefined,
 				configuredMaxTokens: undefined,
 				maxOutputTokens: 32000,
 				defaultMaxTokens: DEFAULT_MAX_TOKENS_CAP,
@@ -317,6 +514,7 @@ describe("shared/config parameterResolution resolveMaxTokens", () => {
 		assert.deepStrictEqual(
 			resolveMaxTokens({
 				runtimeMaxTokens: undefined,
+				pickerMaxTokens: undefined,
 				configuredMaxTokens: undefined,
 				maxOutputTokens: 2000,
 				defaultMaxTokens: 2000,
@@ -326,11 +524,36 @@ describe("shared/config parameterResolution resolveMaxTokens", () => {
 		);
 	});
 
+	test("a picker choice's max_tokens sits between the runtime option and the configured value", () => {
+		const limits = { maxOutputTokens: 8000, defaultMaxTokens: 4096 };
+		assert.deepStrictEqual(
+			resolveMaxTokens({
+				forcedMaxTokens: undefined,
+				runtimeMaxTokens: undefined,
+				pickerMaxTokens: 777,
+				configuredMaxTokens: 1000,
+				...limits,
+			}),
+			{ value: 777, source: "picker" }
+		);
+		assert.deepStrictEqual(
+			resolveMaxTokens({
+				forcedMaxTokens: undefined,
+				runtimeMaxTokens: 555,
+				pickerMaxTokens: 777,
+				configuredMaxTokens: 1000,
+				...limits,
+			}),
+			{ value: 555, source: "runtime" }
+		);
+	});
+
 	test("a forced max_tokens tops the chain, beating even a runtime option", () => {
 		assert.deepStrictEqual(
 			resolveMaxTokens({
 				forcedMaxTokens: 9000,
 				runtimeMaxTokens: 1000,
+				pickerMaxTokens: undefined,
 				configuredMaxTokens: 2000,
 				maxOutputTokens: 32000,
 				defaultMaxTokens: 32000,
@@ -341,6 +564,7 @@ describe("shared/config parameterResolution resolveMaxTokens", () => {
 			resolveMaxTokens({
 				forcedMaxTokens: 9000,
 				runtimeMaxTokens: 1000,
+				pickerMaxTokens: undefined,
 				configuredMaxTokens: undefined,
 				maxOutputTokens: 2000,
 				defaultMaxTokens: 2000,
@@ -354,6 +578,7 @@ describe("shared/config parameterResolution resolveMaxTokens", () => {
 		assert.deepStrictEqual(
 			resolveMaxTokens({
 				runtimeMaxTokens: "1000",
+				pickerMaxTokens: undefined,
 				configuredMaxTokens: null,
 				maxOutputTokens: 16000,
 				defaultMaxTokens: 4096,
