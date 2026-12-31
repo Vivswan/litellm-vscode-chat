@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.3.0](https://github.com/Vivswan/litellm-vscode-chat/compare/v1.2.1...v1.3.0) (2026-12-31)
+
+
+### Features
+
+* drop the two expiring migrations; pre-0.4.5 installs now upgrade through a 0.6.8 to 0.6.x build ([#772](https://github.com/Vivswan/litellm-vscode-chat/issues/772)) ([94ecdc3](https://github.com/Vivswan/litellm-vscode-chat/commit/94ecdc38cc9e8683f0c254e711b5839fa976856f))
+* **models:** _picker maps what each Thinking Effort level sends ([#753](https://github.com/Vivswan/litellm-vscode-chat/issues/753), thanks [@twjackyliu](https://github.com/twjackyliu)) ([#770](https://github.com/Vivswan/litellm-vscode-chat/issues/770)) ([c06b37a](https://github.com/Vivswan/litellm-vscode-chat/commit/c06b37aea880cf5acb3e2dbdeda4c1677534149b))
+
+
+### Bug Fixes
+
+* contributed commands refuse malformed arguments ([#755](https://github.com/Vivswan/litellm-vscode-chat/issues/755), [#756](https://github.com/Vivswan/litellm-vscode-chat/issues/756), [#757](https://github.com/Vivswan/litellm-vscode-chat/issues/757), thanks [@huynhducloi00](https://github.com/huynhducloi00)) ([#766](https://github.com/Vivswan/litellm-vscode-chat/issues/766)) ([c18e97c](https://github.com/Vivswan/litellm-vscode-chat/commit/c18e97ca16c1e504eece199a9d29821345066ed3))
+* **issue-report:** a stale latest error no longer titles the report ([#754](https://github.com/Vivswan/litellm-vscode-chat/issues/754), thanks @PrOgRi-Erzeuger) ([#767](https://github.com/Vivswan/litellm-vscode-chat/issues/767)) ([eb6588d](https://github.com/Vivswan/litellm-vscode-chat/commit/eb6588d1ea3011cac82ce2e369322c84596499a6))
+* **transport:** reasoning deltas coalesce into bounded thinking parts ([#752](https://github.com/Vivswan/litellm-vscode-chat/issues/752), thanks [@twjackyliu](https://github.com/twjackyliu)) ([#768](https://github.com/Vivswan/litellm-vscode-chat/issues/768)) ([bb39562](https://github.com/Vivswan/litellm-vscode-chat/commit/bb3956231c4be4c639687e24eb9ad03915a6b37e))
+
 ## [1.2.1](https://github.com/Vivswan/litellm-vscode-chat/compare/v1.2.0...v1.2.1) (2026-12-14)
 
 
