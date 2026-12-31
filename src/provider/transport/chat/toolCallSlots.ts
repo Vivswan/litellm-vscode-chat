@@ -18,15 +18,13 @@ function normalizeToolCallIndex(index: number | string): number {
 
 /**
  * The per-request tool_calls buffers, keyed so parallel calls stay apart whichever identity the server sends.
+ *   an integer index  -> that index, the OpenAI contract
+ *   a string index    -> the same slot when numeric, a proxy's leniency, else slot 0
+ *   no index, an id   -> the id: without indexes, only distinct ids tell parallel calls apart
+ *   neither           -> the call in flight, the last accepted id-keyed delta, else slot 0
  *
- *   index present    -> that index, the OpenAI contract
- *   no index, an id  -> the id: without indexes, distinct ids are all that tells parallel calls apart
- *   neither          -> the call in flight: the last id-keyed delta accepted, else slot 0
- *
- * Keying every index-less delta to slot 0 made parallel calls share one buffer: the first emitted and retired the
- * slot, and the rest were skipped as late deltas of a finished call. Only an accepted id-keyed delta becomes the call
- * in flight: a trailing frame for a call that already emitted is refused, and must not redirect the bare
- * continuations of the call still streaming.
+ * Keying every index-less delta to slot 0 made parallel calls share one buffer: all but the first were skipped as
+ * late deltas of a finished call.
  */
 export class ToolCallSlots {
 	private readonly buffers = new Map<ToolCallSlot, ToolCallBuffer>();
@@ -39,6 +37,8 @@ export class ToolCallSlots {
 		if (this.retired.has(slot)) {
 			return undefined;
 		}
+		// Only an accepted id-keyed delta becomes the call in flight: a trailing frame for a call that already emitted
+		// must not redirect the bare continuations of the call still streaming.
 		if (typeof slot === "string") {
 			this.openIdSlot = slot;
 		}

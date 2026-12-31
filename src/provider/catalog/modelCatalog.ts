@@ -157,9 +157,12 @@ function strictestReported(limits: readonly TokenLimit[]): number | undefined {
 }
 
 /**
- * A reported figure stands for the pool, bounded by the window of every contributor that reported no output (one that
- * reported stated its own pair); with none reported the strictest fill stands, source and all, so a ceiling-bounded
- * fill counts before a plain guess.
+ * The pool's output limit.
+ *   a reported figure                  -> stands for the pool, bounded by the window of every contributor that
+ *                                         reported no output (one that reported stated its own pair)
+ *   none reported                      -> the strictest fill, source and all, so a ceiling-bounded fill counts
+ *                                         before a plain guess
+ *   a fill bounded by max_input_tokens -> attach alone: the walk guesses its own output from context_length
  */
 function strictestOutput(limits: readonly TokenConstraints[]): OutputLimit {
 	const outputs = limits.map((c) => c.output);
@@ -183,18 +186,14 @@ function strictestContext(contexts: readonly ContextLimit[]): ContextLimit {
 }
 
 /**
- * The one home of the min-collapse rule: deployment merging and registration's cheapest/fastest aggregates both
- * advertise through it. The request default collapses to the strictest contributor, floor fills included: one
- * floor-filled contributor keeps the whole set under the cap. The output and the context collapse to the strictest
- * reported figure, the output bounded by the windows of the contributors that reported none, and fall back to the
- * strictest fill only when none reported; the input follows that output. A fill is a guess, not a contributor, so
- * attach and serve agree on the output (an input budget standing in for a window bounds attach alone) and the context,
- * and the server level never carries a guess.
- *
- * The input alone splits: registration advertises the strictest budget, a floor-derived one included, while the server
- * level carries the strictest grounded one (reported, or a reported window minus a reported output), so the walk can
- * serve more input than attach advertised (a 200000 window beside a route stating nothing: 112000, then 184000).
+ * The one home of the min-collapse rule, for deployment merging and registration's cheapest/fastest aggregates alike.
  * Contributors are leaves, never a collapsed result: the collapse is not associative.
+ *   the request default      -> the strictest contributor, fills included: one floor-filled deployment caps the set
+ *   the output, the context  -> what strictestOutput and strictestContext keep: a reported figure, else a fill
+ *   a fill                   -> a guess to the output and the context, so no server capability field carries one
+ *   the input, advertised    -> the strictest budget, floor-derived ones included
+ *   the input, server level  -> the strictest grounded budget alone, so the walk can serve more than advertised:
+ *                               a 200000 window beside a route stating nothing serves 184000, 112000 advertised
  */
 export function collapseTokenLimits(limits: readonly [TokenConstraints, ...TokenConstraints[]]): TokenConstraints {
 	const output = strictestOutput(limits);

@@ -23,12 +23,14 @@ export interface RetryOptions {
 }
 
 /**
- * The SDK's own retry verdict, re-stated here because the SDK's backoff sleep ignores the abort signal, so the SDK
- * runs with maxRetries 0 and this loop retries in its place. The one retry rule for every idempotent GET: the
- * OpenRouter catalog refresh and the catalog fetch script render their failures as these SDK errors to ask it.
- *   a connection failure, including a per-attempt timeout -> retried
- *   HTTP 408, 409, 429, 5xx                                -> retried
- *   an `x-should-retry` header                             -> overrides the status rule either way
+ * The SDK's own retry verdict, re-stated so retryIdempotent, with the SDK at maxRetries 0, can retry what the SDK's
+ * loop never sees: the raw body read after asResponse and retryFetch's plain fetches.
+ * The OpenRouter catalog refresh and the catalog fetch script both render transport and HTTP failures as these SDK
+ * errors to ask it.
+ *
+ *   an APIConnectionError, APIConnectionTimeoutError included  -> retried
+ *   an APIError with 408, 409, 429, or 5xx                     -> retried
+ *   `x-should-retry` exactly `true` or `false`                 -> overrides the status rule either way
  */
 export function isRetryableFailure(error: unknown): boolean {
 	if (error instanceof APIConnectionError) {
@@ -138,15 +140,12 @@ export function abortableWait<T>(promise: Promise<T>, signal: AbortSignal): Prom
 }
 
 /**
- * retryIdempotent over a plain fetch, under the two clocks the SDK-backed discovery GETs run on: each attempt gets
- * `attemptTimeoutMs` for its headers and body together, and the whole call ends at retryBudgetMs of it. Every failure
- * leaves in the SDK's vocabulary, so the one retry rule above judges it and the caller maps it once.
- *   the caller's signal aborting              -> rethrown as-is, never retried
- *   the budget                                -> APIConnectionTimeoutError
- *   an attempt's clock                        -> APIConnectionTimeoutError
- *   a connect failure or a socket death       -> APIConnectionError carrying the cause
- *   either of those two over a non-OK body    -> judged on its status instead, the body unread, so a 401 is final
- *   what `judge` throws                       -> retried when the rule says so (an APIError 5xx), final otherwise
+ * retryIdempotent over a plain fetch, under the two clocks the SDK-backed discovery GETs run on: `attemptTimeoutMs`
+ * per attempt, headers and body together, and retryBudgetMs of it for the whole call.
+ * A transport failure leaves in the SDK's vocabulary, so the one retry rule above judges it and the caller maps it
+ * once.
+ *   the caller's own abort                                 -> the caller's reason, never retried
+ *   a non-OK body lost to the attempt clock or the socket  -> judged on its status, never a connection failure
  */
 export async function retryFetch<T>(
 	request: (signal: AbortSignal) => Promise<Response>,
