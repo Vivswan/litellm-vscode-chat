@@ -288,7 +288,7 @@ In both states the entry is only skipped for the pass, and nothing is lost: its 
 
 ## Settings from an older version
 
-If a setting seems to have vanished after an upgrade, it was renamed or restructured in 0.4.5. The one-time migration that moved everything shipped in the 0.4.5 to 0.6.x builds and is gone from current ones, so an install coming from 0.4.4 or earlier must upgrade through a 0.6.1 to 0.6.x build first (it migrates on activation), or move each value by hand -
+If a setting seems to have vanished after an upgrade, it was renamed or restructured in 0.4.5. The one-time migration that moved everything shipped in the 0.4.5 to 0.6.x builds and is gone from current ones, so an install coming from 0.4.4 or earlier must upgrade through a 0.6.8 to 0.6.x build first (it migrates on activation), or move each value by hand -
 
 - setting names into their new sections (`requestTimeout` to `chat.timeout`, `modelParameters` to `models.parameters`, and so on),
 - flat server entries into the `auth`/`models`/`discovery` shape,

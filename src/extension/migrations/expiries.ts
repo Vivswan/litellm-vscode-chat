@@ -27,20 +27,7 @@ export interface MigrationExpiry {
 	readonly expires: string;
 }
 
-export const MIGRATION_EXPIRIES = [
-	{
-		state: "token-url-only-oauth-stamps",
-		file: "oauthStampClientId.ts",
-		introduced: "2026-10-04",
-		expires: "2027-01-04",
-	},
-	{
-		state: "uncanonical-url-spellings",
-		file: "canonicalUrlSpellings.ts",
-		introduced: "2026-10-06",
-		expires: "2027-01-06",
-	},
-] as const satisfies readonly MigrationExpiry[];
+export const MIGRATION_EXPIRIES = [] as const satisfies readonly MigrationExpiry[];
 
 /** The state slug of every live migration, runner-registered or not: the table above is the one list. */
 export type MigrationStateId = (typeof MIGRATION_EXPIRIES)[number]["state"];

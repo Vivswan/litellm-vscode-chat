@@ -439,7 +439,7 @@ export function resolveImportPlan(plan: ImportPlan, decisions: CollisionDecision
 		const entry = incoming.label === label ? incoming.entry : { ...incoming.entry, label };
 		// What lands is the entry in the one spelling the parser reads (respellEntryUrls), never the file's; the
 		// ownership stamp targets that written entry as the parser reads it back (the import IS the deliberate pairing).
-		const written = respellEntryUrls(entry).record;
+		const written = respellEntryUrls(entry);
 		const target = acceptedEntry([written], label)?.entry;
 		if (target === undefined) {
 			throw new Error("settings import: a kept entry stopped parsing at landing");
