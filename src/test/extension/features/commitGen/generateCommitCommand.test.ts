@@ -240,4 +240,40 @@ suite("extension/features/commitGen generateCommitCommand", () => {
 		assert.strictEqual(target.inputBox.value, "feat: routed", "the argument's rootUri picks the repository");
 		assert.strictEqual(other.inputBox.value, "");
 	});
+
+	// A keybinding's `args` can carry any JSON, and the host revives a `$mid` marker in it into a Uri without checking
+	// its parts. Each case threw a TypeError out of the command before it narrowed its argument.
+	for (const [name, commandArg] of [
+		["is not a Uri (#757)", { rootUri: { toString: 1 } }],
+		[
+			"is a Uri revived from malformed parts",
+			{ rootUri: vscode.Uri.from({ scheme: "file", authority: 1 as unknown as string, path: "/repo-first" }) },
+		],
+	] as const) {
+		test(`an argument whose rootUri ${name} is ignored, so the picker decides as if none was passed`, async () => {
+			mswServer.use(
+				http.post(CHAT_COMPLETIONS_URL, () =>
+					HttpResponse.json({ choices: [{ message: { role: "assistant", content: "feat: picked" } }] })
+				)
+			);
+			const first = fakeRepo({ staged: "+first", root: "/repo-first" });
+			const second = fakeRepo({ staged: "+second", root: "/repo-second" });
+			const git: API = { repositories: [first, second] };
+			const showQuickPick = mock.method(vscode.window, "showQuickPick", (items: { repo: Repository }[]) =>
+				Promise.resolve(items[1])
+			);
+
+			try {
+				await withConfig(ENABLED_CONFIG, () =>
+					runGenerateCommitMessage(client(), makeDeps(), commandArg, () => Promise.resolve(git))
+				);
+			} finally {
+				showQuickPick.mock.restore();
+			}
+
+			assert.strictEqual(showQuickPick.mock.callCount(), 1, "the forged argument names no repository");
+			assert.strictEqual(second.inputBox.value, "feat: picked");
+			assert.strictEqual(first.inputBox.value, "");
+		});
+	}
 });

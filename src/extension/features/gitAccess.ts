@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { isRecord } from "../../shared/util/json";
 import type { API, GitExtension, Repository } from "./gitApi";
 
 /**
@@ -27,19 +28,32 @@ export interface RepositoryPickTexts {
 }
 
 /**
- * The repository the invocation targets: a menu button passes its SourceControl (matched by rootUri), the palette
- * gets the single open repository or a picker. Undefined when there is none; "dismissed" when the user backed out of
- * the picker (silence, not advice, is the right answer).
+ * The root of the SourceControl a menu button passed, or undefined for anything else. The palette passes nothing, and
+ * a keybinding's `args` can carry any JSON (#757). Only a real Uri that formats is read: the host revives a `$mid`
+ * marker in those args into a Uri without checking its parts, and such a Uri throws when formatted.
+ */
+function argumentRoot(commandArg: unknown): string | undefined {
+	if (!isRecord(commandArg) || !(commandArg.rootUri instanceof vscode.Uri)) {
+		return undefined;
+	}
+	try {
+		return commandArg.rootUri.toString();
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The repository the invocation targets: a menu button passes its SourceControl (matched by rootUri), the palette and
+ * any other argument get the single open repository or a picker. Undefined when there is none; "dismissed" when the
+ * user backed out of the picker (silence, not advice, is the right answer).
  */
 export async function pickRepository(
 	git: API,
 	commandArg: unknown,
 	texts: RepositoryPickTexts
 ): Promise<Repository | "dismissed" | undefined> {
-	const argRoot =
-		typeof commandArg === "object" && commandArg !== null && "rootUri" in commandArg
-			? (commandArg as { rootUri?: vscode.Uri }).rootUri?.toString()
-			: undefined;
+	const argRoot = argumentRoot(commandArg);
 	if (argRoot !== undefined) {
 		const matched = git.repositories.find((repo) => repo.rootUri.toString() === argRoot);
 		if (matched !== undefined) {

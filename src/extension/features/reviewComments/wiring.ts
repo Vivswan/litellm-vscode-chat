@@ -116,9 +116,7 @@ export function wireReviewComments(
 			runReviewChanges(commandDeps, commandArg)
 		),
 		vscode.commands.registerCommand(CMD.reviewFile, () => runReviewFile(commandDeps)),
-		vscode.commands.registerCommand(CMD.reviewReply, (reply: vscode.CommentReply) =>
-			runReviewReply(commandDeps, reply)
-		),
+		vscode.commands.registerCommand(CMD.reviewReply, (commandArg?: unknown) => runReviewReply(commandDeps, commandArg)),
 		vscode.commands.registerCommand(CMD.reviewResolveThread, (thread: vscode.CommentThread) => {
 			setThreadResolved(commandDeps, thread, true);
 		}),

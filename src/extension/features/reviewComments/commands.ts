@@ -4,6 +4,7 @@ import type { OneShotChatMessage, OneShotClient } from "../../../provider/transp
 import type { FeatureModelRef } from "../../../shared/config/settingSpec";
 import { getFeatureModelRef, isFeatureEnabled } from "../../../shared/config/settings";
 import type { Logger } from "../../../shared/logger";
+import { isRecord } from "../../../shared/util/json";
 import { openSettingsAction, showActionableMessage } from "../../ui/notifier";
 import { reportCommandFailure } from "../commandFailure";
 import { featureChatSend } from "../featureChatSend";
@@ -279,12 +280,35 @@ function applyFindings(
 }
 
 /**
+ * The host's thread is an interface the controller keys by identity, so a forged one is told apart by what JSON cannot
+ * carry: a keybinding's `args` can spell a Uri (the host revives a `$mid` marker into one) but never a function.
+ */
+function isCommentThread(value: unknown): value is vscode.CommentThread {
+	return isRecord(value) && value.uri instanceof vscode.Uri && typeof value.dispose === "function";
+}
+
+/**
+ * The reply the comment widget's button passed, or undefined for anything else: a keybinding bound to the command
+ * passes nothing, or whatever its `args` say (#755, #756).
+ */
+function commentReplyOf(commandArg: unknown): vscode.CommentReply | undefined {
+	if (!isRecord(commandArg) || !isCommentThread(commandArg.thread) || typeof commandArg.text !== "string") {
+		return undefined;
+	}
+	return { thread: commandArg.thread, text: commandArg.text };
+}
+
+/**
  * Replies to one thread run ONE AT A TIME, queued rather than dropped, because a second submission appended while the
  * first request runs would sit above its answer and be REPLAYED to the model out of order.
  */
-export async function runReviewReply(deps: ReviewCommandDeps, reply: vscode.CommentReply): Promise<void> {
+export async function runReviewReply(deps: ReviewCommandDeps, commandArg: unknown): Promise<void> {
 	const controller = await openFeatureGate(deps);
 	if (controller === undefined) {
+		return;
+	}
+	const reply = commentReplyOf(commandArg);
+	if (reply === undefined) {
 		return;
 	}
 	const text = reply.text.trim();

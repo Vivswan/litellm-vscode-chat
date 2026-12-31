@@ -362,6 +362,27 @@ suite("extension/features/reviewComments commands", () => {
 		});
 	});
 
+	// A keybinding bound to the reply command passes whatever its `args` say, or nothing at all. Each case threw a
+	// TypeError out of the command, or banked an invented thread, before it narrowed its argument.
+	for (const [name, commandArg] of [
+		["no argument at all (#755)", undefined],
+		["a reply whose thread is null (#756)", { thread: null, text: "why?" }],
+		[
+			"a reply whose thread is a plain object carrying a Uri",
+			{ thread: { uri: vscode.Uri.file("/repo/a.ts") }, text: "why?" },
+		],
+	] as const) {
+		test(`a reply command invoked with ${name} answers nothing and sends nothing`, async () => {
+			await withCommentSpies(async () => {
+				const adopt = mock.method(liveController(), "adopt");
+				await withConfig(ENABLED_CONFIG, () => runReviewReply(deps, commandArg));
+				assert.strictEqual(adopt.mock.callCount(), 0, "a forged thread never reaches the controller");
+				assert.deepStrictEqual(shown, []);
+				assert.deepStrictEqual(saved, []);
+			});
+		});
+	}
+
 	test("a failed reply keeps the user's comment rather than discarding what they typed", async () => {
 		mswServer.use(
 			http.post(CHAT_COMPLETIONS_URL, () => HttpResponse.json({ error: { message: "nope" } }, { status: 500 }))
