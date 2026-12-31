@@ -27,7 +27,7 @@ suite("provider/streaming thinking parts", () => {
 
 	test("structured thinking object emits a thinking part", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: fakeCtor });
 
 		play(stream, [{ choices: [{ delta: { thinking: { text: "deep", id: "t1" } } }] }]);
 
@@ -40,7 +40,7 @@ suite("provider/streaming thinking parts", () => {
 
 	test("reasoning_content string emits a thinking part", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: fakeCtor });
 
 		play(stream, [{ choices: [{ delta: { reasoning_content: "steps" } }] }]);
 
@@ -50,7 +50,7 @@ suite("provider/streaming thinking parts", () => {
 
 	test("reasoning string emits a thinking part", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: fakeCtor });
 
 		play(stream, [{ choices: [{ delta: { reasoning: "why" } }] }]);
 
@@ -69,7 +69,7 @@ suite("provider/streaming thinking parts", () => {
 			// some backends send beside every reasoning delta must not count as content. The timer never fires, so
 			// the count is the size bound's.
 			const { parts, progress } = collector();
-			const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { timer: NEVER_TIMER });
+			const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: fakeCtor, timer: NEVER_TIMER });
 			const delta = "abcde";
 			const deltas = 11_000;
 			const chunks: unknown[] = Array.from({ length: deltas }, () => ({
@@ -110,7 +110,7 @@ suite("provider/streaming thinking parts", () => {
 			// In agent mode the model reasons, then streams a long tool call; the reasoning must show as the call opens,
 			// not when its arguments close.
 			const { parts, progress } = collector();
-			const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { timer: NEVER_TIMER });
+			const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: fakeCtor, timer: NEVER_TIMER });
 
 			stream.processDelta({ choices: [{ delta: { reasoning_content: "plan" } }] });
 			stream.processDelta({ choices: [{ delta: opening }] });
@@ -140,7 +140,8 @@ suite("provider/streaming thinking parts", () => {
 			}
 		} as unknown as ThinkingPartCtor;
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), (msg) => logs.push(msg), progress, throwingCtor, undefined, {
+		const stream = new StreamProcessor(idSource(), (msg) => logs.push(msg), progress, {
+			partCtor: throwingCtor,
 			timer: NEVER_TIMER,
 		});
 
@@ -155,7 +156,7 @@ suite("provider/streaming thinking parts", () => {
 
 	test("no thinking part is emitted when the constructor is unavailable", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, null);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: null });
 
 		stream.processDelta({ choices: [{ delta: { reasoning_content: "hidden" } }] });
 
@@ -164,7 +165,7 @@ suite("provider/streaming thinking parts", () => {
 
 	test("a thinking block wins over its duplicate reasoning_content, its signature intact", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: fakeCtor });
 
 		play(stream, [
 			{
@@ -187,7 +188,7 @@ suite("provider/streaming thinking parts", () => {
 
 	test("a redacted thinking block emits an empty-text part carrying the opaque data", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: fakeCtor });
 
 		play(stream, [{ choices: [{ delta: { thinking_blocks: [{ type: "redacted_thinking", data: "opaque" }] } }] }]);
 
@@ -199,7 +200,7 @@ suite("provider/streaming thinking parts", () => {
 
 	test("an empty choice-level thinking string does not suppress populated delta thinking", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: fakeCtor });
 
 		play(stream, [{ choices: [{ thinking: "", delta: { thinking: "deep" } }] }]);
 
@@ -209,7 +210,7 @@ suite("provider/streaming thinking parts", () => {
 
 	test("an empty reasoning_content does not suppress populated reasoning", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: fakeCtor });
 
 		play(stream, [{ choices: [{ delta: { reasoning_content: "", reasoning: "why" } }] }]);
 
@@ -219,7 +220,7 @@ suite("provider/streaming thinking parts", () => {
 
 	test("contentless thinking_blocks do not suppress populated reasoning_content", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: fakeCtor });
 
 		play(stream, [{ choices: [{ delta: { thinking_blocks: [{}], reasoning_content: "steps" } }] }]);
 
@@ -247,7 +248,7 @@ suite("provider/streaming thinking part pass-through", () => {
 
 	test("wire-provided ids pass through untouched, and a new id starts a new part", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { timer: NEVER_TIMER });
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: fakeCtor, timer: NEVER_TIMER });
 
 		play(stream, [
 			{ choices: [{ delta: { thinking: { text: "a1", id: "wire-a" } } }] },
@@ -266,7 +267,7 @@ suite("provider/streaming thinking part pass-through", () => {
 
 	test("id-less thinking deltas emit with no id, merged whichever key carried them", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor, undefined, { timer: NEVER_TIMER });
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: fakeCtor, timer: NEVER_TIMER });
 
 		play(stream, [
 			{ choices: [{ delta: { reasoning_content: "step one " } }] },
@@ -282,7 +283,7 @@ suite("provider/streaming thinking part pass-through", () => {
 
 	test("an empty-text signature part is emitted, not dropped: the host treats empty chunks as thinking separators", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: fakeCtor });
 
 		play(stream, [{ choices: [{ delta: { thinking_blocks: [{ type: "thinking", signature: "sig-2" }] } }] }]);
 
@@ -295,7 +296,7 @@ suite("provider/streaming thinking part pass-through", () => {
 
 	test("signature and redacted metadata pass through emission byte-identical, with no minted id", async () => {
 		const { parts, progress } = collector();
-		const stream = new StreamProcessor(idSource(), () => {}, progress, fakeCtor);
+		const stream = new StreamProcessor(idSource(), () => {}, progress, { partCtor: fakeCtor });
 
 		play(stream, [
 			{ choices: [{ delta: { thinking_blocks: [{ type: "thinking", thinking: "final", signature: "sig-1" }] } }] },
@@ -316,8 +317,8 @@ suite("provider/streaming thinking part pass-through", () => {
 	test("a missing thinking class is logged once across processors and reasoning is dropped", async () => {
 		const logs: string[] = [];
 		const { parts, progress } = collector();
-		const first = new StreamProcessor(idSource(), (msg) => logs.push(msg), progress, null);
-		const second = new StreamProcessor(idSource(), (msg) => logs.push(msg), progress, null);
+		const first = new StreamProcessor(idSource(), (msg) => logs.push(msg), progress, { partCtor: null });
+		const second = new StreamProcessor(idSource(), (msg) => logs.push(msg), progress, { partCtor: null });
 
 		first.processDelta({ choices: [{ delta: { reasoning_content: "hidden" } }] });
 		first.processDelta({ choices: [{ delta: { reasoning_content: "still hidden" } }] });

@@ -9,9 +9,9 @@ import type { OpenRouterCatalogStatus, OpenRouterCatalogStore } from "../../exte
 import { createOpenRouterCatalogStore } from "../../extension/openRouterCatalog";
 import { OPENROUTER_CATALOG_METADATA_KEY } from "../../shared/config/storageKeys";
 import { Logger } from "../../shared/logger";
-import type { Clock, Timer } from "../../shared/util/timer";
+import type { Clock } from "../../shared/util/timer";
 import { catalogFixtureText } from "../catalogFixture";
-import { withFetch } from "../pureHelpers";
+import { FakeTimer, withFetch } from "../pureHelpers";
 import { makeExtensionStorage } from "../testUtils";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -36,46 +36,9 @@ const refreshedPayload = {
 	})),
 };
 
-interface ScheduledCall {
-	readonly ms: number;
-	readonly cb: () => void;
-	canceled: boolean;
-	fired: boolean;
-}
-
-/**
- * A recording timer: the schedule's delays (weekly, daily) are captured for the test to fire. The retry backoff
- * within one refresh is the store's `sleep` option, a zero sleep in every harness below.
- */
-function makeTimer(): { timer: Timer; scheduled: ScheduledCall[] } {
-	const scheduled: ScheduledCall[] = [];
-	const timer: Timer = {
-		set: (cb, ms) => {
-			const call: ScheduledCall = {
-				ms,
-				cb: () => {
-					call.fired = true;
-					cb();
-				},
-				canceled: false,
-				fired: false,
-			};
-			scheduled.push(call);
-			return () => {
-				call.canceled = true;
-			};
-		},
-	};
-	return { timer, scheduled };
-}
-
-function pendingSchedules(scheduled: ScheduledCall[]): ScheduledCall[] {
-	return scheduled.filter((call) => !call.canceled && !call.fired);
-}
-
 interface Harness {
 	store: OpenRouterCatalogStore;
-	scheduled: ScheduledCall[];
+	timer: FakeTimer;
 	mementoStore: Map<string, unknown>;
 	storageDir: string;
 	cachePath: string;
@@ -127,12 +90,12 @@ function makeHarness(options: HarnessOptions = {}): Harness {
 	const { memento, mementoStore } = makeExtensionStorage(
 		options.metadata !== undefined ? { [OPENROUTER_CATALOG_METADATA_KEY]: options.metadata } : {}
 	);
-	const { timer, scheduled } = makeTimer();
+	const timer = new FakeTimer();
 	const clock: Clock = { now: () => options.now ?? 1_000_000_000_000 };
 	const logLines: string[] = [];
 	const harness: Harness = {
 		store: undefined as unknown as OpenRouterCatalogStore,
-		scheduled,
+		timer,
 		mementoStore,
 		storageDir,
 		cachePath: path.join(storageDir, "openrouter-models.json"),
@@ -181,7 +144,7 @@ suite("extension openRouterCatalog store", () => {
 		await harness.store.initialize();
 		assert.deepStrictEqual(harness.store.lookup.byExactId("anything"), { kind: "not-found" });
 		assert.deepStrictEqual(harness.store.lookup.byRawModelId("anything"), { kind: "not-found" });
-		assert.strictEqual(pendingSchedules(harness.scheduled).length, 1);
+		assert.strictEqual(harness.timer.pending().length, 1);
 	});
 
 	test("re-initializing after the cache file vanished stops serving the snapshot it held", async () => {
@@ -218,7 +181,7 @@ suite("extension openRouterCatalog store", () => {
 		const fresh = makeHarness({ bundled: fixtureText, metadata: { lastSuccessAt: now - DAY_MS }, now });
 		await fresh.store.initialize();
 		assert.deepStrictEqual(
-			pendingSchedules(fresh.scheduled).map((call) => call.ms),
+			fresh.timer.pending().map((call) => call.ms),
 			[WEEK_MS - DAY_MS]
 		);
 
@@ -227,7 +190,7 @@ suite("extension openRouterCatalog store", () => {
 		await reverted.store.initialize();
 		assert.strictEqual(reverted.store.lookup.byExactId("gemma-7b").kind, "found");
 		assert.deepStrictEqual(
-			pendingSchedules(reverted.scheduled).map((call) => call.ms),
+			reverted.timer.pending().map((call) => call.ms),
 			[MIN_DELAY_MS]
 		);
 
@@ -235,7 +198,7 @@ suite("extension openRouterCatalog store", () => {
 		const skewed = makeHarness({ bundled: fixtureText, metadata: { lastSuccessAt: now + 100 * WEEK_MS }, now });
 		await skewed.store.initialize();
 		assert.deepStrictEqual(
-			pendingSchedules(skewed.scheduled).map((call) => call.ms),
+			skewed.timer.pending().map((call) => call.ms),
 			[WEEK_MS]
 		);
 	});
@@ -243,9 +206,9 @@ suite("extension openRouterCatalog store", () => {
 	test("a successful refresh swaps the snapshot, persists the slimmed file, and fires onDidUpdate", async () => {
 		const harness = makeHarness({ bundled: fixtureText });
 		await harness.store.initialize();
-		const [initial] = pendingSchedules(harness.scheduled);
+		const [initial] = harness.timer.pending();
 		assert.ok(initial !== undefined);
-		initial.cb();
+		harness.timer.fire(initial);
 		// Concurrent callers share the in-flight refresh: one fetch, one update.
 		const first = harness.store.refreshNow();
 		assert.strictEqual(harness.store.refreshNow(), first);
@@ -269,7 +232,7 @@ suite("extension openRouterCatalog store", () => {
 			lastSuccessAt: 1_000_000_000_000,
 		});
 		assert.deepStrictEqual(
-			pendingSchedules(harness.scheduled).map((call) => call.ms),
+			harness.timer.pending().map((call) => call.ms),
 			[WEEK_MS]
 		);
 	});
@@ -294,7 +257,7 @@ suite("extension openRouterCatalog store", () => {
 			"error text leaked into the log"
 		);
 		assert.deepStrictEqual(
-			pendingSchedules(harness.scheduled).map((call) => call.ms),
+			harness.timer.pending().map((call) => call.ms),
 			[DAY_MS]
 		);
 		// The dashboard row's status carries the standing failure as the fixed classification vocabulary, never
@@ -317,7 +280,7 @@ suite("extension openRouterCatalog store", () => {
 		assert.ok(!fs.existsSync(harness.cachePath));
 		assert.ok(harness.logLines.some((line) => line.includes("below the 200-model floor")));
 		assert.deepStrictEqual(
-			pendingSchedules(harness.scheduled).map((call) => call.ms),
+			harness.timer.pending().map((call) => call.ms),
 			[DAY_MS]
 		);
 	});
@@ -334,7 +297,7 @@ suite("extension openRouterCatalog store", () => {
 		assert.ok(harness.logLines.some((line) => line.includes("cache write failed")));
 		assert.strictEqual(harness.mementoStore.get(OPENROUTER_CATALOG_METADATA_KEY), undefined);
 		assert.deepStrictEqual(
-			pendingSchedules(harness.scheduled).map((call) => call.ms),
+			harness.timer.pending().map((call) => call.ms),
 			[DAY_MS]
 		);
 	});
@@ -356,14 +319,14 @@ suite("extension openRouterCatalog store", () => {
 		assert.ok(!harness.logLines.some((line) => line.includes("refresh failed")));
 		// The config-change listener calls applyEnabledSetting, which drops the still-armed schedule.
 		harness.store.applyEnabledSetting();
-		assert.deepStrictEqual(pendingSchedules(harness.scheduled), []);
+		assert.deepStrictEqual(harness.timer.pending(), []);
 	});
 
 	test("opt-out stops scheduling and the implicit lookup while byExactId keeps serving", async () => {
 		let enabled = false;
 		const harness = makeHarness({ bundled: fixtureText, enabled: () => enabled });
 		await harness.store.initialize();
-		assert.deepStrictEqual(pendingSchedules(harness.scheduled), []);
+		assert.deepStrictEqual(harness.timer.pending(), []);
 		assert.deepStrictEqual(harness.store.lookup.byRawModelId("gemma-7b"), { kind: "not-found" });
 		assert.strictEqual(harness.store.lookup.byExactId("gemma-7b").kind, "found");
 		await harness.store.refreshNow();
@@ -371,35 +334,35 @@ suite("extension openRouterCatalog store", () => {
 
 		enabled = true;
 		harness.store.applyEnabledSetting();
-		assert.strictEqual(pendingSchedules(harness.scheduled).length, 1);
+		assert.strictEqual(harness.timer.pending().length, 1);
 		assert.strictEqual(harness.store.lookup.byRawModelId("gemma-7b").kind, "found");
 
 		enabled = false;
 		harness.store.applyEnabledSetting();
-		assert.deepStrictEqual(pendingSchedules(harness.scheduled), []);
+		assert.deepStrictEqual(harness.timer.pending(), []);
 	});
 
 	test("re-enabling while a bailed refresh is still settling leaves the next refresh armed", async () => {
 		let enabled = true;
 		const harness = makeHarness({ bundled: fixtureText, enabled: () => enabled });
 		await harness.store.initialize();
-		const [initial] = pendingSchedules(harness.scheduled);
+		const [initial] = harness.timer.pending();
 		assert.ok(initial !== undefined);
 		// The user disables, but the armed timer fires first: the refresh starts and bails on the disabled check, its
 		// promise not yet settled.
 		enabled = false;
-		initial.cb();
+		harness.timer.fire(initial);
 		harness.store.applyEnabledSetting();
 		// The user re-enables while that refresh is still settling: a timer must stay pending or a refresh outstanding,
 		// or the weekly cadence dies for the session.
 		enabled = true;
 		harness.store.applyEnabledSetting();
-		// The same in-flight promise (nothing yielded since cb()): this drains the settling refresh, never starts a new
-		// one.
+		// The same in-flight promise (nothing yielded since the fire): this drains the settling refresh, never starts a
+		// new one.
 		await harness.store.refreshNow();
 		assert.strictEqual(harness.fetchCalls, 0, "the disabled refresh reached the network");
 		assert.deepStrictEqual(
-			pendingSchedules(harness.scheduled).map((call) => call.ms),
+			harness.timer.pending().map((call) => call.ms),
 			[MIN_DELAY_MS]
 		);
 	});
@@ -417,18 +380,18 @@ suite("extension openRouterCatalog store", () => {
 			},
 		});
 		await harness.store.initialize();
-		const [initial] = pendingSchedules(harness.scheduled);
+		const [initial] = harness.timer.pending();
 		assert.ok(initial !== undefined);
-		initial.cb();
+		harness.timer.fire(initial);
 		await harness.store.refreshNow();
 		assert.strictEqual(harness.fetchCalls, 2, "retries continued after the opt-out");
 		assert.ok(!harness.logLines.some((line) => line.includes("refresh failed")));
-		assert.deepStrictEqual(pendingSchedules(harness.scheduled), []);
+		assert.deepStrictEqual(harness.timer.pending(), []);
 
 		enabled = true;
 		harness.store.applyEnabledSetting();
 		assert.deepStrictEqual(
-			pendingSchedules(harness.scheduled).map((call) => call.ms),
+			harness.timer.pending().map((call) => call.ms),
 			[MIN_DELAY_MS]
 		);
 	});
@@ -437,7 +400,7 @@ suite("extension openRouterCatalog store", () => {
 		const harness = makeHarness({ bundled: fixtureText });
 		await harness.store.initialize();
 		harness.store.dispose();
-		assert.deepStrictEqual(pendingSchedules(harness.scheduled), []);
+		assert.deepStrictEqual(harness.timer.pending(), []);
 	});
 
 	test("dispose during an in-flight refresh settles it silently", async () => {
@@ -454,7 +417,7 @@ suite("extension openRouterCatalog store", () => {
 		await refresh;
 		assert.ok(!harness.logLines.some((line) => line.includes("refresh failed")));
 		assert.strictEqual(harness.updates, 0);
-		assert.deepStrictEqual(pendingSchedules(harness.scheduled), []);
+		assert.deepStrictEqual(harness.timer.pending(), []);
 	});
 
 	// Discovery's retry rule, read through the one pipeline: 408/409/429/5xx and connection failures retry, a 200 with
@@ -517,7 +480,7 @@ suite("extension openRouterCatalog store", () => {
 				refreshing: false,
 			} satisfies OpenRouterCatalogStatus);
 			assert.deepStrictEqual(
-				pendingSchedules(harness.scheduled).map((call) => call.ms),
+				harness.timer.pending().map((call) => call.ms),
 				[DAY_MS]
 			);
 		});
@@ -546,7 +509,7 @@ suite("extension openRouterCatalog store", () => {
 			refreshing: false,
 		} satisfies OpenRouterCatalogStatus);
 		assert.deepStrictEqual(
-			pendingSchedules(harness.scheduled).map((call) => call.ms),
+			harness.timer.pending().map((call) => call.ms),
 			[WEEK_MS]
 		);
 	});
@@ -584,7 +547,7 @@ suite("extension openRouterCatalog store", () => {
 				refreshing: false,
 			} satisfies OpenRouterCatalogStatus);
 			assert.deepStrictEqual(
-				pendingSchedules(harness.scheduled).map((call) => call.ms),
+				harness.timer.pending().map((call) => call.ms),
 				[DAY_MS]
 			);
 		});
@@ -614,7 +577,7 @@ suite("extension openRouterCatalog store", () => {
 			refreshing: false,
 		} satisfies OpenRouterCatalogStatus);
 		assert.strictEqual(harness.updates, 0);
-		assert.deepStrictEqual(pendingSchedules(harness.scheduled), []);
+		assert.deepStrictEqual(harness.timer.pending(), []);
 	});
 });
 

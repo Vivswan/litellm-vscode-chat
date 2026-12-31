@@ -162,11 +162,9 @@ class Decoder {
 				}
 			},
 		},
-		thinkingCtor,
-		FakeDataPart,
 		// The timer never fires: a timed flush would otherwise let a stall make two runs of one stream differ in how
 		// their reasoning is split.
-		{ timer: NEVER_TIMER }
+		{ partCtor: thinkingCtor, dataCtor: FakeDataPart, timer: NEVER_TIMER }
 	);
 
 	async play(events: readonly ResponsesWireEvent[], options: PlayOptions = {}): Promise<RunResult> {

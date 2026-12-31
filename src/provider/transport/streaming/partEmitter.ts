@@ -63,16 +63,28 @@ export interface DecodedToolCall {
 	parsedArgs: Record<string, unknown>;
 }
 
-/** What a decoder takes beside the body: the request's declarations the response cannot be read without, and the timer. */
+/** What the request declared and the response cannot be read without. */
 export interface RequestFacts {
 	/** The user-set audio.format parameter, the only statement of a returned clip's encoding; chat completions only. */
 	audioFormat?: string | undefined;
 
 	/** The host's name for a tool called by its wire name (shared/conversion/tools.ts); an undefined name passes through as is. */
 	hostToolName?: ((wireName: string) => string) | undefined;
+}
+
+/** What a decoder is built with beside its wire; every field has its production default when absent. */
+export interface DecoderOptions {
+	/** The host's thinking class; null switches thinking parts off, absent takes the probed class. */
+	readonly partCtor?: ThinkingPartCtor | null | undefined;
+
+	/** The host's data part class; null switches data parts off, absent takes the probed class. */
+	readonly dataCtor?: DataPartCtor | null | undefined;
 
 	/** Arms the one-shot flush of a pending thinking part; REAL_TIMER when absent, and a test substitutes one it fires by hand. */
-	timer?: Timer | undefined;
+	readonly timer?: Timer | undefined;
+
+	/** The request's declarations the response cannot be read without; none when absent. */
+	readonly request?: RequestFacts | undefined;
 }
 
 export interface ThinkingContent {
@@ -284,23 +296,22 @@ export class PartEmitter {
 	private readonly _dataPartCtor: DataPartCtor | undefined;
 	private readonly _hostToolName: (wireName: string) => string;
 
-	/**
-	 * partCtor and dataCtor default to the probed host classes; null switches that kind of part off. Of the request's
-	 * facts this reads hostToolName and timer, each with its default when absent.
-	 */
+	/** Of the options this reads the part classes, the timer, and the request's hostToolName, each defaulted when absent. */
 	constructor(
 		toolCallIds: ToolCallIdSource,
 		log: (message: string, data?: unknown) => void,
 		progress: vscode.Progress<vscode.LanguageModelResponsePart>,
-		partCtor: ThinkingPartCtor | null | undefined = thinkingPartCtor,
-		dataCtor: DataPartCtor | null | undefined = dataPartCtor,
-		request: RequestFacts = {}
+		options: DecoderOptions = {}
 	) {
+		const partCtor = options.partCtor === undefined ? thinkingPartCtor : options.partCtor;
+		const dataCtor = options.dataCtor === undefined ? dataPartCtor : options.dataCtor;
+		const timer = options.timer ?? REAL_TIMER;
+		const request = options.request ?? {};
+
 		this._state = freshEmitterState();
 		this._toolCallIds = toolCallIds;
 		this._log = log;
 		this._progress = progress;
-		const timer: Timer = request.timer ?? REAL_TIMER;
 		this._thinking = partCtor ? { ctor: partCtor, pending: undefined, flush: new PendingCall(timer) } : undefined;
 		if (partCtor === thinkingPartCtor) {
 			logThinkingPartProbeErrorOnce(this._log);

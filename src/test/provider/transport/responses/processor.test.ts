@@ -52,9 +52,11 @@ suite("provider/transport/responses stream decoder", () => {
 				onPart?.(part);
 			},
 		};
-		const stream = new ResponsesStreamProcessor(idSource(), log, reporting, thinkingCtor, FakeDataPart, {
-			hostToolName,
+		const stream = new ResponsesStreamProcessor(idSource(), log, reporting, {
+			partCtor: thinkingCtor,
+			dataCtor: FakeDataPart,
 			timer,
+			request: { hostToolName },
 		});
 		return { parts, logs, stream };
 	}
