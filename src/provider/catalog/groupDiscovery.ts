@@ -337,15 +337,13 @@ export class GroupDiscovery {
 	}
 
 	/**
-	 * A group the user hid - removed its entry, or re-pointed the entry at another URL - answers empty and never
-	 * touches the network or the cache. Its status still reports (healthy with zero models, flagged hiddenByRemoval)
-	 * so the status window ages it like any live group and the dashboard's hidden-groups view stays coherent.
-	 *
-	 * Recorded under the group as handed in: the host's baked configuration on a host serve, the window's recorded
-	 * connection on a refresh probe. The overlay that judges ownership never runs, and no other identity is safe.
-	 *   a labeled twin of a declared entry  -> under the entry's identity it would put the entry's models behind its
-	 *                                          own connection
-	 *   an owned record of this connection  -> replaced anyway: the window keeps one entry per client ID
+	 * A hidden group still reports (ok, zero models, hiddenByRemoval), so the status window ages it like any live
+	 * group and the dashboard's hidden-groups view stays coherent.
+	 * It records under the group as handed in: the ownership overlay never ran, so no other identity is safe.
+	 *   a host serve                        -> the host's baked configuration
+	 *   a refresh probe                     -> the window's recorded connection
+	 *   a labeled twin of a declared entry  -> the entry's identity would put its models behind the twin's connection
+	 *   an owned record of this connection  -> replaced, the window keeping one entry per client ID
 	 */
 	serveHidden(claim: HiddenServeClaim, silent: boolean): LiteLLMModelInfo[] {
 		// The host's own group, so its client ID is the host client ID.

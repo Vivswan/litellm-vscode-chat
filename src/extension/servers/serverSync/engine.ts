@@ -338,24 +338,12 @@ function isDuplicateGroupError(error: unknown): boolean {
 }
 
 /**
- * Why a label's last add did not land, keyed to the fingerprint it concerned; the persisted map holds
- * last-known-good only, so this is the retry signal between passes.
- *
- *   blocked on this print, unforced, label not yet reported  -> no host call; nothing shown until the host reports it
- *   blocked on this print, unforced, reported elsewhere      -> no host call; the error stands (no host update API)
- *   blocked, seen serving the label as declared              -> the matching record confirms, else one more duplicate
- *   blocked, forced pass                                     -> retry anyway; the user may have fixed the group natively
- *   blocked, a user's sync (judgeRefusals)                   -> retried, and a refusal the host has not explained is judged
- *   upsertFailed, the entry reverted                         -> in sync without a call
+ * Why a label's last add did not land, keyed to the fingerprint it concerned: the retry signal between passes, kept
+ * apart from the persisted map, which holds last-known-good only.
+ * A blocked state is judged once the conflict has been shown and logged.
  */
 type RetryState =
-	| {
-			kind: "blocked";
-			fingerprint: string;
-			/** Whether the conflict has been shown and logged; false while the host has yet to report the label. */
-			judged: boolean;
-	  }
-	| { kind: "upsertFailed"; fingerprint: string };
+	{ kind: "blocked"; fingerprint: string; judged: boolean } | { kind: "upsertFailed"; fingerprint: string };
 
 /**
  * Keeps provider groups in step with the servers setting. syncNow is serialized: a call during an in-flight pass queues

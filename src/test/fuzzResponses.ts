@@ -166,23 +166,14 @@ function hasNumericIndex(call: unknown): boolean {
 }
 
 /**
- * Whether the chat oracle's expectations for the event hold on the Responses wire. Every other event renders through
- * fakeStack/responses.ts with the same text, calls, and thinking.
+ * Whether the chat oracle's expectations for the event hold on the Responses wire, where every other event renders
+ * through fakeStack/responses.ts with the same text, calls, and thinking.
+ *   a control token ("<|") in the content     -> no inline tool-call parsing on Responses: sigils and JSON stay visible
+ *   a citation                                -> the renderer carries no annotations, so no Sources trailer forms
+ *   a tool_calls frame with no numeric index  -> the renderer keys a chat call by its numeric index alone
  *
- *   content carrying a control token ("<|")     -> the inline text tool-call parser does not run on Responses: the
- *                                                  sigils and the call's JSON stay visible text and dispatch nothing
- *                                                  (inline-tool, duplicate-tool, split-inline-tool, inline-no-index,
- *                                                  stray-sigil-prose, unterminated-inline-tail, truncated-token-tail)
- *   a citation                                  -> the renderer carries no annotations, so no Sources trailer forms
- *                                                  (the decoder's annotation branch keeps its unit fixtures)
- *   a tool_calls frame without a numeric index  -> the renderer keys a chat call by its numeric index alone; the
- *                                                  numeric-string and the absent index are the chat wire's leniency
- *                                                  (lenient-delta-tool's first variant, indexless-delta-tool)
- *
- * The thinking expectation holds on text: for the next turn's reasoning replay the Responses decoder adds an empty
- * stamped part per reasoning item, which the chat decoder never does, and the oracle compares the text alone. The
- * spacer's place differs too: both decoders space once before the first tool call, the Responses decoder at dispatch
- * as well (processor.test.ts pins the flush behind the text), which streaming.property.test.ts applies to the text.
+ * Thinking still compares: the oracle joins the thinking text, so the empty replay part the Responses decoder adds
+ * for a reasoning item with an id and encrypted content is invisible to it.
  */
 export function appliesOnResponses(event: FuzzEvent): boolean {
 	if (event.citation !== undefined) {
