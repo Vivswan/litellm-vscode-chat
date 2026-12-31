@@ -512,15 +512,12 @@ const EMPTY_BODY: DiscoveryBody = { empty: true };
 const bodyValue = (body: DiscoveryBody): unknown => (body.empty ? null : body.value);
 
 /**
- * One discovery GET under two clocks: each attempt gets `context.timeoutMs` (discovery.timeout) for its headers and
- * body together, and the whole call ends at retryBudgetMs of it, so a hung attempt is retried like any other
- * connection failure.
- *   the SDK's own retries  -> off: its backoff sleep ignores the signal, so retryIdempotent owns them
- *   the SDK's own timeout  -> the same value, so its 600 s default cannot cut in under a larger setting; it stops at
- *                             the headers, so the attempt clock also covers a body that stalls after them
- *   a budget expiry with no HTTP status -> the discovery timeout whichever phase it interrupts, rendered here so
- *                                          every caller maps a failure with mapSdkError alone
- *   a status-bearing error              -> keeps its status whatever the clocks did
+ * One discovery GET under two clocks, so a hung attempt is retried like any other connection failure.
+ * A budget expiry with no HTTP status leaves as the discovery timeout, so no caller checks the budget itself.
+ *   each attempt                       -> `context.timeoutMs` (discovery.timeout), headers and body together
+ *   the whole call                     -> retryBudgetMs of it
+ *   the SDK's own timeout              -> `context.timeoutMs` too, or its 600 s default cuts in under a larger setting
+ *   a body stalling after the headers  -> the attempt clock, since asResponse returns before the SDK times the body
  */
 async function getJson(
 	client: OpenAI,
